@@ -806,7 +806,8 @@ Every choice the spec left open, and every simplification, in one place.
     with the starter deck; tune them with difficulty (T7).
   - With 0.3 the tiled 1.3 km Marais holds about 55k agents at wave 8
     (0.6 × T2's 92k), more headroom under the 100k cap.
-- **Script for `sim-headless match`** (`matchcmd.rs`):
+- **Script for `sim-headless match`** (`sim_core::bot::DefenceBot`,
+  moved from `matchcmd.rs` so golden-game runners share it):
   - In prep: mulligan if the hand has no armament; armaments on
     buildings chosen greedily for coverage (the revealed building farthest
     from every shooter and from the edge; odd retries use T2's
@@ -815,7 +816,13 @@ Every choice the spec left open, and every simplification, in one place.
     placed length fits the card; tactical cards kept.
   - While running: every 2 s, a tactical card at the mean position of the
     20 m square with the most zombies.
+  - After a loss: retry (up to `--retries`) with the next attempt, which
+    shifts the building choice and starts the fence arcs 0.37 rad further.
   - The script only produces actions, so its trig is not part of the sim.
+    It lives in sim-core anyway (no wall clock, no randomness), with a
+    native = WASM test on its prep (`bot_prep_hash.json`, attempts 0–3)
+    that pins `cos`/`sin` agreeing on its angles. Moving it changed no
+    output: same rows, hashes and run record for the same flags.
 
 ## Player tools
 

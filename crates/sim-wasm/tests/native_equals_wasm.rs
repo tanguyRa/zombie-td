@@ -7,6 +7,7 @@ const LEVEL: &str = include_str!("../../../levels/paris-marais.json");
 const FIXTURE: &str = include_str!("../../sim-core/tests/fixtures/native_hash.json");
 const MATCH_FIXTURE: &str = include_str!("../../sim-core/tests/fixtures/match_hash.json");
 const FENCE_FIXTURE: &str = include_str!("../../sim-core/tests/fixtures/fence_break_hash.json");
+const BOT_FIXTURE: &str = include_str!("../../sim-core/tests/fixtures/bot_prep_hash.json");
 
 #[wasm_bindgen_test]
 fn wasm_hash_matches_native_fixture() {
@@ -29,6 +30,15 @@ fn wasm_fence_break_hash_matches_native_fixture() {
     let h = format!("{h:016x}");
     assert!(broken > 25);
     assert!(FENCE_FIXTURE.contains(&h), "wasm fence-break hash {h} != native fixture {FENCE_FIXTURE}");
+}
+
+/// The defence bot picks the same prep actions in WASM (its fence arcs use
+/// trig, so this pins `cos`/`sin` agreeing on the angles it uses).
+#[wasm_bindgen_test]
+fn wasm_bot_prep_matches_native_fixture() {
+    let level = sim_core::LevelPack::from_json(LEVEL).unwrap();
+    let h = format!("{:016x}", sim_core::fixture::compute_bot_prep_fixture_hash(&level));
+    assert!(BOT_FIXTURE.contains(&h), "wasm bot prep hash {h} != native fixture {BOT_FIXTURE}");
 }
 
 #[wasm_bindgen_test]

@@ -101,6 +101,33 @@ pub fn compute_match_fixture_hash(level: &LevelPack) -> u64 {
     m.state_hash()
 }
 
+pub const BOT_FIXTURE_SEED: u64 = 2026;
+
+/// The defence bot's wave-1 prep on the Paris Marais (default config and
+/// cards, starter deck, seed 2026) for attempts 0 to 3, each on a fresh
+/// match: covers every building-choice variant and fence arcs from four
+/// start angles (the bot's trig). Returns an FNV-1a hash of the actions'
+/// JSON and the state hash after each prep. Must match native and WASM.
+pub fn compute_bot_prep_fixture_hash(level: &LevelPack) -> u64 {
+    use crate::bot::DefenceBot;
+    use crate::match_::{Match, MatchSetup};
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for attempt in 0..4 {
+        let cfg = Config::default_config();
+        let setup = MatchSetup::new(BOT_FIXTURE_SEED, &cfg);
+        let mut m = Match::new(level, cfg, setup).expect("match");
+        let actions = DefenceBot::new().at_attempt(attempt).play_prep(&mut m);
+        eat(serde_json::to_string(&actions).expect("actions serialize").as_bytes());
+        eat(&m.state_hash().to_le_bytes());
+    }
+    h
+}
+
 /// A break-heavy run: a 200 m city sealed by fences across every street
 /// (`level::grid_city_disc_fenced`), weak fences (4 hp per cell), 6
 /// outbreak clusters, 2k agents, 1200 ticks. Covers field jobs that finish

@@ -1,6 +1,7 @@
 //! Zombie TD simulation core. Pure logic, no I/O: shared by the headless
 //! runner (native) and the browser (WASM).
 
+pub mod bot;
 pub mod cards;
 pub mod config;
 pub mod fixture;
