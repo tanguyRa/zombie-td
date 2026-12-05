@@ -105,6 +105,8 @@ pub struct MatchConfig {
     pub supply_civilians_per_point: Vec<u32>,
     /// Supply cost of the one mulligan per wave.
     pub mulligan_cost: u32,
+    /// Supply for each Surplus card discarded unplayed when a prep opens.
+    pub surplus_supply: u32,
     /// Repairing a fence costs `ceil(card cost × this × damaged share)`.
     pub repair_cost_factor: f32,
     /// Pulling down a structure from an earlier wave refunds

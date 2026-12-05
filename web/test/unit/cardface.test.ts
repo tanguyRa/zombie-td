@@ -54,6 +54,12 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   armored_convoy: { radius: 40, deadZone: 0 },
 };
 
+// Card keywords, by name, from cards.json.
+const CARD_KEYWORDS: Record<string, string[]> = {
+  barbed_wire: ["Surplus"],
+  airstrike: ["Consumable"],
+};
+
 describe("card face", () => {
   it("covers every card in cards.json", () => {
     expect(CARDS.map((c) => c.id).sort()).toEqual(Object.keys(EXPECTED).sort());
@@ -61,7 +67,7 @@ describe("card face", () => {
   });
 
   for (const card of CARDS)
-    it(`${card.id}: phase, kind, rarity, cost, stat keywords, sentence and reach`, () => {
+    it(`${card.id}: phase, kind, rarity, cost, stat keywords, sentence, reach and card keywords`, () => {
       const f = cardFace(card);
       expect(f.phase).toBe(card.kind === "tactical" ? "wave" : "prep");
       expect(f.kind).toBe(card.kind);
@@ -70,6 +76,7 @@ describe("card face", () => {
       expect(f.stats).toEqual(EXPECTED[card.id]);
       expect(f.line).toBe(LINES[card.id] ?? null);
       expect(f.reach).toEqual(REACH[card.id]);
+      expect(f.keywords).toEqual(CARD_KEYWORDS[card.id] ?? []);
     });
 
   it("strike damage reads ∞ from 1,000 up, and burn needs more than one pulse", () => {

@@ -1,7 +1,7 @@
 // The hand during a match: one Poster card per hand card (picture, cost,
-// phase, kind, name, rarity, stat keywords, the optional sentence, and a
-// badge when it can't be played now), its keep control, and the read-only
-// replay variant. It only draws the state it is given and reports clicks
+// phase, kind, name, rarity, card keywords, stat keywords, the optional
+// sentence, and a badge when it can't be played now), its keep control, and
+// the read-only replay variant. It only draws the state it is given and reports clicks
 // through callbacks: what a selection or a keep mark does is main.ts's.
 
 import type { HandCard, MatchPhase } from "../protocol";
@@ -48,6 +48,7 @@ function poster(c: HandCard, def: CardDef, phase: MatchPhase): string {
     `<span class="c-phase" data-phase="${face.phase}">${icon(face.phase)}<span class="sr">${face.phase}</span></span>` +
     `<div class="c-foot"><div class="c-title"><span class="c-kind">${icon(c.kind)}<span class="sr">${c.kind}</span></span>` +
     `<span class="c-name">${esc(c.name)}</span><span class="c-rarity">${icon("rarity")}<span class="sr">${c.rarity}</span></span></div>` +
+    (face.keywords.length ? `<div class="c-keywords">${esc(face.keywords.join(" · "))}</div>` : "") +
     `<div class="c-stats">${stats}</div>${face.line ? `<div class="c-line">${esc(face.line)}</div>` : ""}</div>` +
     badge
   );

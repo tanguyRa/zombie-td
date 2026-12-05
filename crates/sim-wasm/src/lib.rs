@@ -491,7 +491,7 @@ impl WasmMatch {
     }
     /// Everything a HUD needs, as JSON: tick, wave, waves, phase, wave_tick,
     /// radius_m, next_radius_m, next_ring_ready, supply, income, deck_count,
-    /// discard_count, reshuffles, retries, restarts, fatigue,
+    /// discard_count, exile_count, reshuffles, retries, restarts, fatigue,
     /// defeat_threshold, wave_start_civilians, newcomers,
     /// mulligan_available, mulligan_cost, stats {civilians, infected,
     /// zombies, dead, zombies_killed, bites, fence_cells_broken}.
@@ -512,6 +512,7 @@ impl WasmMatch {
             "income": m.supply_income(),
             "deck_count": m.deck_count(),
             "discard_count": m.discard_count(),
+            "exile_count": m.exile_count(),
             "reshuffles": m.reshuffles(),
             "retries": m.retries(),
             "restarts": m.restarts(),

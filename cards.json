@@ -30,7 +30,7 @@
     },
     {
       "id": "barbed_wire", "name": "Barbed wire", "rarity": "common", "kind": "fortification", "cost": 1,
-      "text": "Up to 200 m of wire, low resistance.",
+      "text": "Up to 200 m of wire, low resistance.", "keywords": ["surplus"],
       "effect": { "type": "fence", "length_m": 200.0, "cell_hp": 120.0 }
     },
     {
@@ -93,7 +93,7 @@
     {
       "id": "airstrike", "name": "Airstrike", "rarity": "legendary", "kind": "tactical", "cost": 6,
       "text": "During a wave: everything undead within 40 m of a point dies after 5 s.",
-      "line": "Every undead in the area dies.",
+      "line": "Every undead in the area dies.", "keywords": ["consumable"],
       "effect": { "type": "strike", "delay_s": 5.0, "radius_m": 40.0, "damage": 1000, "pulses": 1, "interval_s": 1.0 }
     },
     {

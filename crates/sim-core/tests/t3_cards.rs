@@ -1,7 +1,7 @@
 //! T3: cards, deck rules, hand / deck / discard, supply, card effects,
 //! upkeep (repair, pull down), retries with cards.
 mod common;
-use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Rarity, TargetKind, STARTER_DECK};
+use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, STARTER_DECK};
 use sim_core::grid::{FENCE, WALK};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
@@ -1186,4 +1186,103 @@ fn card_state_is_in_the_state_hash() {
     let id = a.structures()[0].id;
     a.apply(Action::PullDown { placement_id: id }).unwrap();
     assert_ne!(a.state_hash(), b.state_hash());
+}
+
+// ------------------------------------------------------------------ keywords
+
+#[test]
+fn airstrike_is_consumable_and_barbed_wire_has_surplus() {
+    let db = CardDb::default_cards();
+    assert_eq!(db.get("airstrike").unwrap().keywords, vec![Keyword::Consumable]);
+    assert_eq!(db.get("barbed_wire").unwrap().keywords, vec![Keyword::Surplus]);
+    assert!(db.get("rifles").unwrap().keywords.is_empty());
+    // The hand view carries them for the UI.
+    let m = match_with(common::cfg(), ids(&[("airstrike", 10), ("barbed_wire", 10)]), 50);
+    for c in m.hand() {
+        let want = if c.card == "airstrike" { vec![Keyword::Consumable] } else { vec![Keyword::Surplus] };
+        assert_eq!(c.keywords, want, "{}", c.card);
+    }
+}
+
+/// Play the first airstrike in hand on the centre (the wave must be running).
+fn play_airstrike(m: &mut Match) {
+    let a = hand_index_of(m, "airstrike");
+    let [cx, cy] = m.center();
+    m.apply(Action::PlayCard { hand_index: a, target: Target::Point([cx, cy]) }).unwrap();
+}
+
+#[test]
+fn a_played_airstrike_is_exiled_and_never_reshuffled() {
+    let mut m = mono("airstrike", 51);
+    m.apply(Action::StartWave).unwrap();
+    play_airstrike(&mut m);
+    assert_eq!(m.exile_ids(), ["airstrike"]);
+    assert_eq!(m.exile_count(), 1);
+    assert_eq!(m.discard_count(), 0, "not discarded");
+    for _ in 0..10 {
+        m.step();
+    }
+    clear_outbreak(&mut m);
+    m.step();
+    // Through the reshuffles of the next waves, 19 airstrikes circulate.
+    while m.reshuffles() < 2 {
+        assert_eq!(m.phase(), Phase::WaveWon);
+        m.apply(Action::NextWave).unwrap();
+        assert_eq!(all_cards(&m).len(), 19, "wave {}", m.wave());
+        assert_eq!(m.exile_ids(), ["airstrike"]);
+        fast_win(&mut m, 5);
+    }
+}
+
+#[test]
+fn retry_and_restart_restore_the_exile_pile() {
+    let mut m = mono("airstrike", 52);
+    let fresh = m.state_hash();
+    m.apply(Action::StartWave).unwrap();
+    play_airstrike(&mut m);
+    m.apply(Action::RetryWave).unwrap();
+    assert_eq!(m.exile_count(), 0, "wave 1's prep had nothing exiled");
+    assert_eq!(m.state_hash(), fresh);
+    m.apply(Action::StartWave).unwrap();
+    play_airstrike(&mut m);
+    for _ in 0..5 {
+        m.step();
+    }
+    clear_outbreak(&mut m);
+    m.step();
+    m.apply(Action::NextWave).unwrap();
+    let prep2 = m.state_hash();
+    m.apply(Action::StartWave).unwrap();
+    play_airstrike(&mut m);
+    assert_eq!(m.exile_count(), 2);
+    m.apply(Action::RetryWave).unwrap();
+    assert_eq!(m.exile_ids(), ["airstrike"], "back to wave 2's prep");
+    assert_eq!(m.state_hash(), prep2);
+    m.apply(Action::RestartMatch).unwrap();
+    assert_eq!(m.exile_count(), 0);
+    assert_eq!(m.state_hash(), fresh);
+}
+
+#[test]
+fn barbed_wire_discarded_unplayed_gives_surplus_supply() {
+    let cfg = common::cfg();
+    let mc = cfg.match_.clone();
+    assert_eq!(mc.surplus_supply, 1);
+    // Five barbed wires: one played, two kept, two discarded unplayed.
+    let mut m = mono("barbed_wire", 53);
+    let [cx, cy] = m.center();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![[cx - 15.0, cy - 50.0], [cx + 15.0, cy - 50.0]]) }).unwrap();
+    m.apply(Action::KeepCards { hand_indices: vec![0, 1] }).unwrap();
+    fast_win(&mut m, 5);
+    let left = m.supply();
+    m.apply(Action::NextWave).unwrap();
+    let income = m.supply_income();
+    assert_eq!(m.supply(), left + income.base + income.civilians + 2 * mc.surplus_supply);
+    // The same with a card without Surplus: nothing extra.
+    let mut g = mono("grenades", 53);
+    fast_win(&mut g, 5);
+    let left = g.supply();
+    g.apply(Action::NextWave).unwrap();
+    let income = g.supply_income();
+    assert_eq!(g.supply(), left + income.base + income.civilians);
 }

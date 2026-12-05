@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Rarity, TargetKind};
+use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind};
 use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL};
 use crate::level::{Building, LevelPack};
@@ -407,6 +407,7 @@ pub struct HandCardView {
     pub rarity: Rarity,
     pub cost: u32,
     pub target: TargetKind,
+    pub keywords: Vec<Keyword>,
     /// Marked to stay for the next wave.
     pub keep: bool,
     /// Right phase and enough supply now (the target is checked on play).
@@ -554,7 +555,7 @@ struct StoredChunk {
     chunk: BuildingChunk,
 }
 
-/// Hand, deck, discard, supply and structures (part of `MatchState`).
+/// Hand, deck, discard, exile, supply and structures (part of `MatchState`).
 #[derive(Clone)]
 struct CardState {
     supply: u32,
@@ -562,6 +563,8 @@ struct CardState {
     /// Draw pile; the next card is the last element.
     deck: Vec<u16>,
     discard: Vec<u16>,
+    /// Consumable cards played: out for the rest of the match.
+    exile: Vec<u16>,
     /// `DECK` stream of the current wave (shuffles), re-created at each prep.
     deck_rng: Pcg32,
     /// `CARD_EFFECTS` stream of the current wave, re-created at Start.
@@ -587,6 +590,7 @@ impl CardState {
             hand: Vec::new(),
             deck,
             discard: Vec::new(),
+            exile: Vec::new(),
             deck_rng: Pcg32::new(seed, streams::stream(streams::DECK, 0)),
             effects_rng: Pcg32::new(seed, streams::stream(streams::CARD_EFFECTS, 0)),
             mulligan_used: false,
@@ -1299,7 +1303,11 @@ impl Match {
         }
         cs.supply -= def.cost;
         cs.hand.remove(hand_index as usize);
-        cs.discard.push(hc.card);
+        if def.has(Keyword::Consumable) {
+            cs.exile.push(hc.card);
+        } else {
+            cs.discard.push(hc.card);
+        }
         cs.played_this_wave += 1;
         if self.state.phase == Phase::Prep {
             cs.played_this_prep += 1;
@@ -1498,6 +1506,8 @@ impl Match {
             let card = self.cards.index(&st.card).expect("known card") as u16;
             if let Some(p) = cs.discard.iter().rposition(|&c| c == card) {
                 cs.discard.remove(p);
+            } else if let Some(p) = cs.exile.iter().rposition(|&c| c == card) {
+                cs.exile.remove(p);
             } else if let Some(p) = cs.deck.iter().rposition(|&c| c == card) {
                 cs.deck.remove(p);
             }
@@ -1604,6 +1614,9 @@ impl Match {
                 if keep && (kept.len() as u32) < mc.hand_keep {
                     kept.push(HandCard { card: h.card, keep: false });
                 } else {
+                    if self.cards.cards[h.card as usize].has(Keyword::Surplus) {
+                        cs.supply += mc.surplus_supply;
+                    }
                     cs.discard.push(h.card);
                 }
             }
@@ -1936,6 +1949,7 @@ impl Match {
                     rarity: d.rarity,
                     cost: d.cost,
                     target: d.effect.target_kind(),
+                    keywords: d.keywords.clone(),
                     keep: h.keep,
                     playable: self.can_play(i as u32).is_ok(),
                 }
@@ -1974,6 +1988,13 @@ impl Match {
     }
     pub fn discard_count(&self) -> u32 {
         self.state.cards.discard.len() as u32
+    }
+    /// The exile pile (Consumable cards played), oldest first.
+    pub fn exile_ids(&self) -> Vec<&str> {
+        self.state.cards.exile.iter().map(|&c| self.card_def(c).id.as_str()).collect()
+    }
+    pub fn exile_count(&self) -> u32 {
+        self.state.cards.exile.len() as u32
     }
     /// Times the discard was shuffled back into the deck so far.
     pub fn reshuffles(&self) -> u32 {
@@ -2114,6 +2135,11 @@ impl Match {
         eat_dyn(&keeps);
         eat_ids(2, &mut cs.deck.iter().copied(), &mut eat_dyn);
         eat_ids(3, &mut cs.discard.iter().copied(), &mut eat_dyn);
+        // Only when some card is exiled (new with the keywords), so the
+        // hashes of runs without one still hold.
+        if !cs.exile.is_empty() {
+            eat_ids(4, &mut cs.exile.iter().copied(), &mut eat_dyn);
+        }
         for r in [&cs.deck_rng, &cs.effects_rng] {
             let (a, b) = r.raw_state();
             eat_dyn(&a.to_le_bytes());

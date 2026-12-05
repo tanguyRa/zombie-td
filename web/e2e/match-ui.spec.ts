@@ -32,12 +32,13 @@ test("HUD and hand show the match state", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const st = (await hook(page, (h) => h.status))!;
   // Wave 1's prep: 8 + 6 supply, 20 cards - 5 drawn, nobody lost yet.
-  expect(st).toMatchObject({ wave: 1, waves: 8, phase: "prep", supply: 14, deck_count: 15, discard_count: 0, retries: 0, mulligan_available: true });
+  expect(st).toMatchObject({ wave: 1, waves: 8, phase: "prep", supply: 14, deck_count: 15, discard_count: 0, exile_count: 0, retries: 0, mulligan_available: true });
   await expect(page.locator("#phase")).toHaveText("Prep");
   await expect(page.locator("#h-wave")).toHaveText("1/8");
   await expect(page.locator("#h-supply")).toHaveText("14");
   await expect(page.locator("#h-deck")).toHaveText("15");
   await expect(page.locator("#h-discard")).toHaveText("0");
+  await expect(page.locator("#h-exile")).toHaveText("0");
   await expect(page.locator("#h-retries")).toHaveText("0");
   await expect(page.locator("#h-civ")).toHaveText(st.stats.civilians.toLocaleString("en-US"));
   await expect(page.locator("#h-inf")).toHaveText("0");
@@ -73,6 +74,7 @@ test("HUD and hand show the match state", async ({ page }) => {
     await expect(el.locator(".c-rarity")).toHaveText(c.rarity);
     await expect(el.locator(".c-phase")).toHaveText("prep");
     await expect(el.locator(".c-badge")).toHaveCount(0);
+    await expect(el.locator(".c-keywords")).toHaveCount(0);
     await expect(el).toHaveClass(new RegExp(`rarity-${c.rarity}`));
   }
   // Stats as keyword + value, in card order (cards.json numbers).
@@ -235,6 +237,9 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   await openLevel(page, MARAIS, 2);
   const hand = await hook(page, (h) => h.hand);
   expect(hand.map((c) => c.card)).toEqual(["heavy_stockade", "barbed_wire", "rifles", "rifles", "rifles"]);
+  // Barbed wire shows its keyword.
+  expect(hand[1].keywords).toEqual(["surplus"]);
+  await expect(page.locator('#hand .hcard[data-index="1"] .c-keywords')).toHaveText("Surplus");
   const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
 
   // The 100 m Heavy stockade: the card leaves the hand and its cost is held

@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use common::bot::{play_prep, play_tactical, repair_fences, run_wave, steps};
-use sim_core::cards::CardKind;
+use sim_core::cards::{CardKind, Effect};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, AttemptResult, BuildingChunk, Match, MatchError, MatchSetup, Phase, StructureKind, Target};
 use sim_core::record::{parse_decimal, parse_integer, replay_with, ExpectedRun, ReplayLimits, ReplayMap, ReplayProgress, RunRecord, SIM_RULES_VERSION};
@@ -28,7 +28,10 @@ const REGEN: &str = "ZT_REGEN_GOLDEN=1 cargo test --release -p sim-core --test t
 /// The golden record's hashes per `SIM_RULES_VERSION`: (rules, final hash,
 /// config hash, cards hash, map snapshot hash). One entry per version, never
 /// edited: a hash change needs a new version (and a new entry).
-const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[(1, "b6f30157787dde36", "ceabf38252a0c4ba", "3e157f5ac2531906", "e9b1fbac85820411")];
+const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
+    (1, "b6f30157787dde36", "ceabf38252a0c4ba", "3e157f5ac2531906", "e9b1fbac85820411"),
+    (2, "b6f30157787dde36", "7d1915d41b3f59d7", "584efc5270a2e551", "e9b1fbac85820411"),
+];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
     use sim_core::mapsnap::hex;
@@ -958,4 +961,42 @@ fn numbers_are_digits_or_a_plain_decimal() {
     for v in ["", "+0.3", "-0.3", " 0.3", "0.3 ", ".3", "3.", "0x1", "1e-1", "1E2", "inf", "NaN", "0.3.1", huge.as_str()] {
         assert!(parse_decimal(v).is_err(), "{v:?} must be refused");
     }
+}
+
+/// A run using both card keywords (an airstrike exiled, a barbed wire
+/// discarded unplayed for surplus supply) verifies.
+#[test]
+fn a_run_with_card_keywords_verifies() {
+    let cfg = common::cfg();
+    // The starter deck with the paratrooper swapped for an airstrike; a
+    // seed whose first hand holds the airstrike and the barbed wire.
+    let deck: Vec<String> = CardDb::default_cards().starter_deck_ids().into_iter().map(|c| if c == "paratrooper" { "airstrike".to_string() } else { c }).collect();
+    let new = |seed: u64| Match::new(marais(), cfg.clone(), MatchSetup::new(seed, &cfg).with_deck(deck.clone())).unwrap();
+    let seed = (1..500).find(|&s| new(s).hand_ids().iter().filter(|c| ["airstrike", "barbed_wire"].contains(c)).count() == 2).expect("a seed drawing both");
+    let mut m = new(seed);
+    // Armaments only; keep nothing: the barbed wire goes to the discard unplayed.
+    loop {
+        let Some(h) = m.hand().into_iter().find(|h| h.kind == CardKind::Armament && h.playable) else { break };
+        let Effect::Garrison { buildings, .. } = m.cards().get(&h.card).unwrap().effect else { unreachable!() };
+        let target = Target::Buildings(common::bot::pick_spread(&m, buildings as usize));
+        if m.apply(Action::PlayCard { hand_index: h.hand_index, target }).is_err() {
+            break;
+        }
+    }
+    m.apply(Action::KeepCards { hand_indices: vec![] }).unwrap();
+    m.apply(Action::StartWave).unwrap();
+    steps(&mut m, 200);
+    let a = m.hand().iter().find(|h| h.card == "airstrike").unwrap().hand_index;
+    let [cx, cy] = m.center();
+    m.apply(Action::PlayCard { hand_index: a, target: Target::Point([cx, cy]) }).unwrap();
+    assert_eq!(m.exile_ids(), ["airstrike"]);
+    assert_eq!(run_wave(&mut m, false, 12_000), Phase::WaveWon);
+    let left = m.supply();
+    m.apply(Action::NextWave).unwrap();
+    let inc = m.supply_income();
+    assert_eq!(m.supply(), left + inc.base + inc.civilians + cfg.match_.surplus_supply, "surplus paid");
+    steps(&mut m, 10);
+    let r = RunRecord::from_match(&m);
+    let s = replay(&r, level_map()).unwrap_or_else(|e| panic!("rejected: {e}"));
+    assert_eq!(s.final_hash, r.end.hash);
 }

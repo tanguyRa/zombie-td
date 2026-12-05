@@ -1,10 +1,11 @@
 // The card face (pure): what a Poster card shows from its cards.json
 // definition. The phase it is played in, its kind, rarity and cost, its
 // stats as [keyword, display value] in a fixed order per effect type, and
-// the optional one-sentence `line`, and its reach for the targeting ring.
-// The hand and the map only draw what this returns.
+// the optional one-sentence `line`, its card keywords (Consumable, Surplus)
+// by name, and its reach for the targeting ring. The hand and the map only
+// draw what this returns.
 
-import type { CardKind, MatchPhase } from "../protocol";
+import type { CardKeyword, CardKind, MatchPhase } from "../protocol";
 
 export interface WeaponDef {
   range_m: number;
@@ -31,6 +32,7 @@ export interface CardDef {
   text?: string;
   /** One short sentence, only for the cards whose stats can't say it. */
   line?: string;
+  keywords?: CardKeyword[];
   effect: EffectDef;
 }
 
@@ -53,6 +55,9 @@ export const KEYWORDS = {
 } as const;
 export type Keyword = keyof typeof KEYWORDS;
 
+/** The card keywords' names. */
+export const CARD_KEYWORDS: Record<CardKeyword, string> = { consumable: "Consumable", surplus: "Surplus" };
+
 /** When a card can be played: prep, or while a wave runs. */
 export type CardPhase = "prep" | "wave";
 
@@ -67,6 +72,8 @@ export interface CardFace {
    *  the strike's area, and the weapon's dead zone (0 without one). Fences
    *  have none. */
   reach: { radius: number; deadZone: number } | null;
+  /** Card keyword names, in cards.json order. */
+  keywords: string[];
 }
 
 export function cardFace(c: CardDef): CardFace {
@@ -100,7 +107,8 @@ export function cardFace(c: CardDef): CardFace {
     e.type === "fence" ? null
     : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
-  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach };
+  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,
+    keywords: (c.keywords ?? []).map((k) => CARD_KEYWORDS[k]) };
 }
 
 /** The badge on a card the core says can't be played now: the phase it

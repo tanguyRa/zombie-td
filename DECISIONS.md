@@ -2683,3 +2683,34 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   deck, 0.3): wave 1 lost without a defence, retried with three rifle
   squads on the buildings `sim-headless match` picks, won (3,608 ticks,
   about 3 s).
+
+## Card keywords
+
+- **Data:** a card may list `keywords` in `cards.json` (`consumable`,
+  `surplus`; `Keyword` in `cards.rs`). The field is omitted when empty, so
+  the JSON of a card without keywords is unchanged. Airstrike is
+  Consumable, Barbed wire has Surplus (docs/CARDS.md).
+- **Consumable:** once played, the card goes to an exile pile
+  (`CardState::exile`) instead of the discard. The exile is never shuffled
+  back. It is part of the card state, so a retry restores it to the prep's
+  snapshot and a restart empties it. A same-prep pull-down takes the card
+  back from the exile like from the discard (no Consumable structure card
+  exists yet).
+- **Surplus:** when a prep opens, each Surplus card the hand discards
+  (not kept, by choice or by the default keep) adds `match.surplus_supply`
+  (1, `config.default.json`) to the supply. A played or kept card gives
+  nothing, and neither does a mulligan (not the end of a wave). The bonus
+  is not a `SupplyIncome` field: the HUD shows the supply only.
+- **Hash:** the exile pile enters `Match::state_hash` only when not empty,
+  so runs without an exiled card keep their hashes. The starter deck's
+  Barbed wire now pays surplus, so a starter run that discards it replays
+  differently, and the config and cards hashes changed: `SIM_RULES_VERSION`
+  2. The golden record's final hash did not move (its script never
+  discards the Barbed wire unplayed); only its config and cards hashes did.
+- **UI:** the card face module (`ui/cardface.ts`) gives a card's keywords
+  by name from its cards.json definition; the Poster card lists them
+  between its title and its stats (`.c-keywords`, absent on a card without
+  any). The HUD's deck line is "deck / discard / exiled".
+- **Anti-cheat coverage** is a `t4_records` test (a run exiling an
+  Airstrike and paying a Barbed wire's surplus verifies), not a golden
+  game: the game-script language has no point targets yet.

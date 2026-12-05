@@ -95,6 +95,7 @@ export class MatchHud {
     set("h-supply", held !== null ? `${Math.max(0, s.supply - held)} (${held} held)` : String(s.supply));
     set("h-deck", String(s.deck_count));
     set("h-discard", String(s.discard_count));
+    set("h-exile", String(s.exile_count));
     set("h-retries", String(s.retries));
     // Saved: civilians now over the wave's starting civilians (in prep: who
     // will start it), against the defeat line.

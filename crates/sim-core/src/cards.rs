@@ -51,6 +51,16 @@ impl std::fmt::Display for CardKind {
     }
 }
 
+/// A rule a card carries besides its effect (DECISIONS.md, "Card keywords").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Keyword {
+    /// Exiled for the rest of the match once played, instead of discarded.
+    Consumable,
+    /// Discarded unplayed at the end of a wave (not kept): `surplus_supply`.
+    Surplus,
+}
+
 /// What a card's target must be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -145,7 +155,15 @@ pub struct CardDef {
     pub cost: u32,
     #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<Keyword>,
     pub effect: Effect,
+}
+
+impl CardDef {
+    pub fn has(&self, k: Keyword) -> bool {
+        self.keywords.contains(&k)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

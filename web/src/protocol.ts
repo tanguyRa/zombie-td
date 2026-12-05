@@ -10,6 +10,8 @@ import type { BuildingChunk } from "./map/chunks";
 
 export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_won";
 export type CardKind = "fortification" | "armament" | "tactical";
+/** A card keyword (cards.json `keywords`). */
+export type CardKeyword = "consumable" | "surplus";
 export type TargetKind = "buildings" | "polyline" | "point";
 export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] };
 
@@ -47,6 +49,7 @@ export interface MatchStatus {
   income: { base: number; civilians: number };
   deck_count: number;
   discard_count: number;
+  exile_count: number;
   reshuffles: number;
   retries: number;
   restarts: number;
@@ -68,6 +71,7 @@ export interface HandCard {
   rarity: "common" | "uncommon" | "rare" | "legendary";
   cost: number;
   target: TargetKind;
+  keywords: CardKeyword[];
   keep: boolean;
   playable: boolean;
 }

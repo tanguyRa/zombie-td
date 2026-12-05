@@ -183,6 +183,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 .hcard .c-kind { display: flex; font-size: 9cqw; color: var(--kc); }
 .hcard .c-name { font-weight: 700; font-size: 11.5cqw; line-height: 1.05; }
 .hcard .c-rarity { display: flex; margin-left: auto; font-size: 8cqw; color: var(--rc); }
+.hcard .c-keywords { font: 700 7.5cqw/1 system-ui, sans-serif; color: #f1c04a; }
 .hcard .c-stats { display: flex; flex-wrap: wrap; gap: 1.5cqw 4cqw; }
 .hcard .c-stat { display: inline-flex; align-items: center; gap: 1.6cqw; font-size: 8.4cqw; line-height: 1; white-space: nowrap; }
 .hcard .c-stat .i { font-size: 9cqw; color: var(--kc); }

@@ -59,6 +59,7 @@
     "supply_base_income": 6,
     "supply_civilians_per_point": [150, 200, 250, 300, 400, 500, 650, 800],
     "mulligan_cost": 1,
+    "surplus_supply": 1,
     "repair_cost_factor": 0.5,
     "pull_down_refund": 0.5
   },

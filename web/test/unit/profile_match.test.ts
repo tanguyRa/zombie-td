@@ -21,6 +21,7 @@ const status = (over: Partial<MatchStatus> = {}): MatchStatus =>
     income: { base: 6, civilians: 0 },
     deck_count: 15,
     discard_count: 0,
+    exile_count: 0,
     reshuffles: 0,
     retries: 0,
     restarts: 0,
