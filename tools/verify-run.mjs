@@ -47,7 +47,7 @@ const shell = arg("--shell");
 if (!!level === !!chunks || !!chunks !== !!shell) usage("give either --level, or --chunks and --shell");
 
 // One number grammar with `sim-headless verify` (parse_integer and
-// parse_decimal in crates/sim-headless/src/verify.rs, same tests): a seed
+// parse_decimal in crates/sim-core/src/record.rs, same tests): a seed
 // is `^\d+$` up to 2^64 - 1, a multiplier a plain decimal `^\d+(\.\d+)?$`
 // (no sign, spaces, exponent, hex, inf or nan).
 const U64_MAX = (1n << 64n) - 1n;

@@ -1716,8 +1716,9 @@ yet: that comes after T5).
   exponent, `inf` or `nan` is a usage error (exit 2) naming the flag,
   before any file is read. Before, Rust's `parse` took `+3` and `inf`
   and JS's `Number` took `0x1`, ` 3 ` and `1e3`. `parse_integer` /
-  `parse_decimal` (sim-headless `verify.rs`) have unit tests, and the CLI
-  test runs the same refused and accepted values through both tools.
+  `parse_decimal` (sim-core `record.rs`, also used by game scripts) have
+  unit tests, and the CLI test runs the same refused and accepted values
+  through both tools.
 - **Shell bounds** (`ShellLimits::for_config`, checked by
   `Match::new_streaming` itself as `MatchError::BadShell` before the grid
   is allocated, and by the verifier on the record's shell as `bad_shell`

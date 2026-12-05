@@ -10,7 +10,7 @@ use crate::cards::CardDb;
 use crate::config::Config;
 use crate::level::LevelPack;
 use crate::match_::{Action, Match, MatchSetup, Phase, Target};
-use crate::record::{replay_with, ExpectedRun, ReplayLimits, ReplayMap, ReplaySummary, RunRecord};
+use crate::record::{parse_decimal, parse_integer, replay_with, ExpectedRun, ReplayLimits, ReplayMap, ReplaySummary, RunRecord};
 
 // ------------------------------------------------------------------ script
 
@@ -193,20 +193,12 @@ fn parse_phase(s: &str) -> Option<Phase> {
     [Phase::Prep, Phase::Running, Phase::WaveWon, Phase::WaveLost, Phase::MatchWon].into_iter().find(|&p| phase_name(p) == s)
 }
 
-/// A whole number, `^\d+$` (the grammar of `sim-headless verify`).
 fn integer(what: &str, v: &str) -> Result<u64, String> {
-    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("{what} {v:?}: not a whole number (digits only)"));
-    }
-    v.parse::<u64>().map_err(|_| format!("{what} {v:?}: over 18446744073709551615"))
+    parse_integer(v).map_err(|e| format!("{what} {v:?}: {e}"))
 }
 
-/// A plain decimal, `^\d+(\.\d+)?$` (the grammar of `sim-headless verify`).
 fn decimal(what: &str, v: &str) -> Result<f32, String> {
-    let (int, frac) = v.split_once('.').unwrap_or((v, "0"));
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let k: Option<f32> = if digits(int) && digits(frac) { v.parse().ok().filter(|k: &f32| k.is_finite()) } else { None };
-    k.ok_or_else(|| format!("{what} {v:?}: not a plain decimal number (digits, optionally a point and more digits)"))
+    parse_decimal(v).map_err(|e| format!("{what} {v:?}: {e}"))
 }
 
 fn no_args(word: &str, args: &[&str], c: Command) -> Result<Command, String> {

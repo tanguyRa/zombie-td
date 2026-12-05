@@ -312,6 +312,30 @@ pub enum ReplayMap<'a> {
     Chunks { shell: &'a LevelPack, chunks: &'a [BuildingChunk] },
 }
 
+/// The one number grammar of `sim-headless verify`, game scripts (`play`)
+/// and `tools/verify-run.mjs` (same rules, same tests): seeds and tick
+/// counts are `^\d+$`.
+pub fn parse_integer(v: &str) -> Result<u64, String> {
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("not a whole number (digits only)".into());
+    }
+    v.parse::<u64>().map_err(|_| "over 18446744073709551615".into())
+}
+
+/// Multipliers are a plain decimal, `^\d+(\.\d+)?$`.
+pub fn parse_decimal(v: &str) -> Result<f32, String> {
+    let (int, frac) = v.split_once('.').unwrap_or((v, "0"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(int) || !digits(frac) {
+        return Err("not a plain decimal number (digits, optionally a point and more digits)".into());
+    }
+    let k: f32 = v.parse().map_err(|e| format!("{e}"))?;
+    if !k.is_finite() {
+        return Err("too large".into());
+    }
+    Ok(k)
+}
+
 /// What the server issued for this run (DECISIONS.md, "Run records (T4)"):
 /// the seed it handed out, the deck it checked ownership of, and the
 /// difficulty's multiplier. Each field given must equal the record's

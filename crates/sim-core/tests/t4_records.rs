@@ -19,7 +19,7 @@ use common::bot::{play_prep, play_tactical, repair_fences, run_wave, steps};
 use sim_core::cards::CardKind;
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, AttemptResult, BuildingChunk, Match, MatchError, MatchSetup, Phase, StructureKind, Target};
-use sim_core::record::{replay_with, ExpectedRun, ReplayLimits, ReplayMap, ReplayProgress, RunRecord, SIM_RULES_VERSION};
+use sim_core::record::{parse_decimal, parse_integer, replay_with, ExpectedRun, ReplayLimits, ReplayMap, ReplayProgress, RunRecord, SIM_RULES_VERSION};
 use sim_core::{replay, CardDb, Config, VerifyError};
 
 const GOLDEN: &str = "run_record_golden.json";
@@ -939,4 +939,23 @@ fn the_replayer_steps_to_the_same_summary_with_every_check() {
     let t = m.tick();
     assert_eq!(rp.step(&mut m), Err(e));
     assert_eq!(m.tick(), t, "a rejected replay stops");
+}
+
+/// The grammar shared with `tools/verify-run.mjs` (the CLI test runs the
+/// same values through both).
+#[test]
+fn numbers_are_digits_or_a_plain_decimal() {
+    for (v, want) in [("0", Some(0)), ("2", Some(2)), ("007", Some(7)), ("18446744073709551615", Some(u64::MAX))] {
+        assert_eq!(parse_integer(v).ok(), want, "{v:?}");
+    }
+    for v in ["", "+3", "-1", " 3", "3 ", "0x1", "1e3", "3.0", "18446744073709551616", "\u{663}"] {
+        assert!(parse_integer(v).is_err(), "{v:?} must be refused");
+    }
+    for (v, want) in [("0.3", 0.3f32), ("1", 1.0), ("0.375", 0.375), ("2.50", 2.5)] {
+        assert_eq!(parse_decimal(v).map(f32::to_bits), Ok(want.to_bits()), "{v:?}");
+    }
+    let huge = format!("1{}", "0".repeat(400));
+    for v in ["", "+0.3", "-0.3", " 0.3", "0.3 ", ".3", "3.", "0x1", "1e-1", "1E2", "inf", "NaN", "0.3.1", huge.as_str()] {
+        assert!(parse_decimal(v).is_err(), "{v:?} must be refused");
+    }
 }
