@@ -56,6 +56,16 @@ pub enum Until {
     Tick(u64),
 }
 
+impl Until {
+    pub fn reached(self, phase: Phase, tick: u64) -> bool {
+        match self {
+            Until::WaveEnd => phase != Phase::Running,
+            Until::Prep => phase == Phase::Prep,
+            Until::Tick(t) => tick >= t,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Phase,
@@ -380,26 +390,6 @@ impl View {
     }
 }
 
-/// When a step op stops.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// The phase is no longer `Running`.
-    WaveEnd,
-    Prep,
-    /// The match tick reaches this value.
-    Tick(u64),
-}
-
-impl Stop {
-    pub fn reached(self, phase: Phase, tick: u64) -> bool {
-        match self {
-            Stop::WaveEnd => phase != Phase::Running,
-            Stop::Prep => phase == Phase::Prep,
-            Stop::Tick(t) => tick >= t,
-        }
-    }
-}
-
 /// Which check of a game failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
@@ -470,7 +460,7 @@ pub enum Op {
     Apply { line: usize, action: Action },
     /// Step until `stop` is reached, at most `max_ticks` ticks; not reached
     /// by then is a `Check::Action` failure at `line`.
-    Step { line: usize, stop: Stop, max_ticks: u64 },
+    Step { line: usize, stop: Until, max_ticks: u64 },
     /// The game is over: take the record.
     Done,
     Fail(Failure),
@@ -523,12 +513,10 @@ impl Interpreter {
                 Command::Start => apply(Action::StartWave),
                 Command::Next => apply(Action::NextWave),
                 Command::Retry => apply(Action::RetryWave),
-                Command::Step(n) => step(Stop::Tick(view.tick.saturating_add(*n))),
+                Command::Step(n) => step(Until::Tick(view.tick.saturating_add(*n))),
                 Command::Until(Until::WaveEnd) if view.phase != Phase::Running => fail(Check::Action, format!("no wave is running (phase {})", phase_name(view.phase))),
-                Command::Until(Until::WaveEnd) => step(Stop::WaveEnd),
-                Command::Until(Until::Prep) => step(Stop::Prep),
                 Command::Until(Until::Tick(t)) if *t < view.tick => fail(Check::Action, format!("tick {t} is already past (tick {})", view.tick)),
-                Command::Until(Until::Tick(t)) => step(Stop::Tick(*t)),
+                Command::Until(u) => step(*u),
             };
             return self.failed(op);
         }

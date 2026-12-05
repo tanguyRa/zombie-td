@@ -4,7 +4,7 @@
 mod common;
 
 use sim_core::match_::{Action, Phase, Target};
-use sim_core::play::{self, Check, Cmp, Command, DeckSpec, Interpreter, Op, Stop, View};
+use sim_core::play::{self, Check, Cmp, Command, DeckSpec, Interpreter, Op, Until, View};
 use sim_core::record::ReplayLimits;
 use sim_core::CardDb;
 
@@ -131,21 +131,21 @@ fn the_interpreter_turns_lines_into_ops() {
     assert_eq!(it.next(&prep), Op::Apply { line: 7, action: Action::PlayCard { hand_index: 1, target: Target::Buildings(vec![9]) } });
     assert_eq!(it.next(&prep), Op::Apply { line: 8, action: Action::StartWave });
     // `step n` runs to an absolute tick.
-    assert_eq!(it.next(&running), Op::Step { line: 9, stop: Stop::Tick(170), max_ticks: lim.max_wave_ticks });
-    assert_eq!(it.next(&running), Op::Step { line: 10, stop: Stop::WaveEnd, max_ticks: lim.max_wave_ticks });
+    assert_eq!(it.next(&running), Op::Step { line: 9, stop: Until::Tick(170), max_ticks: lim.max_wave_ticks });
+    assert_eq!(it.next(&running), Op::Step { line: 10, stop: Until::WaveEnd, max_ticks: lim.max_wave_ticks });
     assert_eq!(it.next(&view(Phase::WaveWon, 300)), Op::Apply { line: 11, action: Action::NextWave });
     assert_eq!(it.next(&prep), Op::Apply { line: 12, action: Action::RetryWave });
-    assert_eq!(it.next(&prep), Op::Step { line: 13, stop: Stop::Tick(900), max_ticks: lim.max_wave_ticks });
-    assert_eq!(it.next(&prep), Op::Step { line: 14, stop: Stop::Prep, max_ticks: lim.max_wave_ticks });
+    assert_eq!(it.next(&prep), Op::Step { line: 13, stop: Until::Tick(900), max_ticks: lim.max_wave_ticks });
+    assert_eq!(it.next(&prep), Op::Step { line: 14, stop: Until::Prep, max_ticks: lim.max_wave_ticks });
     assert_eq!(it.next(&prep), Op::Done);
     assert_eq!(it.next(&prep), Op::Done, "done stays done");
     // Steps never pass the match's tick bound.
     let mut it = Interpreter::new(&parse("step 5\n").unwrap(), lim.clone());
-    assert_eq!(it.next(&view(Phase::Prep, lim.max_ticks - 3)), Op::Step { line: 6, stop: Stop::Tick(lim.max_ticks + 2), max_ticks: 3 });
-    // Stop conditions.
-    assert!(Stop::WaveEnd.reached(Phase::WaveLost, 0) && !Stop::WaveEnd.reached(Phase::Running, 0));
-    assert!(Stop::Prep.reached(Phase::Prep, 0) && !Stop::Prep.reached(Phase::Running, 0));
-    assert!(Stop::Tick(10).reached(Phase::Running, 10) && !Stop::Tick(10).reached(Phase::Running, 9));
+    assert_eq!(it.next(&view(Phase::Prep, lim.max_ticks - 3)), Op::Step { line: 6, stop: Until::Tick(lim.max_ticks + 2), max_ticks: 3 });
+    // Until conditions.
+    assert!(Until::WaveEnd.reached(Phase::WaveLost, 0) && !Until::WaveEnd.reached(Phase::Running, 0));
+    assert!(Until::Prep.reached(Phase::Prep, 0) && !Until::Prep.reached(Phase::Running, 0));
+    assert!(Until::Tick(10).reached(Phase::Running, 10) && !Until::Tick(10).reached(Phase::Running, 9));
     // The end of the script is an implicit `end`.
     let mut it = Interpreter::new(&parse("").unwrap(), lim);
     assert_eq!(it.next(&prep), Op::Done);

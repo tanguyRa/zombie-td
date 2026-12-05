@@ -2610,8 +2610,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **The `cargo test` wrapper** is generated: `sim-headless/build.rs` writes
   one `#[test]` per `golden/*.zt`, each running `sim-headless golden --game
   <name>`. Only the full `sim-headless golden` checks that no manifest game
-  is gone. Games run in parallel (one thread per core) and are reported in
-  name order.
+  is gone. It plays games one after another, in name order; `cargo test`
+  runs the per-game wrappers in parallel.
 - **`./test.sh fast|all`** runs `sim-headless golden`; the `wasm` and
   `browser` tiers exit 2 until their runners exist. `run-all.sh` keeps its
   test steps for now.

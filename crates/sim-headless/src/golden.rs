@@ -174,32 +174,14 @@ pub fn cmd_golden(args: &[String]) {
             }
         }
     }
-    // Games in parallel, one per thread at a time; reported in name order.
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(games.len().max(1));
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut results: Vec<(usize, String, Result<String, Failure>)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(file) = games.get(i) else { break };
-                        let name = file.trim_end_matches(".zt").to_string();
-                        let path = dir.join(file);
-                        let r = manifest_check(&manifest, &path, file)
-                            .and_then(|()| play_text(&std::fs::read_to_string(&path).map_err(|e| Failure::new(Check::Parse, format!("{e}")))?, Some(&name)))
-                            .map(|p| pass_line(&name, &p));
-                        out.push((i, name, r));
-                    }
-                    out
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().expect("golden worker")).collect()
-    });
-    results.sort_by_key(|r| r.0);
-    lines.extend(results.into_iter().map(|(_, n, r)| (n, r)));
+    for file in &games {
+        let name = file.trim_end_matches(".zt").to_string();
+        let path = dir.join(file);
+        let r = manifest_check(&manifest, &path, file)
+            .and_then(|()| play_text(&std::fs::read_to_string(&path).map_err(|e| Failure::new(Check::Parse, format!("{e}")))?, Some(&name)))
+            .map(|p| pass_line(&name, &p));
+        lines.push((name, r));
+    }
     let failed = lines.iter().filter(|l| l.1.is_err()).count();
     for (name, r) in &lines {
         match r {
