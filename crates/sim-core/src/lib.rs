@@ -10,6 +10,7 @@ pub mod grid;
 pub mod level;
 pub mod mapsnap;
 pub mod match_;
+pub mod play;
 pub mod record;
 pub mod rng;
 pub mod sim;

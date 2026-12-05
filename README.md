@@ -49,6 +49,7 @@ wasm-pack and Node 22 on the host, the commands below also work without the
 | Headless test suite | `./dev.sh cargo test --release` | All tests green |
 | Headless test suite with debug assertions | `./dev.sh env CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo test --release --workspace` | All tests green with `debug_assert!`s on (release speed, own build cache) |
 | Native = WASM hash test | `./dev.sh wasm-pack test --node --release crates/sim-wasm` | WASM reproduces the native hashes and verifies the golden 8-wave run record |
+| Golden games (fast tier) | `./test.sh fast` (or `cargo run --release -p sim-headless -- golden`) | One line per game of `golden/`: played headless, expectations checked, run record verified by the anti-cheat (`golden/README.md`); exit 1 on any failure. `play --script <game.zt>` plays one script |
 | Verify a run record | `./dev.sh cargo run --release -p sim-headless -- verify run.json --level paris-marais --expect-seed 1` | `verified: …` and the replay summary (exit 0), or `rejected: …` naming the first diverging wave attempt (exit 1) |
 | Headless report | `./dev.sh cargo run --release -p sim-headless -- report` | `reports/headless-report.md` and `.html` (charts), raw `reports/*.json` and `*.csv` |
 | Typecheck (app, E2E and unit tests) | `./dev.sh bash -c "cd web && npm ci && npm run wasm && npm run typecheck"` | No TypeScript error |

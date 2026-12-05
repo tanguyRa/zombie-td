@@ -11,10 +11,13 @@
 //!        [--multiplier 0.3] [--fast-forward-to 8] [--record run.json]   # level may also be marais-tiled:1300
 //!   cargo run --release -p sim-headless -- verify run.json (--level paris-marais | --chunks chunks.json --shell shell.json)
 //!        [--expect-seed 3] [--expect-deck a,b,...] [--expect-multiplier 0.3]
+//!   cargo run --release -p sim-headless -- play --script golden/<game>.zt [--record run.json]
+//!   cargo run --release -p sim-headless -- golden [--game <name>] [--add-new]   # golden/README.md
 
 mod bench;
 mod charts;
 mod common;
+mod golden;
 mod matchcmd;
 mod report;
 mod scale;
@@ -42,6 +45,8 @@ fn main() {
         "run" => cmd_run(&args),
         "match" => matchcmd::cmd(&args),
         "verify" => verify::cmd(&args),
+        "play" => golden::cmd_play(&args),
+        "golden" => golden::cmd_golden(&args),
         "bench" if args.iter().any(|a| a == "--scale") => cmd_scale(&args),
         "bench" => {
             let pop: u32 = arg(&args, "--pop", 100_000);
@@ -60,7 +65,7 @@ fn main() {
         }
         "report" => report::run(&args),
         _ => {
-            eprintln!("usage: sim-headless <report|run|match|verify|bench|scenarios> [options]");
+            eprintln!("usage: sim-headless <report|run|match|verify|play|golden|bench|scenarios> [options]");
             std::process::exit(2);
         }
     }

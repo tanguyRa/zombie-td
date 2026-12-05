@@ -1,0 +1,27 @@
+# Wave 1 on the Marais played without a defence is lost; retried with three
+# rifle squads (the first by hand index, the others by card id), it is won
+# and the next wave's prep opens.
+game       wave1-lost-then-retried
+level      paris-marais
+seed       2
+deck       starter
+multiplier 0.3
+
+start
+until wave_end
+expect phase == wave_lost
+expect waves_won == 0
+retry
+expect phase == prep
+play 2 buildings 338,224,248
+play rifles buildings 332,100,263
+play rifles buildings 342,584,268
+start
+until wave_end
+expect phase == wave_won
+expect saved >= 0.95
+expect waves_won == 1
+next
+expect wave == 2
+expect phase == prep
+end

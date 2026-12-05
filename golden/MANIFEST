@@ -1,0 +1,4 @@
+# The committed golden games: FNV-1a 64 of each file's bytes, then its
+# name. Never edit or delete a line (golden/README.md): new games are
+# appended by `sim-headless golden --add-new`.
+d7d457fb73385de1  wave1-lost-then-retried.zt

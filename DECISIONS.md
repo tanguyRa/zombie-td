@@ -2572,3 +2572,50 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   panel's buttons, the targeting and inspect panels and the window
   shortcuts stay in `main.ts`. Done before the Peek layout and Poster
   cards so those two can change the hand and the corner panels apart.
+
+## Golden games
+
+- **One interpreter, in sim-core** (`sim-core/src/play.rs`): the parser,
+  the interpreter and the native runner of the game-script language
+  (golden/README.md). The interpreter is a pure state machine,
+  `Interpreter::next(&View) -> Op` (apply an action, step until a
+  condition, done, or fail); expectations are checked inside it on the
+  view, so a runner only applies actions and steps, natively, in WASM or
+  through the browser's worker.
+- **Every header line is required** (`game`, `level`, `seed`, `deck`,
+  `multiplier`): a committed game must not change meaning when a default
+  (the config's base multiplier, the starter deck) changes. `deck starter`
+  is resolved from the cards the game is played with.
+- **The anti-cheat's expected run is the header's setup**, resolved
+  (seed, deck ids, multiplier): all three are checked, as a server does.
+- **Steps are bounded by the verifier's limits**
+  (`ReplayLimits::for_config`): a `step` / `until` fails after a wave's or
+  a prep's longest allowed length, or at the match's tick bound, instead of
+  looping; a game the verifier would reject for its length fails earlier,
+  at the line that caused it.
+- **`until wave_end` outside a running wave is an error**, not a no-op:
+  it would hide a `start` the match refused or forgot.
+- **`saved` is a fraction** (`WaveResult::saved`, as in the run record),
+  of the last ended wave.
+- **Number grammar** as `sim-headless verify`: seeds and counts `^\d+$`,
+  the multiplier and `saved` a plain decimal `^\d+(\.\d+)?$`.
+- **Immutability by a manifest** (`golden/MANIFEST`: FNV-1a 64 of each
+  game file and its name). A game missing from it, edited, or deleted
+  (neither in `golden/` nor `golden/retired/`) fails the `manifest` check;
+  `sim-headless golden --add-new` only appends. The game's `game` line must
+  be its file name.
+- **Failure checks** reported per game: `manifest`, `parse`, `setup`
+  (unknown level or card), `action` (a refused action, a card not in hand,
+  a step that doesn't reach its point), `expectation`, `anti-cheat`.
+- **The `cargo test` wrapper** is generated: `sim-headless/build.rs` writes
+  one `#[test]` per `golden/*.zt`, each running `sim-headless golden --game
+  <name>`. Only the full `sim-headless golden` checks that no manifest game
+  is gone. Games run in parallel (one thread per core) and are reported in
+  name order.
+- **`./test.sh fast|all`** runs `sim-headless golden`; the `wasm` and
+  `browser` tiers exit 2 until their runners exist. `run-all.sh` keeps its
+  test steps for now.
+- **The first game**, `wave1-lost-then-retried` (Marais, seed 2, starter
+  deck, 0.3): wave 1 lost without a defence, retried with three rifle
+  squads on the buildings `sim-headless match` picks, won (3,608 ticks,
+  about 3 s).
