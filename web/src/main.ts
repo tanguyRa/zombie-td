@@ -137,8 +137,21 @@ interface Selection {
   handIndex: number;
   card: HandCard;
   picked: number[]; // buildings
-  draft: number[][] | null; // polyline being dragged
+  /** Convoy route: the polyline being dragged. Fence: the corners clicked
+   *  so far (the outline closes back to the first corner from 3 corners). */
+  draft: number[][] | null;
+  /** Placed length of what is drawn now (for a fence: the corners plus the
+   *  mouse point), or why it can't be placed; null until measured. */
   draftInfo: { length: number | null; error: string | null } | null;
+  /** Fence: the mouse point on the map (the next corner if clicked). */
+  hover: number[] | null;
+  /** Fence: placed length of the clicked corners alone (what Confirm plays). */
+  placedInfo: { length: number | null; error: string | null } | null;
+  /** Fence: corner clicks run one after another (each is checked first). */
+  cornerQueue: Promise<void>;
+  /** Fence: why the core refused the last Confirm (cleared when a corner
+   *  changes): shown in red, Confirm stays off until then. */
+  refusal: string | null;
   /** A play of this selection is waiting for the core's answer: clicks and
    *  drags are ignored meanwhile. */
   busy: boolean;
@@ -401,6 +414,16 @@ if (TEST_MODE) {
       drawn: () => structuredClone(drawn),
       hint: () => $("hint").textContent ?? "",
       selection: () => (sel ? { handIndex: sel.handIndex, card: sel.card.card, picked: [...sel.picked] } : null),
+      fence: () =>
+        sel && isFence(sel)
+          ? {
+              corners: (sel.draft ?? []).map((p) => [p[0], p[1]]),
+              length: sel.draftInfo?.length ?? null,
+              over: overLimit(sel, sel.draftInfo),
+              canConfirm: !($("sel-place") as HTMLButtonElement).disabled,
+              refusedCorners: fenceCornersRefused,
+            }
+          : null,
       inspected: () => (inspected ? { ...inspected } : null),
       toSim,
       toLngLat,
@@ -441,7 +464,9 @@ async function onMapClick(x: number, y: number) {
     const s = sel;
     if (s.busy) return;
     const c = s.card;
-    if (c.target === "point") {
+    if (isFence(s)) {
+      fenceClick(s, x, y);
+    } else if (c.target === "point") {
       await playSelection(s, { point: [x, y] });
     } else if (c.target === "buildings") {
       let pick: Pick;
@@ -508,7 +533,10 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
   let target: Target;
   if (given) target = given;
   else if (s.card.target === "buildings") target = { buildings: [...s.picked] };
-  else if (s.card.target === "polyline" && s.draft) target = { polyline: s.draft.map((p) => [p[0], p[1]] as [number, number]) };
+  else if (isFence(s)) {
+    if (!s.draft || s.draft.length < 2) return;
+    target = { polyline: fencePath(s.draft).map((p) => [p[0], p[1]] as [number, number]) };
+  } else if (s.card.target === "polyline" && s.draft) target = { polyline: s.draft.map((p) => [p[0], p[1]] as [number, number]) };
   else return;
   s.busy = true;
   updateTargeting();
@@ -516,6 +544,13 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
   s.busy = false;
   if (sel !== s) return; // cleared meanwhile (the card left the hand, the phase changed)
   if (e) {
+    if (isFence(s)) {
+      // A refused fence keeps its corners: the player moves on from there
+      // (Backspace drops the last one) or cancels.
+      s.refusal = e.message;
+      updateTargeting();
+      return;
+    }
     clearTimeout(trailingMeasure);
     s.draft = null;
     s.draftInfo = null;
@@ -524,12 +559,146 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
   } else clearSelection();
 }
 
+// ---------------------------------------------------------------- fence outline
+// Corners not added because the fence would be too long (the test hook reads it).
+let fenceCornersRefused = 0;
+/** A fence card: placed corner by corner (clicks), not dragged. */
+function isFence(s: Selection | null): boolean {
+  return !!s && s.card.target === "polyline" && CARDS.get(s.card.card)?.effect.type === "fence";
+}
+/** The fence line through `corners`: from 3 corners it closes back to the
+ *  first one (a fenced-off area); 2 corners are a single stretch. */
+function fencePath(corners: number[][]): number[][] {
+  return corners.length >= 3 ? [...corners, corners[0]] : corners;
+}
+/** The fence as it would be with the mouse point as the next corner. */
+function fencePreview(s: Selection): number[][] {
+  const pts = s.draft ? [...s.draft] : [];
+  if (s.hover) pts.push(s.hover);
+  return fencePath(pts);
+}
+function fenceLimit(s: Selection): number {
+  return CARDS.get(s.card.card)?.effect.length_m ?? Infinity;
+}
+const overLimit = (s: Selection, info: { length: number | null; error: string | null } | null) =>
+  !!info && (!!info.error || (info.length !== null && info.length > fenceLimit(s) + 1e-3));
+
+// Measurements are answered in order; each carries the generation it was
+// asked at, so an answer for an outline that changed since is dropped.
+let fenceGen = 0;
+async function measureFence(s: Selection) {
+  const gen = ++fenceGen;
+  const preview = fencePreview(s);
+  const corners = s.draft ? fencePath(s.draft) : [];
+  const measure = async (pts: number[][]) => {
+    if (pts.length < 2) return null;
+    try {
+      return await fenceLength(pts.flat());
+    } catch {
+      return undefined; // the match stopped
+    }
+  };
+  const [a, b] = await Promise.all([measure(preview), measure(corners)]);
+  if (a === undefined || b === undefined || sel !== s || gen !== fenceGen) return;
+  s.draftInfo = a && { length: a.length, error: a.error };
+  s.placedInfo = b && { length: b.length, error: b.error };
+  updateTargeting();
+}
+
+/** A click while placing a fence: on the first corner (from 3 corners) it
+ *  closes the area and confirms, anywhere else it adds a corner. Clicks are
+ *  handled one after another, each on the corners as they are by then. */
+function fenceClick(s: Selection, x: number, y: number) {
+  fenceQueue(s, () => {
+    if (!nearFirstCorner(s, x, y)) return addFenceCorner(s, x, y);
+    if (s.draft!.length >= 3) return confirmFence(s);
+    // Two corners and back to the first: that would double the line.
+    setHint("An area needs a third corner first (or Confirm for a single stretch).", true);
+  });
+}
+
+/** Run a fence step after the ones before it (corner clicks, Backspace,
+ *  Confirm), so each acts on the corners as the player left them. */
+function fenceQueue(s: Selection, step: () => void | Promise<void>) {
+  s.cornerQueue = s.cornerQueue.then(step);
+}
+
+/** Within 10 px of the first corner on screen, with 2 corners or more. */
+function nearFirstCorner(s: Selection, x: number, y: number): boolean {
+  if (!s.draft || s.draft.length < 2) return false;
+  const a = toLngLat(s.draft[0][0], s.draft[0][1]);
+  const b = toLngLat(x, y);
+  if (!a || !b) return false;
+  const pa = map.project([a.lng, a.lat]);
+  const pb = map.project([b.lng, b.lat]);
+  return Math.hypot(pa.x - pb.x, pa.y - pb.y) <= 10;
+}
+
+async function confirmFence(s: Selection) {
+  if (sel !== s) return;
+  // Right after a corner, its length may still be on the way.
+  if (!s.placedInfo && s.draft && s.draft.length >= 2) {
+    const corners = s.draft;
+    try {
+      const r = await fenceLength(fencePath(corners).flat());
+      if (sel === s && s.draft === corners) s.placedInfo = { length: r.length, error: r.error };
+    } catch {
+      return;
+    }
+    updateTargeting();
+  }
+  if (sel === s && !($("sel-place") as HTMLButtonElement).disabled) await playSelection(s);
+}
+
+/** Add a corner at the clicked point, unless it makes the fence too long. */
+async function addFenceCorner(s: Selection, x: number, y: number) {
+  for (;;) {
+    if (sel !== s || s.busy) return;
+    const base = s.draft;
+    const last = base?.[base.length - 1];
+    if (last && Math.hypot(x - last[0], y - last[1]) < 1) return; // a double click
+    const corners = [...(base ?? []), [x, y]];
+    if (corners.length >= 2) {
+      let r: Awaited<ReturnType<typeof fenceLength>>;
+      try {
+        r = await fenceLength(fencePath(corners).flat());
+      } catch {
+        return;
+      }
+      if (sel !== s || s.busy) return;
+      if (s.draft !== base) continue; // a corner was dropped meanwhile: check again
+      if (overLimit(s, r)) {
+        fenceCornersRefused++;
+        setHint(r.error ?? `Too long: ${r.length!.toFixed(0)} m / ${fenceLimit(s).toFixed(0)} m. Put this corner closer.`, true);
+        return;
+      }
+    }
+    s.draft = corners;
+    s.hover = [x, y];
+    s.refusal = null;
+    s.draftInfo = s.placedInfo = null;
+    updateTargeting();
+    void measureFence(s);
+    return;
+  }
+}
+
+function removeFenceCorner(s: Selection) {
+  if (sel !== s || !s.draft?.length || s.busy) return;
+  // A new list (not pop): a corner check in flight sees the change.
+  s.draft = s.draft.length > 1 ? s.draft.slice(0, -1) : null;
+  s.draftInfo = s.placedInfo = null;
+  s.refusal = null;
+  updateTargeting();
+  void measureFence(s);
+}
+
 // Line drag for polyline cards (fortifications, convoy routes): map panning
 // is disabled while such a card is selected.
 let lastLengthQuery = 0;
 let trailingMeasure = 0;
 map.on("mousedown", (e) => {
-  if (!inGame() || !sel || sel.busy || sel.card.target !== "polyline" || e.originalEvent.button !== 0) return;
+  if (!inGame() || !sel || sel.busy || sel.card.target !== "polyline" || isFence(sel) || e.originalEvent.button !== 0) return;
   const p = toSim(e.lngLat);
   if (!p) return;
   sel.draft = [p];
@@ -537,6 +706,21 @@ map.on("mousedown", (e) => {
   updateTargeting();
 });
 map.on("mousemove", (e) => {
+  if (sel && isFence(sel)) {
+    const s = sel;
+    const p = inGame() && !replay ? toSim(e.lngLat) : null;
+    if (!p || s.busy) return;
+    s.hover = p;
+    if (!s.draft) return; // nothing to measure before the first corner
+    const now = performance.now();
+    clearTimeout(trailingMeasure);
+    if (now - lastLengthQuery > 80) {
+      lastLengthQuery = now;
+      void measureFence(s);
+    } else trailingMeasure = window.setTimeout(() => void measureFence(s), 100);
+    updateTargeting();
+    return;
+  }
   if (!sel?.draft || sel.busy) return;
   const p = toSim(e.lngLat);
   if (!p) return;
@@ -552,8 +736,14 @@ map.on("mousemove", (e) => {
   } else trailingMeasure = window.setTimeout(() => void measureDraft(), 100);
   updateTargeting();
 });
+map.on("mouseout", () => {
+  if (!sel || !isFence(sel) || !sel.hover) return;
+  sel.hover = null;
+  void measureFence(sel);
+  updateTargeting();
+});
 window.addEventListener("mouseup", () => {
-  if (!sel?.draft || sel.busy) return;
+  if (!sel?.draft || sel.busy || isFence(sel)) return;
   if (sel.draft.length >= 2) void playSelection();
   else {
     sel.draft = null;
@@ -586,19 +776,29 @@ function drawnLength(d: number[][] | null): number {
 
 function selectCard(i: number) {
   const c = hand[i];
-  if (!c || replay) return;
+  if (!c || replay || sel?.busy) return; // a play on its way: wait for its answer
   if (sel?.handIndex === i) {
     clearSelection();
     return;
   }
+  if (c.target === "polyline" && CARDS.get(c.card)?.effect.type === "fence" && !c.playable) {
+    // A fence leaves the hand while it is placed: not one that can't be played.
+    toast(status && c.cost > status.supply ? `${c.name} needs ${c.cost} supply, you have ${status.supply}` : `${c.name} can't be played now`);
+    return;
+  }
   inspected = null;
   updateInspect();
-  sel = { handIndex: i, card: c, picked: [], draft: null, draftInfo: null, busy: false };
-  if (c.target === "polyline") map.dragPan.disable();
+  sel = { handIndex: i, card: c, picked: [], draft: null, draftInfo: null, hover: null, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
+  // Convoy routes are dragged (no panning meanwhile); fence corners are
+  // clicks, so a drag still pans the map.
+  if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
   else map.dragPan.enable();
+  if (isFence(sel)) map.doubleClickZoom.disable();
+  else map.doubleClickZoom.enable();
   map.getCanvas().style.cursor = c.target === "polyline" ? "crosshair" : "pointer";
   updateTargeting();
   renderHand();
+  updateHud();
 }
 
 /** Drop the selection and everything that goes with it: targeting panel,
@@ -607,9 +807,11 @@ function clearSelection() {
   sel = null;
   clearTimeout(trailingMeasure);
   map.dragPan.enable();
+  map.doubleClickZoom.enable();
   map.getCanvas().style.cursor = "";
   updateTargeting();
   renderHand();
+  updateHud();
 }
 
 function setHint(t: string, over = false) {
@@ -624,9 +826,27 @@ function updateTargeting() {
   const c = sel.card;
   const def = CARDS.get(c.card);
   setText($("sel-name"), `${c.name} · ${c.cost} supply`);
+  ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
-  place.hidden = c.target !== "buildings";
-  if (c.target === "buildings") {
+  const fence = isFence(sel);
+  place.hidden = c.target !== "buildings" && !fence;
+  $("targeting").classList.toggle("over", fence && overLimit(sel, sel.draftInfo));
+  if (fence) {
+    const limit = fenceLimit(sel);
+    const corners = sel.draft?.length ?? 0;
+    setText(place, "Confirm");
+    place.disabled = sel.busy || corners < 2 || !sel.placedInfo || overLimit(sel, sel.placedInfo) || !!sel.refusal;
+    const info = sel.draftInfo;
+    if (sel.refusal) setHint(`${sel.refusal}. Move or drop a corner (Backspace), or Cancel.`, true);
+    else if (corners === 0) setHint(`Click the first corner of the fenced-off area (up to ${limit.toFixed(0)} m of fence)`);
+    else if (info?.error) setHint(info.error, true);
+    else {
+      const len = info?.length ?? sel.placedInfo?.length ?? null;
+      const shown = len !== null ? `${len.toFixed(0)} m / ${limit.toFixed(0)} m` : `… / ${limit.toFixed(0)} m`;
+      if (overLimit(sel, info)) setHint(`Too long: ${shown}. Bring the mouse closer, or Backspace to drop a corner.`, true);
+      else setHint(`${shown} · ${corners} corner${corners > 1 ? "s" : ""} · click to add a corner${corners >= 3 ? ", the first one or Confirm to close" : corners === 2 ? ", then Confirm" : ""}`);
+    }
+  } else if (c.target === "buildings") {
     const max = def?.effect.buildings ?? 1;
     setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max})`);
     setText(place, `Place (${sel.picked.length}/${max})`);
@@ -756,6 +976,8 @@ function renderHand() {
   const kept = keptNow();
   el.replaceChildren();
   for (const c of hand) {
+    // The fence being placed is out of the hand until Confirm or Cancel.
+    if (sel && isFence(sel) && sel.handIndex === c.hand_index) continue;
     const def = CARDS.get(c.card);
     const b = document.createElement("div");
     b.className = `hcard rarity-${c.rarity}${c.playable ? "" : " unplayable"}${sel?.handIndex === c.hand_index ? " selected" : ""}${replay ? " readonly" : ""}`;
@@ -1119,12 +1341,27 @@ function renderLayers(pos: F32, col: U8) {
       new PathLayer({
         ...g,
         id: "draft",
-        data: [sel.draft],
+        data: [isFence(sel) ? fencePreview(sel) : sel.draft],
         getPath: (d: number[][]) => d as [number, number][],
         getColor: sel.draftInfo?.error || draftOver() ? [230, 40, 40, 255] : [40, 40, 48, 230],
         getWidth: level.cell,
         widthUnits: "meters",
-        widthMinPixels: 2,
+        widthMinPixels: isFence(sel) ? 3 : 2,
+      }),
+    sel &&
+      isFence(sel) &&
+      sel.draft &&
+      new ScatterplotLayer({
+        ...g,
+        id: "draft-corners",
+        data: sel.draft,
+        getPosition: (d: number[]) => [d[0], d[1]],
+        radiusUnits: "pixels",
+        getRadius: 5,
+        stroked: true,
+        getFillColor: [255, 255, 255, 255],
+        getLineColor: draftOver() || sel.draftInfo?.error ? [230, 40, 40, 255] : [40, 40, 48, 255],
+        lineWidthMinPixels: 2,
       }),
   ].filter(Boolean);
   drawn = { layers: (layers as { id: string }[]).map((l) => l.id), fogRadius: fogRadii(), agents: n };
@@ -1589,7 +1826,8 @@ function updateHud() {
   set("h-inf", s.stats.infected.toLocaleString());
   set("h-zom", s.stats.zombies.toLocaleString());
   set("h-dead", s.stats.zombies_killed.toLocaleString());
-  set("h-supply", String(s.supply));
+  // A fence being placed holds its cost back (given back on Cancel).
+  set("h-supply", sel && isFence(sel) ? `${Math.max(0, s.supply - sel.card.cost)} (${sel.card.cost} held)` : String(s.supply));
   set("h-deck", `${s.deck_count} / ${s.discard_count}`);
   set("h-retries", String(s.retries));
   // Saved: civilians now over the wave's starting civilians (in prep: who
@@ -1758,8 +1996,15 @@ $("mulligan").addEventListener("click", () => {
   clearSelection();
   void phaseAct({ type: "mulligan" });
 });
-$("sel-place").addEventListener("click", () => void playSelection());
-$("sel-cancel").addEventListener("click", () => clearSelection());
+$("sel-place").addEventListener("click", () => {
+  const s = sel;
+  if (s && isFence(s)) fenceQueue(s, () => confirmFence(s));
+  else void playSelection();
+});
+$("sel-cancel").addEventListener("click", () => {
+  // A play on its way can't be called back: Cancel waits for its answer.
+  if (!sel?.busy) clearSelection();
+});
 $("i-repair").addEventListener("click", () => inspected && void uiAct({ type: "repair", fence_id: inspected.id }).then(closeInspect));
 $("i-pull").addEventListener("click", () => inspected && void uiAct({ type: "pull_down", placement_id: inspected.id }).then(closeInspect));
 $("i-close").addEventListener("click", closeInspect);
@@ -1783,7 +2028,20 @@ $("hash-toggle").addEventListener("change", (e) => (showHash = (e.target as HTML
 window.addEventListener("keydown", (e) => {
   const t = e.target as HTMLElement;
   if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+  if (e.key === "Backspace" && sel && isFence(sel)) {
+    e.preventDefault();
+    const s = sel;
+    fenceQueue(s, () => removeFenceCorner(s));
+    return;
+  }
+  if (e.key === "Enter" && sel && isFence(sel) && !t.closest("button, #hand")) {
+    e.preventDefault();
+    const s = sel;
+    fenceQueue(s, () => confirmFence(s));
+    return;
+  }
   if (e.key === "Escape") {
+    if (sel?.busy) return; // a play on its way: wait for its answer
     clearSelection();
     inspected = null;
     updateInspect();

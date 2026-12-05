@@ -93,6 +93,9 @@ export interface TestHookDeps {
   drawn(): { layers: string[]; fogRadius: { revealed: number; next: number }; agents: number };
   hint(): string;
   selection(): { handIndex: number; card: string; picked: number[] } | null;
+  /** The fence being placed: its corners, its measured length with the
+   *  mouse point, and whether that is over the card's limit. */
+  fence(): { corners: number[][]; length: number | null; over: boolean; canConfirm: boolean; refusedCorners: number } | null;
   /** The inspect panel's structure and the costs it shows, or null. */
   inspected(): { id: number; repairCost: number; refund: number } | null;
   toSim(ll: { lng: number; lat: number }): number[] | null;
@@ -140,6 +143,7 @@ export interface TestHook {
    *  disc, next ring) and the number of agents drawn. */
   readonly drawn: { layers: string[]; fogRadius: { revealed: number; next: number }; agents: number };
   readonly selection: { handIndex: number; card: string; picked: number[] } | null;
+  readonly fence: { corners: number[][]; length: number | null; over: boolean; canConfirm: boolean; refusedCorners: number } | null;
   readonly inspected: { id: number; repairCost: number; refund: number } | null;
   readonly mapIdle: boolean;
   /** The streamed map of a picked place, or null on a built-in level. */
@@ -292,6 +296,9 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
     },
     get selection() {
       return d.selection();
+    },
+    get fence() {
+      return d.fence();
     },
     get inspected() {
       return d.inspected();

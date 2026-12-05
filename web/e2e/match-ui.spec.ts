@@ -66,6 +66,40 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect.poll(() => hook(page, (h) => h.tick)).toBeGreaterThan(t0 + 200);
 });
 
+test("a fence card fences off an area: corners by click, closed outline, Confirm", async ({ page }) => {
+  // Seed 1's hand has the Light fence (400 m, cost 2) second.
+  await openLevel(page, MARAIS, 1);
+  expect((await hook(page, (h) => h.hand))[1].card).toBe("light_fence");
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  const tri: [number, number][] = [
+    [cx - 40, cy - 30],
+    [cx + 40, cy - 30],
+    [cx, cy + 40],
+  ];
+  const closed = [...tri, tri[0]];
+  const want = (await hookWith(page, (h, p) => h.fenceLength(p), closed))!;
+  expect(want).toBeGreaterThan(20);
+  expect(want).toBeLessThanOrEqual(400);
+  const err = await uiAction(page, async () => {
+    await clickCard(page, 1);
+    await expect(page.locator("#h-supply")).toHaveText("12 (2 held)");
+    for (const [i, [x, y]] of tri.entries()) {
+      await clickSim(page, x, y);
+      await expect.poll(() => hook(page, (h) => h.fence?.corners.length)).toBe(i + 1);
+    }
+    await expect.poll(() => hook(page, (h) => h.fence?.canConfirm)).toBe(true);
+    // A click back on the first corner closes the area and confirms it.
+    await clickSim(page, tri[0][0], tri[0][1]);
+  });
+  expect(err).toBeNull();
+  // The played fence is the closed outline (back to the first corner).
+  const f = (await hook(page, (h) => h.structures)).find((x) => x.kind.type === "fence")!;
+  expect(f.kind.type === "fence" && f.kind.length_m).toBeCloseTo(want, 1);
+  await expect(page.locator("#h-supply")).toHaveText("12");
+  expect(await hook(page, (h) => h.selection)).toBeNull();
+  await expect(page.locator("#targeting")).toBeHidden();
+});
+
 test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
   await openLevel(page, MARAIS, 2);
@@ -73,10 +107,17 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   expect(hand.map((c) => c.card)).toEqual(["heavy_stockade", "barbed_wire", "rifles", "rifles", "rifles"]);
   const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
 
-  // A 160 m line with the 100 m Heavy stockade: the hint shows the length
-  // against the limit and the cost while dragging, then the core refuses it.
+  // The 100 m Heavy stockade: the card leaves the hand and its cost is held
+  // back while the area is placed. A corner that makes the fence too long is
+  // not added: the outline turns red and Confirm stays disabled. Cancel
+  // puts the card back and gives the supply back.
   await clickCard(page, 0);
-  await expect(page.locator("#hint")).toHaveText("Drag a line on open ground (up to 100 m)");
+  await expect(page.locator("#hint")).toHaveText("Click the first corner of the fenced-off area (up to 100 m of fence)");
+  await expect(page.locator('#hand .hcard[data-index="0"]')).toHaveCount(0);
+  await expect(page.locator("#h-supply")).toHaveText("11 (3 held)");
+  await expect(page.locator("#sel-place")).toHaveText("Confirm");
+  await expect(page.locator("#sel-place")).toBeDisabled();
+  await expect(page.locator("#sel-cancel")).toBeVisible();
   // A straight line across the core whose placed part (clipped at
   // buildings) is well over 100 m.
   const y = await hookWith(
@@ -97,18 +138,30 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   {
     await centreOn(page, cx, y!);
     const [sa, sb] = await hookWith(page, (h, p) => [h.toScreen(p[0][0], p[0][1])!, h.toScreen(p[1][0], p[1][1])!], [a, b]);
-    await page.mouse.move(sa.x, sa.y);
-    await page.mouse.down();
-    await page.mouse.move(sb.x, sb.y, { steps: 25 });
-    // Mid-drag: "<n> m placed / 100 m · cost 3", marked over the limit.
-    await expect(page.locator("#hint")).toHaveText(/^\d+ m placed \/ 100 m · cost 3$/);
+    await page.mouse.click(sa.x, sa.y);
+    await expect.poll(() => hook(page, (h) => h.fence?.corners.length)).toBe(1);
+    await page.mouse.move(sb.x, sb.y, { steps: 10 });
+    // The mouse point is too far: "Too long: <n> m / 100 m", marked over.
+    await expect(page.locator("#hint")).toHaveText(/^Too long: \d+ m \/ 100 m\. /);
     await expect(page.locator("#hint")).toHaveClass(/\bover\b/);
-    const err = await uiAction(page, () => page.mouse.up());
-    expect(err).toMatch(/^fence is \d+ m, Heavy stockade allows 100 m$/);
+    await expect(page.locator("#targeting")).toHaveClass(/\bover\b/);
+    expect(await hook(page, (h) => h.fence?.over)).toBe(true);
+    await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("draft-corners");
+    // Clicking there does not add the corner.
+    const refused = (await hook(page, (h) => h.fence!.refusedCorners))!;
+    await page.mouse.click(sb.x, sb.y);
+    await expect.poll(() => hook(page, (h) => h.fence?.refusedCorners)).toBe(refused + 1);
+    expect(await hook(page, (h) => h.fence?.corners.length)).toBe(1);
+    await expect(page.locator("#sel-place")).toBeDisabled();
   }
-  // A refused play keeps the card selected (the line is dropped): fix it and try again.
-  expect(await hook(page, (h) => h.selection)).toEqual({ handIndex: 0, card: "heavy_stockade", picked: [] });
-  await expect(page.locator("#toast")).toHaveText(/Heavy stockade allows 100 m/);
+  // Cancel: the card is back in the hand, the supply is whole again.
+  await page.locator("#sel-cancel").click();
+  expect(await hook(page, (h) => h.selection)).toBeNull();
+  await expect(page.locator('#hand .hcard[data-index="0"]')).toHaveCount(1);
+  await expect(page.locator("#h-supply")).toHaveText("14");
+  // The core still refuses a fence over the card's limit, sent like the UI would.
+  const ef = await hookWith(page, (h, p) => h.playCard(0, { polyline: p }), [a, b]);
+  expect(ef).toMatchObject({ message: expect.stringMatching(/^fence is \d+ m, Heavy stockade allows 100 m$/) });
   expect(await hook(page, (h) => h.structures.length)).toBe(0);
 
   // A garrison on a building of the next ring (not revealed yet), sent like

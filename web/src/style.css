@@ -57,6 +57,7 @@ kbd { font: 11px ui-monospace, monospace; color: var(--text-2); }
 .row button { flex: 1; }
 .hint { min-height: 18px; margin: 0; font-size: 12px; color: var(--text-2); }
 .hint.over { color: var(--warn); }
+#targeting.over { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
 .small button, button.small { padding: 4px 8px; font-size: 12px; }
 .check { font-size: 12px; }
 

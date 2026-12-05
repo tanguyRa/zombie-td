@@ -175,7 +175,7 @@ export function pageApi(page: Page, opts: { onWave?: (s: Status) => void; deadli
       playFence: (i, pts) =>
         uiAction(page, async () => {
           await clickCard(page, i);
-          await dragSim(page, pts[0], pts[pts.length - 1]);
+          await placeFence(page, pts);
         }),
       pullDown: (id) =>
         uiAction(page, async () => {
@@ -243,6 +243,17 @@ export function pageApi(page: Page, opts: { onWave?: (s: Status) => void; deadli
       },
     },
   };
+}
+
+/** Click a fence's corners (sim points) one by one, then Confirm. */
+export async function placeFence(page: Page, corners: [number, number][]) {
+  for (const [x, y] of corners) {
+    const before = (await hook(page, (h) => h.fence?.corners.length)) ?? 0;
+    await clickSim(page, x, y);
+    await expect.poll(() => hook(page, (h) => h.fence?.corners.length)).toBe(before + 1);
+  }
+  await expect.poll(() => hook(page, (h) => h.fence?.canConfirm)).toBe(true);
+  await page.locator("#sel-place").click();
 }
 
 /** Drag a straight line between two sim points (both on screen). */

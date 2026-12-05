@@ -139,7 +139,7 @@ tests too.
 
 - `match.spec.ts`: a full 8-wave match on Paris Le Marais (seed 2) through
   the UI: wave 1 lost on purpose and retried, a mulligan, keep choices,
-  armament building clicks, a fence drag pulled down again with a click,
+  armament building clicks, a fence placed corner by corner, pulled down again with a click,
   a tactical card clicked mid-wave; a test bot (`e2e/bot.ts`, the
   `sim-headless match` strategy) plays the rest at a test-only "as fast as
   possible" speed. The run record is downloaded from the match result panel
@@ -241,9 +241,17 @@ with its hash checks. Step by step:
    - **armaments** (Rifles, Mortar…): click buildings; the ones you can arm
      are highlighted, the card plays when you have picked as many as it
      equips (or press **Place** with fewer);
-   - **fortifications** (fences): drag a line; while dragging the panel
-     shows the placed length (parts on buildings are clipped off) against
-     the card's limit, and the cost.
+   - **fortifications** (fences): fence off an area. The card leaves the
+     hand and its cost is held back while you click the corners one by one;
+     from 3 corners the outline closes back to the first one (2 corners are a
+     single stretch). The panel shows the placed length with the mouse point
+     as the next corner (parts on buildings are clipped off) against the
+     card's limit; when that is too long the outline and the panel turn red
+     and the corner can't be added. **Backspace** drops the last corner,
+     **Confirm** (or Enter, or a click back on the first corner) plays the
+     fence, **Cancel** (or Esc) puts the
+     card back in the hand and gives the supply back. Convoy routes are
+     still dragged.
    A refused play says why (for example "fence is 512 m, Light fence allows
    400 m"). **Mulligan** (1 supply, once per wave, before playing a card)
    draws a new hand. **Keep** on a card keeps it for the next wave (up to
@@ -318,7 +326,7 @@ with its hash checks. Step by step:
    viewer says it needs the bundle. A replay is read-only: no card, no
    claim, no daily reward, nothing written to the profile.
 
-Pan by dragging the map (except while drawing a fence), zoom with the wheel
+Pan by dragging the map (except while dragging a convoy route), zoom with the wheel
 or the +/− buttons, **Frame level** to re-centre. The debug panel shows the
 chase or flee field as a heatmap and the spatial-hash grid.
 

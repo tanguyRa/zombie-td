@@ -268,12 +268,20 @@ test("two quick Keep clicks keep both cards", async ({ page }) => {
 test("hand cards: Enter and Space select the focused card, Space does not pause", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const card = (i: number) => page.locator(`#hand .hcard[data-index="${i}"]`);
+  await card(0).focus();
+  await page.keyboard.press("Enter");
+  expect(await hook(page, (h) => h.selection?.card)).toBe("hunting_rifles");
+  await expect(card(0)).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await hook(page, (h) => h.selection)).toBeNull();
+  // A fence card leaves the hand while its area is placed; Escape puts it back.
   await card(1).focus();
   await page.keyboard.press("Enter");
   expect(await hook(page, (h) => h.selection?.card)).toBe("light_fence");
-  await expect(card(1)).toBeFocused();
-  await page.keyboard.press("Enter");
+  await expect(card(1)).toHaveCount(0);
+  await page.keyboard.press("Escape");
   expect(await hook(page, (h) => h.selection)).toBeNull();
+  await expect(card(1)).toHaveCount(1);
   // Mid-wave (paused): Space on a focused card selects it and leaves the clock alone.
   await startPaused(page);
   await card(0).focus();

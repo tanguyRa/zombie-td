@@ -3,7 +3,7 @@
 // `sim-headless verify`) with the browser's per-attempt hashes.
 //
 // The scenario (scenario.ts) loses wave 1 on purpose (no defence), retries
-// it, plays one armament (building clicks), one fence (a drag) and pulls the
+// it, plays one armament (building clicks), one fence (corners clicked, then Confirm) and pulls the
 // fence down again (a click on it, then Pull down), keeps cards with the
 // Keep buttons, mulligans with the button in wave 2, and plays its first
 // tactical card mid-wave with a click on the map; a test bot (bot.ts, the
@@ -62,7 +62,7 @@ test("full 8-wave match through the UI verifies headless", async ({ page }, info
   expect(log.counts.pullDowns).toBeGreaterThanOrEqual(1);
   expect(log.counts.tactical).toBeGreaterThanOrEqual(1);
   expect(log.counts.keeps).toBeGreaterThanOrEqual(8);
-  expect(log.counts.uiPlays).toBe(3); // armament clicks, fence drag, tactical click
+  expect(log.counts.uiPlays).toBe(3); // armament clicks, fence corners, tactical click
   expect(log.counts.uiRepairs).toBe(1); // a damaged fence clicked, then Repair
 
   // The match result panel.
