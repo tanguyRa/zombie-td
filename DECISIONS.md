@@ -2597,7 +2597,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   map fills the screen; the match sits in four small slate panels at the
   corners (`web/index.html`, drawn by `MatchHud`): top left the wave,
   phase and wave clock, a ring gauge of the share of civilians alive with
-  the defeat line as a red arc (the exact share and threshold in its
+  the defeat line as a red tick drawn over the fill, wider than the ring
+  so a red fill does not hide it (the exact share and threshold in its
   tooltip) and civilian stamina; top right civilians / infected / zombies
   with their map colours, Pause and the speeds; bottom left supply and
   Mulligan; bottom right deck and discard counts and a round Start wave

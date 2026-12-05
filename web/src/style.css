@@ -120,7 +120,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .ring { width: 52px; height: 52px; flex: none; }
 .ring circle { fill: none; stroke-width: 5; }
 .ring .ring-bg { stroke: rgba(255, 255, 255, 0.12); }
-.ring .ring-line { stroke: var(--zom); opacity: 0.7; }
+/* The defeat line: a red tick over the fill, wider than the ring so it shows on a red fill too. */
+.ring .ring-line { stroke: var(--zom); stroke-width: 8; }
 .ring .ring-fill { stroke: var(--civ); stroke-linecap: round; }
 .ring .ring-fill.low { stroke: var(--zom); }
 .ring text { fill: var(--text); font: 700 13px var(--cond); }

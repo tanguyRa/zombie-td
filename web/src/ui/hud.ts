@@ -100,19 +100,20 @@ export class MatchHud {
     // will start it), against the defeat line.
     const start = s.phase === "prep" ? s.stats.civilians : s.wave_start_civilians;
     const share = start > 0 ? s.stats.civilians / start : 0;
-    const line = start > 0 ? s.defeat_threshold / start : 0.15;
-    // The ring: the saved share as an arc (pathLength 100), over the red arc
-    // of the defeat line.
+    // In prep the core's threshold is not set yet: the line sits at 15%.
+    const line = s.phase !== "prep" && start > 0 ? s.defeat_threshold / start : 0.15;
+    // The ring: the saved share as an arc (pathLength 100), under a red tick
+    // at the defeat line.
     set("h-saved", start > 0 ? `${Math.floor(100 * share)}%` : "–");
     const arc = $("h-saved-arc");
     arc.setAttribute("stroke-dasharray", `${Math.min(100, 100 * share)} 100`);
     arc.classList.toggle("low", share < line * 1.5);
-    $("h-line").setAttribute("stroke-dasharray", `${100 * line} 100`);
+    $("h-line").setAttribute("stroke-dashoffset", String(0.5 - 100 * line));
     set(
       "h-gauge-tip",
       start > 0
         ? `Civilians alive: ${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}. ` +
-            (s.phase === "prep" ? "The wave is lost below 15% of them (the red arc)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red arc).`)
+            (s.phase === "prep" ? "The wave is lost below 15% of them (the red mark)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red mark).`)
         : "",
     );
     set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);

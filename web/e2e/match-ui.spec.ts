@@ -10,6 +10,24 @@ const MARAIS = "Paris — Le Marais";
 /** The first value of an SVG arc's stroke-dasharray (its length, out of a pathLength of 100). */
 const arcLength = (page: Page, id: string) => page.locator(`#${id}`).evaluate((e) => parseFloat(e.getAttribute("stroke-dasharray")!));
 
+/**
+ * What the ring gauge paints: the defeat line's tick, as its centre (out of a
+ * pathLength of 100) and whether it shows over the saved fill (drawn after it
+ * and wider than it, so neither a blue nor a red fill hides it).
+ */
+const defeatTick = (page: Page) =>
+  page.locator("#h-line").evaluate((line) => {
+    const fill = document.getElementById("h-saved-arc")!;
+    const [length] = line.getAttribute("stroke-dasharray")!.split(" ").map(parseFloat);
+    const offset = parseFloat(line.getAttribute("stroke-dashoffset") ?? "0");
+    const width = (e: Element) => parseFloat(getComputedStyle(e).strokeWidth);
+    return {
+      centre: length / 2 - offset,
+      short: length <= 1,
+      overFill: !!(fill.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING) && width(line) > width(fill),
+    };
+  });
+
 test("HUD and hand show the match state", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const st = (await hook(page, (h) => h.status))!;
@@ -26,8 +44,12 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#h-zom")).toHaveText("0");
   // The ring gauge: the saved share, its full detail in the tooltip.
   await expect(page.locator("#h-saved")).toHaveText("100%");
-  await expect(page.locator("#h-gauge-tip")).toHaveText(`Civilians alive: 100.0% · ${st.stats.civilians.toLocaleString("en-US")}/${st.stats.civilians.toLocaleString("en-US")}. The wave is lost below 15% of them (the red arc).`);
+  await expect(page.locator("#h-gauge-tip")).toHaveText(`Civilians alive: 100.0% · ${st.stats.civilians.toLocaleString("en-US")}/${st.stats.civilians.toLocaleString("en-US")}. The wave is lost below 15% of them (the red mark).`);
   expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100, 3);
+  // The defeat line shows over the full fill, at 15%.
+  const prepTick = await defeatTick(page);
+  expect(prepTick).toMatchObject({ short: true, overFill: true });
+  expect(prepTick.centre).toBeCloseTo(15, 3);
   await expect(page.locator("#h-fatigue")).toHaveText("100% speed");
   // No wave clock in prep.
   await expect(page.locator("#h-time")).toBeHidden();
@@ -80,11 +102,13 @@ test("HUD and hand show the match state", async ({ page }) => {
   const share = run.stats.civilians / run.wave_start_civilians;
   await expect(page.locator("#h-saved")).toHaveText(`${Math.floor(100 * share)}%`);
   await expect(page.locator("#h-gauge-tip")).toHaveText(
-    `Civilians alive: ${(100 * share).toFixed(1)}% · ${run.stats.civilians.toLocaleString("en-US")}/${run.wave_start_civilians.toLocaleString("en-US")}. The wave is lost below ${run.defeat_threshold} civilians (15%, the red arc).`,
+    `Civilians alive: ${(100 * share).toFixed(1)}% · ${run.stats.civilians.toLocaleString("en-US")}/${run.wave_start_civilians.toLocaleString("en-US")}. The wave is lost below ${run.defeat_threshold} civilians (15%, the red mark).`,
   );
   expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100 * share, 3);
-  // The red arc ends at the defeat threshold.
-  expect(await arcLength(page, "h-line")).toBeCloseTo((100 * run.defeat_threshold) / run.wave_start_civilians, 3);
+  // The red tick sits at the defeat threshold, over the fill.
+  const runTick = await defeatTick(page);
+  expect(runTick).toMatchObject({ short: true, overFill: true });
+  expect(runTick.centre).toBeCloseTo((100 * run.defeat_threshold) / run.wave_start_civilians, 3);
 
   // Speed buttons only change the clock.
   await page.locator("#speed-2").click();
