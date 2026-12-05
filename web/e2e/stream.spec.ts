@@ -14,7 +14,7 @@ import { loadConfig, loadLevel } from "../test/unit/fixtures";
 import { playPrep, type CardInfo } from "./bot";
 import { expect, hook, test } from "./offline";
 import { fixtureOverpass, verifyChunks } from "./streamfixture";
-import { LOAD_WAIT_MS, pageApi } from "./ui";
+import { LOAD_WAIT_MS, pageApi, openMenu } from "./ui";
 
 const cfg = loadConfig();
 const level = loadLevel("paris-marais");
@@ -197,6 +197,7 @@ test("a picked place streams its map: first blocks, background rings, a slow the
   const calls = ov.calls.length;
   expect(await hook(page, (h) => h.retryWave())).toBeNull();
   await expect.poll(() => hook(page, (h) => `${h.phase} ${h.wave}`)).toBe("prep 3");
+  await openMenu(page);
   await page.locator("#restart").click();
   await expect.poll(() => hook(page, (h) => `${h.phase} ${h.wave} ${h.status!.restarts}`)).toBe("prep 1 1");
   expect(ov.calls.length).toBe(calls);
@@ -230,6 +231,7 @@ test("a picked place streams its map: first blocks, background rings, a slow the
   // Leaving aborts the loader; a second visit (after a reload: the
   // IndexedDB cache) makes no request at all.
   if (await page.locator("#result").isVisible()) await page.locator("#r-close").click();
+  await openMenu(page);
   await page.locator("#back").click();
   await expect.poll(() => hook(page, (h) => h.screen)).toBe("explore");
   expect(await hook(page, (h) => h.map)).toBeNull();

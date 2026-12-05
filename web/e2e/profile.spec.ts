@@ -17,7 +17,7 @@ import cards from "../../cards.json" with { type: "json" };
 import { looksLikeAddress } from "../src/profile/sanitize";
 import { type CardInfo, keepTactical, playPrep, zombieHotspot } from "./bot";
 import { expect, hook, hookWith, test } from "./offline";
-import { LOAD_WAIT_MS, OPEN_LEVEL_MS, pageApi, waitMapIdle } from "./ui";
+import { LOAD_WAIT_MS, OPEN_LEVEL_MS, pageApi, waitMapIdle, openMenu } from "./ui";
 import { VERIFY_MS, verifyNative } from "./verify";
 import { loadLevel, parseBboxes, wayInBbox, waysFromLevel } from "../test/unit/fixtures";
 
@@ -129,6 +129,7 @@ test("abandoning after a won wave pays once; the history's record verifies headl
 
   // ← Map abandons the match: one payout, shown on the map screen.
   await page.locator("#r-close").click();
+  await openMenu(page);
   await page.locator("#back").click();
   await expect(page.locator("#payout")).toBeVisible();
   await expect(page.locator("#payout h3")).toHaveText("Match abandoned: resupply");
@@ -150,6 +151,7 @@ test("abandoning after a won wave pays once; the history's record verifies headl
   await page.locator("#payout-close").click();
   await startPreset(page);
   await waitPrep(page);
+  await openMenu(page);
   await page.locator("#back").click();
   claims = await hook(page, async (h) => (await h.profile.settle(), h.profile.claims()));
   expect(claims).toHaveLength(1);
@@ -192,6 +194,7 @@ test("a cleared match: tier unlock, coverage, crates with stamped cards, a custo
   await expect(page.locator("#payout .crate-open .lore")).toBeVisible();
   await expect(page.locator("#payout .crate-open .coll-card")).toHaveCount(5);
   await page.locator("#payout-close").click();
+  await openMenu(page);
   await page.locator("#back").click(); // already claimed: nothing more
   const s1 = await state(page);
   expect(s1.hometownCrateClaimed).toBe(true);
@@ -276,6 +279,7 @@ test("a cleared match: tier unlock, coverage, crates with stamped cards, a custo
   // Clearing on Veteran unlocks Elite (not Nightmare).
   expect(await hook(page, (h) => h.startWave())).toBeNull();
   expect(await hook(page, (h) => h.profile.fastForwardClear())).toMatchObject({ paid: true, unlocked: ["elite"] });
+  await openMenu(page);
   await page.locator("#back").click();
   await expect(page.locator("#p-tier option")).toHaveText(["Recruit", "Veteran", "Elite"]);
   await expect(page.locator("#p-tier")).toHaveValue("veteran");

@@ -2,9 +2,13 @@
 // and their messages, phase rules, keep marks, fog, and that pause and speed
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
-import { centreOn, clickCard, clickSim, openLevel, runTo, uiAction } from "./ui";
+import type { Page } from "@playwright/test";
+import { centreOn, clickCard, clickSim, CORNERS, expectApart, openLevel, openMenu, runTo, uiAction } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
+
+/** The first value of an SVG arc's stroke-dasharray (its length, out of a pathLength of 100). */
+const arcLength = (page: Page, id: string) => page.locator(`#${id}`).evaluate((e) => parseFloat(e.getAttribute("stroke-dasharray")!));
 
 test("HUD and hand show the match state", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
@@ -14,11 +18,20 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#phase")).toHaveText("Prep");
   await expect(page.locator("#h-wave")).toHaveText("1/8");
   await expect(page.locator("#h-supply")).toHaveText("14");
-  await expect(page.locator("#h-deck")).toHaveText("15 / 0");
+  await expect(page.locator("#h-deck")).toHaveText("15");
+  await expect(page.locator("#h-discard")).toHaveText("0");
   await expect(page.locator("#h-retries")).toHaveText("0");
   await expect(page.locator("#h-civ")).toHaveText(st.stats.civilians.toLocaleString("en-US"));
-  await expect(page.locator("#h-saved")).toHaveText(`100.0% · ${st.stats.civilians}/${st.stats.civilians}`);
+  await expect(page.locator("#h-inf")).toHaveText("0");
+  await expect(page.locator("#h-zom")).toHaveText("0");
+  // The ring gauge: the saved share, its full detail in the tooltip.
+  await expect(page.locator("#h-saved")).toHaveText("100%");
+  await expect(page.locator("#h-gauge-tip")).toHaveText(`Civilians alive: 100.0% · ${st.stats.civilians.toLocaleString("en-US")}/${st.stats.civilians.toLocaleString("en-US")}. The wave is lost below 15% of them (the red arc).`);
+  expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100, 3);
   await expect(page.locator("#h-fatigue")).toHaveText("100% speed");
+  // No wave clock in prep.
+  await expect(page.locator("#h-time")).toBeHidden();
+  for (const id of ["c-wave", "c-pop", "c-supply", "c-piles"]) await expect(page.locator(`#${id}`)).toBeVisible();
   await expect(page.locator("#mulligan")).toHaveText("Mulligan (1 supply)");
   await expect(page.locator("#start")).toHaveText("Start wave");
   await expect(page.locator("#pause")).toBeDisabled();
@@ -56,14 +69,22 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#phase")).toHaveText("Paused");
   await expect(page.locator("#pause")).toHaveText("Resume");
   await expect(page.locator("#h-time")).toHaveText("0:10");
+  await expect(page.locator("#start")).toHaveText("Wave running");
+  await expect(page.locator("#start")).toBeDisabled();
   await expect(page.locator("#h-zom")).toHaveText(run.stats.zombies.toLocaleString("en-US"));
+  await expect(page.locator("#h-inf")).toHaveText(run.stats.infected.toLocaleString("en-US"));
   await expect(page.locator("#h-civ")).toHaveText(run.stats.civilians.toLocaleString("en-US"));
-  const pct = ((100 * run.stats.civilians) / run.wave_start_civilians).toFixed(1);
-  await expect(page.locator("#h-saved")).toHaveText(`${pct}% · ${run.stats.civilians.toLocaleString("en-US")}/${run.wave_start_civilians.toLocaleString("en-US")}`);
-  // The 15% line sits at the defeat threshold.
-  const line = await page.locator("#h-line").evaluate((e) => parseFloat((e as HTMLElement).style.left));
-  expect(line).toBeCloseTo((100 * run.defeat_threshold) / run.wave_start_civilians, 3);
-  await expect(page.locator("#h-line-label")).toHaveText(`lost below ${run.defeat_threshold} civilians (15%)`);
+  await expect(page.locator("#h-supply")).toHaveText(String(run.supply));
+  await expect(page.locator("#h-deck")).toHaveText(String(run.deck_count));
+  await expect(page.locator("#h-discard")).toHaveText(String(run.discard_count));
+  const share = run.stats.civilians / run.wave_start_civilians;
+  await expect(page.locator("#h-saved")).toHaveText(`${Math.floor(100 * share)}%`);
+  await expect(page.locator("#h-gauge-tip")).toHaveText(
+    `Civilians alive: ${(100 * share).toFixed(1)}% · ${run.stats.civilians.toLocaleString("en-US")}/${run.wave_start_civilians.toLocaleString("en-US")}. The wave is lost below ${run.defeat_threshold} civilians (15%, the red arc).`,
+  );
+  expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100 * share, 3);
+  // The red arc ends at the defeat threshold.
+  expect(await arcLength(page, "h-line")).toBeCloseTo((100 * run.defeat_threshold) / run.wave_start_civilians, 3);
 
   // Speed buttons only change the clock.
   await page.locator("#speed-2").click();
@@ -72,6 +93,44 @@ test("HUD and hand show the match state", async ({ page }) => {
   expect(await hook(page, (h) => h.tick)).toBe(t0 + 200);
   await page.locator("#pause").click();
   await expect.poll(() => hook(page, (h) => h.tick)).toBeGreaterThan(t0 + 200);
+});
+
+test("overlay: corner panels apart at 1280×800, the menu, the debug panel, targeting off the corners", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLevel(page, MARAIS, 1);
+  await expectApart(page, CORNERS);
+
+  // The menu: closed by default, it holds Retry wave, Restart match and Back to the map.
+  await expect(page.locator("#menu-panel")).toBeHidden();
+  await openMenu(page);
+  for (const id of ["retry", "restart", "back", "seed", "new-match"]) await expect(page.locator(`#${id}`)).toBeVisible();
+  await page.locator("#menu").click();
+  await expect(page.locator("#menu-panel")).toBeHidden();
+
+  // The debug panel: hidden by default, D opens and closes it.
+  const debug = ["h-sim", "h-fps", "field-none", "field-chase", "field-flee", "hash-toggle", "fit"];
+  for (const id of debug) await expect(page.locator(`#${id}`)).toBeHidden();
+  await page.keyboard.press("d");
+  for (const id of debug) await expect(page.locator(`#${id}`)).toBeVisible();
+  await expect(page.locator("#h-fps")).toHaveText(/^\d+$/);
+  await expectApart(page, [...CORNERS, "#debug"]);
+  await page.keyboard.press("d");
+  await expect(page.locator("#debug")).toBeHidden();
+
+  // A garrison card's targeting panel floats off the corners; Esc cancels it.
+  await clickCard(page, 0);
+  await expect(page.locator("#targeting")).toBeVisible();
+  await expect(page.locator("#hint")).toHaveText("Click up to 2 highlighted buildings (0/2)");
+  await expectApart(page, [...CORNERS, "#targeting"]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#targeting")).toBeHidden();
+});
+
+test("the debug flag in the URL opens the debug panel", async ({ page }) => {
+  await page.goto("/?test=1&debug=1");
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => h.phase), { timeout: 60_000 }).toBe("prep");
+  await expect(page.locator("#debug")).toBeVisible();
 });
 
 test("a fence card fences off an area: corners by click, closed outline, Confirm", async ({ page }) => {

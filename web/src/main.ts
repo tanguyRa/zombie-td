@@ -1609,6 +1609,7 @@ async function enterGame(place: Place) {
   $("place").textContent = place.name;
   $("place").title = place.name;
   $("result").hidden = true;
+  hud.showMenu(false);
   level = null;
   status = null;
   fitted = false;
@@ -1672,6 +1673,7 @@ function enterReplay(src: ReplaySource) {
   $("place").title = `${src.title} · seed ${src.record.setup.seed}`;
   matchSeed = src.record.setup.seed;
   $("result").hidden = true;
+  hud.showMenu(false);
   shownResult = null;
   level = null;
   status = null;
@@ -1955,6 +1957,8 @@ for (const k of ["none", "chase", "flee"] as const) {
   });
 }
 $("hash-toggle").addEventListener("change", (e) => (showHash = (e.target as HTMLInputElement).checked));
+// The debug panel: hidden by default, opened by ?debug=1 or toggled with D.
+$("debug").hidden = new URLSearchParams(location.search).get("debug") !== "1";
 window.addEventListener("keydown", (e) => {
   const t = e.target as HTMLElement;
   if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
@@ -1970,7 +1974,12 @@ window.addEventListener("keydown", (e) => {
     fenceQueue(s, () => confirmFence(s));
     return;
   }
+  if (e.key.toLowerCase() === "d" && inGame() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    $("debug").hidden = !$("debug").hidden;
+    return;
+  }
   if (e.key === "Escape") {
+    hud.showMenu(false);
     if (sel?.busy) return; // a play on its way: wait for its answer
     clearSelection();
     inspected = null;

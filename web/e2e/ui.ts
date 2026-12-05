@@ -22,11 +22,39 @@ export async function openLevel(page: Page, preset: string, seed: number) {
   if (seed !== 1) {
     // Enter commits the seed (in prep, no confirmation): one new match (the
     // page drops the old status at once, so the poll below waits for the new).
+    await openMenu(page);
     await page.locator("#seed").fill(String(seed));
     await page.locator("#seed").press("Enter");
     await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
   }
   await waitMapIdle(page);
+}
+
+/** Open the match menu (seed, New match, Retry wave, Restart match, Back
+ *  to the map) if it is closed. */
+export async function openMenu(page: Page) {
+  if (await page.locator("#menu-panel").isHidden()) await page.locator("#menu").click();
+}
+
+/** The match overlay's corner panels. */
+export const CORNERS = ["#c-wave", "#c-pop", "#c-supply", "#c-piles"];
+
+/** Every element is on screen, inside the viewport, and no two of them overlap. */
+export async function expectApart(page: Page, selectors: string[]) {
+  const vp = page.viewportSize()!;
+  const boxes = [];
+  for (const sel of selectors) {
+    const b = (await page.locator(sel).boundingBox())!;
+    expect(b, `${sel} on screen`).not.toBeNull();
+    expect(b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width && b.y + b.height <= vp.height, `${sel} inside the viewport`).toBe(true);
+    boxes.push(b);
+  }
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const [a, b] = [boxes[i], boxes[j]];
+      const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      expect(overlap, `${selectors[i]} and ${selectors[j]} overlap`).toBe(false);
+    }
 }
 
 /** Run the current wave until match tick `tick` (test-only fast mode), paused there. */

@@ -233,11 +233,16 @@ with its hash checks. Step by step:
    level's rings are squeezed into its radius).
    The street map stays on screen with street names hidden; the next ring is
    drawn darker (its buildings and streets stay visible, nothing about the
-   people there) and everything past it darker still. The **Seed** box
-   starts a new match with another seed. **← Map** goes back.
+   people there) and everything past it darker still. The map fills the
+   screen; the match sits in four corner panels (wave and saved share top
+   left, civilians / infected / zombies and speed top right, supply and
+   Mulligan bottom left, deck, discard and **Start wave** bottom right).
+   The menu button (top left) holds the **Seed** box, which starts a new
+   match with another seed, **Retry wave**, **Restart match** and **Back to
+   the map**.
 4. **Prep.** Your deck is the one picked under **Match setup** (at first
    the starter deck "Civil Defence Issue", 20 cards). Each prep you draw 5 cards (up to 2 kept from the last wave) and get
-   supply (shown in the HUD with the deck and discard counts). The hand is
+   supply (bottom left; the deck and discard counts are bottom right). The hand is
    at the bottom: name, supply cost, kind, rarity. Click a card, then:
    - **armaments** (Rifles, Mortar…): click buildings; the ones you can arm
      are highlighted, the card plays when you have picked as many as it
@@ -262,8 +267,9 @@ with its hash checks. Step by step:
    prep, half otherwise). Then **Start wave**.
 5. **The wave.** The outbreak starts (its locations are hidden). Only
    **tactical** cards can be played now (Grenades, Paratrooper…): click the
-   card, then a point. The HUD shows the wave n/8, civilians, infected and
-   zombies, the share saved against the red **15%** line, and the
+   card, then a point. The corner panels show the wave n/8, civilians,
+   infected and zombies, the share saved as a ring against the red **15%**
+   arc, and the
    civilians' stamina: they tire as the wave goes on (zombies don't), so
    stalling punishes itself. **Pause** (Space) and 1× / 2× / 4× only change
    how fast you watch; they never change the outcome.
@@ -328,8 +334,10 @@ with its hash checks. Step by step:
    claim, no daily reward, nothing written to the profile.
 
 Pan by dragging the map (except while dragging a convoy route), zoom with the wheel
-or the +/− buttons, **Frame level** to re-centre. The debug panel shows the
-chase or flee field as a heatmap and the spatial-hash grid.
+or the +/− buttons. The debug panel (press **D** in a match, or open the
+page with `?debug=1`) shows the sim ms/tick and render fps, **Frame level**
+to re-centre, the chase or flee field as a heatmap and the spatial-hash
+grid.
 
 Colours: civilians blue, infected (1 s before turning) yellow, zombies red
 (all with a thin dark rim so they read on the map), garrisons green with

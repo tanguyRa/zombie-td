@@ -1,8 +1,8 @@
-// The match HUD (wave, time, saved and stamina gauges, counts, supply, deck,
-// debug readouts) and the match controls (Start / Next wave, Pause, speed,
-// Retry wave, Restart match, Mulligan, the phase badge and the tools panel's
-// phase help). It only draws the match status it is given and reports the
-// player's clicks through callbacks: main.ts sends the actions.
+// The match overlay's corner panels (wave, phase and time, the saved ring
+// gauge, stamina, counts, supply, deck and discard, the debug readouts) and
+// the match controls (Start wave, Pause, speed, Mulligan, and Retry wave and
+// Restart match in the menu). It only draws the match status it is given and
+// reports the player's clicks through callbacks: main.ts sends the actions.
 
 import type { MatchPhase, MatchStatus, Perf } from "../protocol";
 import { setText } from "./dom";
@@ -55,33 +55,33 @@ export class MatchHud {
     $("retry").addEventListener("click", cb.retry);
     $("restart").addEventListener("click", cb.restart);
     $("mulligan").addEventListener("click", cb.mulligan);
+    $("menu").addEventListener("click", () => this.showMenu($("menu-panel").hidden));
+  }
+
+  /** Opens or closes the menu (seed, Retry wave, Restart match, Back to the map). */
+  showMenu(open: boolean) {
+    $("menu-panel").hidden = !open;
+    $("menu").setAttribute("aria-expanded", String(open));
   }
 
   renderControls(s: ControlsState) {
     const p = s.phase;
     const startBtn = $<HTMLButtonElement>("start");
     startBtn.disabled = s.busy || s.districtWaiting || (p !== "prep" && p !== "wave_won");
-    setText(startBtn, p === "wave_won" ? "Next wave" : "Start wave");
+    setText(startBtn, p === "wave_won" ? "Next wave" : p === "running" ? "Wave running" : "Start wave");
+    startBtn.classList.toggle("running", p === "running");
     $<HTMLButtonElement>("pause").disabled = p !== "running";
     setText($("pause"), s.perf?.paused ? "Resume" : "Pause");
     for (const sp of [1, 2, 4]) $(`speed-${sp}`).classList.toggle("on", s.perf?.speed === sp);
     // Retry in prep would only count a retry: the prep is already the start.
     $<HTMLButtonElement>("retry").disabled = s.busy || !p || p === "prep" || p === "match_won";
     $<HTMLButtonElement>("restart").disabled = s.busy || !p;
-    const mull = $<HTMLButtonElement>("mulligan");
-    setText(mull, `Mulligan (${s.mulliganCost ?? 1} supply)`);
-    mull.disabled = s.busy || !s.mulliganAvailable;
+    setText($("mulligan-label"), `Mulligan (${s.mulliganCost ?? 1} supply)`);
+    $<HTMLButtonElement>("mulligan").disabled = s.busy || !s.mulliganAvailable;
     setText($("phase"), !p ? "Loading" : s.perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p]);
     $("phase").dataset.phase = p ?? "";
-    setText($("t-title"), p === "running" ? "Wave" : p === "prep" ? "Prep" : "Between waves");
-    setText(
-      $("t-help"),
-      p === "prep"
-        ? "Play fortifications and armaments from your hand, click a structure to repair or pull it down, then Start wave."
-        : p === "running"
-          ? "Only tactical cards can be played now."
-          : "",
-    );
+    // The wave's clock: not in prep (the wave has not started).
+    $("h-time").hidden = !p || p === "prep";
   }
 
   renderHud({ status: s, perf, held }: HudState) {
@@ -93,21 +93,29 @@ export class MatchHud {
     set("h-zom", s.stats.zombies.toLocaleString());
     set("h-dead", s.stats.zombies_killed.toLocaleString());
     set("h-supply", held !== null ? `${Math.max(0, s.supply - held)} (${held} held)` : String(s.supply));
-    set("h-deck", `${s.deck_count} / ${s.discard_count}`);
+    set("h-deck", String(s.deck_count));
+    set("h-discard", String(s.discard_count));
     set("h-retries", String(s.retries));
     // Saved: civilians now over the wave's starting civilians (in prep: who
     // will start it), against the defeat line.
     const start = s.phase === "prep" ? s.stats.civilians : s.wave_start_civilians;
     const share = start > 0 ? s.stats.civilians / start : 0;
     const line = start > 0 ? s.defeat_threshold / start : 0.15;
-    set("h-saved", start > 0 ? `${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}` : "–");
-    const bar = $("h-saved-bar");
-    bar.style.width = `${Math.min(100, 100 * share)}%`;
-    bar.classList.toggle("low", share < line * 1.5);
-    $("h-line").style.left = `${100 * line}%`;
-    set("h-line-label", s.phase === "prep" ? "lost below 15%" : `lost below ${s.defeat_threshold.toLocaleString()} civilians (15%)`);
+    // The ring: the saved share as an arc (pathLength 100), over the red arc
+    // of the defeat line.
+    set("h-saved", start > 0 ? `${Math.floor(100 * share)}%` : "–");
+    const arc = $("h-saved-arc");
+    arc.setAttribute("stroke-dasharray", `${Math.min(100, 100 * share)} 100`);
+    arc.classList.toggle("low", share < line * 1.5);
+    $("h-line").setAttribute("stroke-dasharray", `${100 * line} 100`);
+    set(
+      "h-gauge-tip",
+      start > 0
+        ? `Civilians alive: ${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}. ` +
+            (s.phase === "prep" ? "The wave is lost below 15% of them (the red arc)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red arc).`)
+        : "",
+    );
     set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);
-    $("h-fatigue-bar").style.width = `${Math.round(100 * s.fatigue)}%`;
     if (perf) set("h-sim", `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms`);
   }
 

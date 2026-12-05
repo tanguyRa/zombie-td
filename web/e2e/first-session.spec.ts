@@ -22,7 +22,7 @@ import { loadLevel, villageLevel, waysFromLevel } from "../test/unit/fixtures";
 import { pickTowers, playPrep, type CardInfo } from "./bot";
 import { expect, hook, hookWith, test } from "./offline";
 import { fixtureOverpass, verifyChunks } from "./streamfixture";
-import { LOAD_WAIT_MS, pageApi } from "./ui";
+import { LOAD_WAIT_MS, pageApi, openMenu } from "./ui";
 
 const level = loadLevel("paris-marais");
 const VILLAGE = villageLevel(level, 150);
@@ -209,6 +209,7 @@ test("first session: new profile, hometown search, a streamed 8-wave clear, payo
   await expect(page.locator(".rv-dot.bad")).toHaveCount(0);
   say(`replay of ${r.endTick} ticks at max speed: ${((Date.now() - tr) / 1000).toFixed(0)} s, all ${r.checks.length} checks green`);
   // The replay touched nothing in the profile.
+  await openMenu(page);
   await page.locator("#back").click();
   const s3 = await state(page);
   expect(s3).toEqual(s2);

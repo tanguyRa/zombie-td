@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 import { initSync, WasmMatch } from "../src/wasm/pkg/sim_wasm.js";
 import { REPO } from "../test/unit/fixtures";
 import { expect, hook, test } from "./offline";
-import { LOAD_WAIT_MS } from "./ui";
+import { LOAD_WAIT_MS, openMenu } from "./ui";
 
 const GOLDEN_PATH = `${REPO}crates/sim-core/tests/fixtures/run_record_golden.json`;
 const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as {
@@ -54,7 +54,14 @@ test("a built-in level run replays offline: jump, step, max speed, every check g
   // The opening check: attempt 1's prep.
   expect(r0.checks[0]).toMatchObject({ attempt: 0, what: "prep" });
   await expect(page.locator("#replay-panel")).toBeVisible();
-  await expect(page.locator("#tools")).toBeHidden();
+  // The match overlay, read-only: the corner panels show the match, no
+  // control that changes it (the menu only goes back to the map).
+  for (const id of ["c-wave", "c-pop", "c-supply", "c-piles", "h-wave", "h-civ", "h-supply", "h-deck"]) await expect(page.locator(`#${id}`)).toBeVisible();
+  for (const id of ["start", "pause", "speed-1", "mulligan"]) await expect(page.locator(`#${id}`)).toBeHidden();
+  await openMenu(page);
+  await expect(page.locator("#back")).toBeVisible();
+  for (const id of ["retry", "restart", "seed", "new-match"]) await expect(page.locator(`#${id}`)).toBeHidden();
+  await page.locator("#menu").click();
   // Read-only: an action from the page is refused.
   expect(await hook(page, (h) => h.act({ type: "start_wave" }))).toMatchObject({ error: "read_only" });
 
@@ -91,6 +98,7 @@ test("a built-in level run replays offline: jump, step, max speed, every check g
   await expect(page.locator(".rv-dot.bad")).toHaveCount(0);
   // No result panel, no payout, and the profile is exactly as before.
   await expect(page.locator("#result")).toBeHidden();
+  await openMenu(page);
   await page.locator("#back").click();
   expect(await profileState(page)).toEqual(before);
 });
@@ -166,12 +174,14 @@ test("a replay's Max speed doesn't carry into a played match", async ({ page }) 
   await expect.poll(() => hook(page, (h) => h.phase), { timeout: LOAD_WAIT_MS }).toBe("prep");
   await page.locator("#speed-2").click();
   await expect.poll(() => hook(page, (h) => h.perf?.speed)).toBe(2);
+  await openMenu(page);
   await page.locator("#back").click();
   // A replay at Max.
   await pick(page, [{ name: "run.json", text: readFileSync(GOLDEN_PATH, "utf8") }]);
   await expect.poll(async () => (await replay(page)).checks.length, { timeout: LOAD_WAIT_MS }).toBeGreaterThan(0);
   await maxPast(page, 1000);
   expect((await replay(page)).speed).toBe(0);
+  await openMenu(page);
   await page.locator("#back").click();
   // The next played match is back at its own 2x, and the page shows it.
   await page.getByRole("button", { name: "Paris — Le Marais" }).click();

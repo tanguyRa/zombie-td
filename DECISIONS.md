@@ -2593,6 +2593,38 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   re-renders on a phase change, since the worker sends the hand before the
   status. Kind, rarity, phase and keyword names stay in the DOM as visually
   hidden text, for screen readers and the e2e tests.
+- **Peek corner panels replace the toolbar and the two side panels.** The
+  map fills the screen; the match sits in four small slate panels at the
+  corners (`web/index.html`, drawn by `MatchHud`): top left the wave,
+  phase and wave clock, a ring gauge of the share of civilians alive with
+  the defeat line as a red arc (the exact share and threshold in its
+  tooltip) and civilian stamina; top right civilians / infected / zombies
+  with their map colours, Pause and the speeds; bottom left supply and
+  Mulligan; bottom right deck and discard counts and a round Start wave
+  button that reads "Wave running" (disabled) while the wave runs. The
+  hand sits between the bottom corners. The tools panel's phase help is
+  gone (the Start button and the hint say what to do).
+- **Menu button for the rare actions.** Retry wave, Restart match, Back to
+  the map, and the seed with New match, move into a menu opened from the
+  top-left panel, with the retries and zombies-killed counts. It only
+  closes on its button, Esc or a new screen, not on an item click, so a
+  double click on Retry stays one retry on the same button (the phase
+  buttons test).
+- **Debug panel off by default.** Sim ms/tick, render fps, the flow field
+  and spatial-hash toggles, Frame level and the fallback-mode badge moved
+  into a debug panel at the right, hidden by default: `D` toggles it in a
+  match, `?debug=1` opens it. Players never see them.
+- **Targeting and inspect float at the top centre.** Both are compact
+  panels stacked under the top edge, between the top corners, so they
+  cover neither the corners nor the hand. A replay shows the same layout
+  with every match-changing control hidden (Start, Pause, speeds,
+  Mulligan, the menu's Retry, Restart and seed) and the replay panel
+  under the top-left corner.
+- **Fonts by name, not bundled.** The overlay names Barlow Condensed and
+  Barlow (the prototype's fonts) with condensed and system fallbacks; the
+  font files are not shipped yet (the tests never hit the network, and a
+  font package is a dependency of its own); the Poster cards keep their
+  system font. Bundling them is left for later.
 
 ## Golden games
 

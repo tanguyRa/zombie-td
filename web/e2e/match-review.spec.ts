@@ -4,7 +4,7 @@
 // keyboard activation of hand cards and picks inside a garrisoned building.
 import type { Page } from "@playwright/test";
 import { expect, hook, hookWith, test } from "./offline";
-import { clickCard, clickSim, dragSim, openLevel, runTo, uiAction } from "./ui";
+import { clickCard, clickSim, dragSim, openLevel, runTo, uiAction, openMenu, CORNERS, expectApart } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -66,6 +66,7 @@ test("a retry drops the selection: no stray card plays on the next click", async
   const gi = await hook(page, (h) => h.hand.findIndex((c) => c.card === "grenades"));
   await clickCard(page, gi);
   expect(await hook(page, (h) => h.selection?.card)).toBe("grenades");
+  await openMenu(page);
   expect(await uiAction(page, () => page.locator("#retry").click())).toBeNull();
   await expect.poll(() => hook(page, (h) => h.phase)).toBe("prep");
   // The selection, its targeting panel, cursor and map-panning lock are gone.
@@ -99,6 +100,7 @@ test("phase buttons: a double click sends one action; Retry is off in prep; prep
   // and the new prep is not paused.
   await page.locator("#pause").click();
   await expect.poll(() => hook(page, (h) => h.perf!.paused)).toBe(true);
+  await openMenu(page);
   await page.locator("#retry").dblclick();
   await expect.poll(() => hook(page, (h) => h.phase)).toBe("prep");
   await page.waitForTimeout(500);
@@ -113,6 +115,7 @@ test("phase buttons: a double click sends one action; Retry is off in prep; prep
   await expect.poll(() => hook(page, (h) => h.tick)).toBeGreaterThan(t1 + 20);
   expect(await hook(page, (h) => h.perf!.paused)).toBe(false);
   // Double-click Restart: one restart.
+  await openMenu(page);
   await page.locator("#restart").dblclick();
   await expect.poll(() => hook(page, (h) => h.phase === "prep" && h.wave === 1)).toBe(true);
   await page.waitForTimeout(500);
@@ -131,6 +134,8 @@ test("the inspect panel follows the structure's costs and closes on restart", as
   await clickSim(page, p[0], p[1]);
   await expect(page.locator("#inspect")).toBeVisible();
   await expect(page.locator("#inspect")).toHaveAttribute("data-structure", String(fence.id));
+  // A compact floating panel, off the corner panels.
+  await expectApart(page, [...CORNERS, "#inspect"]);
   // Same prep: full refund.
   await expect(page.locator("#i-pull")).toHaveText("Pull down (+2 supply)");
   await expect(page.locator("#i-repair")).toHaveText("Repair (intact)");
@@ -146,6 +151,7 @@ test("the inspect panel follows the structure's costs and closes on restart", as
   await hook(page, (h) => h.pause(false));
   await labelsSurviveStatuses(page, ["i-repair", "i-pull"]);
   // Restart: the panel closes (structure ids start again from 0).
+  await openMenu(page);
   expect(await uiAction(page, () => page.locator("#restart").click())).toBeNull();
   await expect.poll(() => hook(page, (h) => h.phase)).toBe("prep");
   await expect(page.locator("#inspect")).toBeHidden();
@@ -198,28 +204,34 @@ test("the seed commits on Enter or New match only, asks during a wave, and stays
     );
   expect(await seedOf()).toBe("1");
   const big = "9007199254740993"; // 2^53 + 1: not a JS number
+  await openMenu(page);
   await page.locator("#seed").fill(big);
   await page.locator("#seed").blur();
   await page.waitForTimeout(700);
   expect(await hook(page, (h) => h.phase)).toBe("prep");
   expect(await seedOf()).toBe("1");
+  await openMenu(page);
   await page.locator("#seed").press("Enter");
   await expect.poll(newSeed, { timeout: 60_000 }).toBe(big);
   await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: 60_000 }).toBe(5);
   // While a wave runs, a new match asks first: dismissed, nothing happens.
   await startPaused(page);
+  await openMenu(page);
   await page.locator("#seed").fill("5");
   page.once("dialog", (d) => void d.dismiss());
+  await openMenu(page);
   await page.locator("#new-match").click();
   await page.waitForTimeout(700);
   expect(await hook(page, (h) => h.phase)).toBe("running");
   expect(await seedOf()).toBe(big);
   // Accepted: the new match starts.
   page.once("dialog", (d) => void d.accept());
+  await openMenu(page);
   await page.locator("#seed").press("Enter");
   await expect.poll(newSeed, { timeout: 60_000 }).toBe("5");
   await expect.poll(() => hook(page, (h) => h.phase), { timeout: 60_000 }).toBe("prep");
   // Not a u64: refused with a message, the match stays.
+  await openMenu(page);
   await page.locator("#seed").fill("18446744073709551616");
   await page.locator("#seed").press("Enter");
   await expect(page.locator("#toast")).toHaveText("The seed must be a whole number from 0 to 18446744073709551615");
@@ -238,6 +250,7 @@ test("requests settle after the match stops or is rebuilt", async ({ page }) => 
   expect(r0).not.toBe("timeout");
   await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: 60_000 }).toBe(5);
   // After "← Map": every kind of request is answered.
+  await openMenu(page);
   await page.locator("#back").click();
   await expect.poll(() => hook(page, (h) => h.screen)).toBe("explore");
   const r = await hook(page, async (h) => {
@@ -367,6 +380,7 @@ test("a seed commit after a lost wave and a retry asks first", async ({ page }) 
     asked = d.message();
     void d.dismiss();
   });
+  await openMenu(page);
   await page.locator("#seed").fill("7");
   await page.locator("#seed").press("Enter");
   await expect.poll(() => asked).toMatch(/^Start a new match with seed 7\?/);
