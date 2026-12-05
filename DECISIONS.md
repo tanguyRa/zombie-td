@@ -2557,3 +2557,17 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   Seen and left as is: a wave's result panel covers the toolbar, so ← Map
   needs Close first (T5 behaviour); the abandoned match's payout says
   "Furthest wave 3" after two waves won (T7a's rule: the wave reached).
+
+## Match overlay
+
+- **Hand and HUD out of `main.ts` first.** `web/src/ui/hand.ts` (`HandUi`)
+  draws the hand from explicit state (hand cards, selection, the fence
+  card out of the hand, keep marks, read-only replay) and reports card and
+  keep clicks through callbacks; `web/src/ui/hud.ts` (`MatchHud`) draws the
+  HUD and the match controls from the match status and reports Start,
+  Pause, speed, Retry, Restart and Mulligan clicks. What each shows is a
+  pure view (`handCardViews`, `hudView`, `controlsView`), unit-tested in
+  node; the DOM, texts and keyboard behaviour are unchanged. The result
+  panel's buttons, the targeting and inspect panels and the window
+  shortcuts stay in `main.ts`. Done before the Peek layout and Poster
+  cards so those two can change the hand and the corner panels apart.

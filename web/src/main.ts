@@ -12,6 +12,8 @@ import { MapSession, blockCache } from "./mapsession";
 import type { ReplaySource } from "./replay";
 import { ReplayUi } from "./ui/replayui";
 import { setText } from "./ui/dom";
+import { HandUi } from "./ui/hand";
+import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
 import { placeLabel } from "./profile/sanitize";
 import { ProfileUi } from "./ui/profileui";
@@ -967,60 +969,20 @@ async function toggleKeep(i: number) {
   renderHand();
 }
 
+// The hand's DOM (ui/hand.ts): fed the hand and the selection, reports
+// card and keep clicks.
+const handUi = new HandUi($("hand"), { select: selectCard, toggleKeep: (i) => void toggleKeep(i) });
+
 function renderHand() {
-  const el = $("hand");
-  // Keep the keyboard focus on the same card across the rebuild.
-  const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-  const focusIndex = focused?.closest<HTMLElement>(".hcard")?.dataset.index;
-  const focusKeep = !!focused?.classList.contains("c-keep");
-  const kept = keptNow();
-  el.replaceChildren();
-  for (const c of hand) {
+  handUi.render({
+    cards: hand,
+    text: (card) => CARDS.get(card)?.text ?? "",
+    selected: sel?.handIndex ?? null,
     // The fence being placed is out of the hand until Confirm or Cancel.
-    if (sel && isFence(sel) && sel.handIndex === c.hand_index) continue;
-    const def = CARDS.get(c.card);
-    const b = document.createElement("div");
-    b.className = `hcard rarity-${c.rarity}${c.playable ? "" : " unplayable"}${sel?.handIndex === c.hand_index ? " selected" : ""}${replay ? " readonly" : ""}`;
-    b.dataset.card = c.card;
-    b.dataset.index = String(c.hand_index);
-    b.setAttribute("role", "button");
-    b.setAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
-    b.tabIndex = 0;
-    const kindLabel = c.kind === "tactical" ? "tactical · wave" : `${c.kind} · prep`;
-    b.innerHTML = `<span class="c-cost"></span><span class="c-name"></span><span class="c-kind"></span><span class="c-rarity"></span><span class="c-text"></span>`;
-    (b.querySelector(".c-cost") as HTMLElement).textContent = String(c.cost);
-    (b.querySelector(".c-name") as HTMLElement).textContent = c.name;
-    (b.querySelector(".c-kind") as HTMLElement).textContent = kindLabel;
-    (b.querySelector(".c-rarity") as HTMLElement).textContent = c.rarity;
-    (b.querySelector(".c-text") as HTMLElement).textContent = def?.text ?? "";
-    b.addEventListener("click", () => selectCard(c.hand_index));
-    // Enter or Space on the focused card selects it (and Space does not
-    // also reach the window's pause shortcut).
-    b.addEventListener("keydown", (ev) => {
-      if (ev.target !== b || (ev.key !== "Enter" && ev.key !== " ")) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      selectCard(c.hand_index);
-    });
-    const isKept = kept.includes(c.hand_index);
-    if (replay) {
-      // Read-only: the record's keep marks, no controls.
-      if (isKept) b.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
-      el.appendChild(b);
-      continue;
-    }
-    const keep = document.createElement("button");
-    keep.className = `c-keep${isKept ? " on" : ""}`;
-    keep.textContent = isKept ? "Kept for next wave" : "Keep";
-    keep.title = "Keep this card for the next wave (up to 2); the others are discarded";
-    keep.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      void toggleKeep(c.hand_index);
-    });
-    b.appendChild(keep);
-    el.appendChild(b);
-    if (focusIndex === String(c.hand_index)) (focusKeep ? keep : b).focus();
-  }
+    hidden: sel && isFence(sel) ? sel.handIndex : null,
+    kept: keptNow(),
+    readonly: !!replay,
+  });
 }
 
 // ---------------------------------------------------------------- frame
@@ -1070,7 +1032,7 @@ function frame() {
     fps = (frames * 1000) / (now - fpsT);
     frames = 0;
     fpsT = now;
-    $("h-fps").textContent = fps.toFixed(0);
+    hud.renderFps(fps);
     if (fieldKind !== "none" && phase() === "running") send({ type: "field", kind: fieldKind });
   }
   if (!level) return;
@@ -1778,72 +1740,42 @@ function backToMap() {
   explore.setActive(true);
 }
 
-function fmtTime(ticks: number) {
-  const s = Math.floor(ticks / 20);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-const PHASE_LABEL: Record<string, string> = { prep: "Prep", running: "Outbreak", wave_won: "Wave won", wave_lost: "Wave lost", match_won: "Match won" };
+// The HUD and match controls' DOM (ui/hud.ts): fed the match status,
+// reports the control clicks.
+const hud = new MatchHud({
+  start: () => void waveAct({ type: phase() === "wave_won" ? "next_wave" : "start_wave" }),
+  // The worker flips its own pause: `perf` only updates on the next status, so
+  // two presses before it arrives would both send the same stale value.
+  pause: () => send({ type: "pause_toggle" }),
+  speed: (speed) => send({ type: "speed", speed }),
+  retry: () => resetAct({ type: "retry_wave" }),
+  restart: () => resetAct({ type: "restart_match" }),
+  mulligan: () => {
+    clearSelection();
+    void phaseAct({ type: "mulligan" });
+  },
+});
 
 function updateControls() {
-  const p = phase();
-  const startBtn = $("start") as HTMLButtonElement;
   const district = session?.gate.waiting != null;
-  startBtn.disabled = phaseBusy || district || (p !== "prep" && p !== "wave_won");
-  setText(startBtn, p === "wave_won" ? "Next wave" : "Start wave");
-  ($("pause") as HTMLButtonElement).disabled = p !== "running";
-  setText($("pause"), perf?.paused ? "Resume" : "Pause");
-  for (const s of [1, 2, 4]) $(`speed-${s}`).classList.toggle("on", perf?.speed === s);
-  // Retry in prep would only count a retry: the prep is already the start.
-  ($("retry") as HTMLButtonElement).disabled = phaseBusy || !p || p === "prep" || p === "match_won";
-  ($("restart") as HTMLButtonElement).disabled = phaseBusy || !p;
+  hud.renderControls({
+    phase: phase(),
+    perf,
+    busy: phaseBusy,
+    districtWaiting: district,
+    mulliganCost: status?.mulligan_cost ?? null,
+    mulliganAvailable: !!status?.mulligan_available,
+  });
+  // The result panel's buttons.
   for (const id of ["r-next", "r-retry", "r-restart"]) ($(id) as HTMLButtonElement).disabled = phaseBusy;
   ($("r-next") as HTMLButtonElement).disabled = phaseBusy || district;
-  const mull = $("mulligan") as HTMLButtonElement;
-  setText(mull, `Mulligan (${status?.mulligan_cost ?? 1} supply)`);
-  mull.disabled = phaseBusy || !status?.mulligan_available;
-  setText($("phase"), !p ? "Loading" : perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p]);
-  $("phase").dataset.phase = p ?? "";
-  setText($("t-title"), p === "running" ? "Wave" : p === "prep" ? "Prep" : "Between waves");
-  setText(
-    $("t-help"),
-    p === "prep"
-      ? "Play fortifications and armaments from your hand, click a structure to repair or pull it down, then Start wave."
-      : p === "running"
-        ? "Only tactical cards can be played now."
-        : "",
-  );
   updateInspect();
 }
 
 function updateHud() {
-  const s = status;
-  if (!s) return;
-  const set = (id: string, v: string) => setText($(id), v);
-  set("h-wave", `${s.wave}/${s.waves}`);
-  set("h-time", fmtTime(s.phase === "prep" ? 0 : s.wave_tick));
-  set("h-civ", s.stats.civilians.toLocaleString());
-  set("h-inf", s.stats.infected.toLocaleString());
-  set("h-zom", s.stats.zombies.toLocaleString());
-  set("h-dead", s.stats.zombies_killed.toLocaleString());
+  if (!status) return;
   // A fence being placed holds its cost back (given back on Cancel).
-  set("h-supply", sel && isFence(sel) ? `${Math.max(0, s.supply - sel.card.cost)} (${sel.card.cost} held)` : String(s.supply));
-  set("h-deck", `${s.deck_count} / ${s.discard_count}`);
-  set("h-retries", String(s.retries));
-  // Saved: civilians now over the wave's starting civilians (in prep: who
-  // will start it), against the defeat line.
-  const start = s.phase === "prep" ? s.stats.civilians : s.wave_start_civilians;
-  const share = start > 0 ? s.stats.civilians / start : 0;
-  const line = start > 0 ? s.defeat_threshold / start : 0.15;
-  set("h-saved", start > 0 ? `${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}` : "–");
-  const bar = $("h-saved-bar");
-  bar.style.width = `${Math.min(100, 100 * share)}%`;
-  bar.classList.toggle("low", share < line * 1.5);
-  $("h-line").style.left = `${100 * line}%`;
-  set("h-line-label", s.phase === "prep" ? "lost below 15%" : `lost below ${s.defeat_threshold.toLocaleString()} civilians (15%)`);
-  set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);
-  $("h-fatigue-bar").style.width = `${Math.round(100 * s.fatigue)}%`;
-  if (perf) set("h-sim", `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms`);
+  hud.renderHud({ status, perf, held: sel && isFence(sel) ? sel.card.cost : null });
 }
 
 // ---------------------------------------------------------------- results
@@ -1979,23 +1911,12 @@ $("seed").addEventListener("keydown", (e) => {
   if ((e as KeyboardEvent).key === "Enter") requestNewMatch();
 });
 $("new-match").addEventListener("click", requestNewMatch);
-$("start").addEventListener("click", () => void waveAct({ type: phase() === "wave_won" ? "next_wave" : "start_wave" }));
-// The worker flips its own pause: `perf` only updates on the next status, so
-// two presses before it arrives would both send the same stale value.
-$("pause").addEventListener("click", () => send({ type: "pause_toggle" }));
-for (const s of [1, 2, 4]) $(`speed-${s}`).addEventListener("click", () => send({ type: "speed", speed: s }));
 /** Retry and restart drop the selection and the inspect panel at once. */
 function resetAct(action: Action) {
   clearSelection();
   closeInspect();
   void phaseAct(action);
 }
-$("retry").addEventListener("click", () => resetAct({ type: "retry_wave" }));
-$("restart").addEventListener("click", () => resetAct({ type: "restart_match" }));
-$("mulligan").addEventListener("click", () => {
-  clearSelection();
-  void phaseAct({ type: "mulligan" });
-});
 $("sel-place").addEventListener("click", () => {
   const s = sel;
   if (s && isFence(s)) fenceQueue(s, () => confirmFence(s));
