@@ -27,103 +27,62 @@ export interface HandCallbacks {
   toggleKeep: (handIndex: number) => void;
 }
 
-/** One hand card as drawn. `keep`: the keep control's label and state, or
- *  in a replay the "Kept" mark (null: none). */
-export interface HandCardView {
-  handIndex: number;
-  card: string;
-  className: string;
-  ariaLabel: string;
-  cost: string;
-  name: string;
-  kind: string;
-  rarity: string;
-  text: string;
-  keep: { on: boolean; label: string; button: boolean } | null;
-}
-
-const KEEP_TITLE = "Keep this card for the next wave (up to 2); the others are discarded";
-
-/** The hand cards as drawn, in hand order (pure). */
-export function handCardViews(s: HandState): HandCardView[] {
-  const out: HandCardView[] = [];
-  for (const c of s.cards) {
-    if (s.hidden === c.hand_index) continue;
-    const isKept = s.kept.includes(c.hand_index);
-    out.push({
-      handIndex: c.hand_index,
-      card: c.card,
-      className: `hcard rarity-${c.rarity}${c.playable ? "" : " unplayable"}${s.selected === c.hand_index ? " selected" : ""}${s.readonly ? " readonly" : ""}`,
-      ariaLabel: `${c.name}, ${c.kind}, cost ${c.cost}`,
-      cost: String(c.cost),
-      name: c.name,
-      kind: c.kind === "tactical" ? "tactical · wave" : `${c.kind} · prep`,
-      rarity: c.rarity,
-      text: s.text(c.card),
-      keep: s.readonly
-        ? isKept
-          ? { on: true, label: "Kept", button: false }
-          : null
-        : { on: isKept, label: isKept ? "Kept for next wave" : "Keep", button: true },
-    });
-  }
-  return out;
-}
-
 export class HandUi {
   constructor(
     private readonly el: HTMLElement,
     private readonly cb: HandCallbacks,
   ) {}
 
-  /** Redraw the hand. The keyboard focus stays on the same card (or its
-   *  Keep button) across the rebuild. */
   render(s: HandState) {
     const el = this.el;
+    // Keep the keyboard focus on the same card across the rebuild.
     const focused = el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const focusIndex = focused?.closest<HTMLElement>(".hcard")?.dataset.index;
     const focusKeep = !!focused?.classList.contains("c-keep");
     el.replaceChildren();
-    for (const v of handCardViews(s)) {
+    for (const c of s.cards) {
+      if (s.hidden === c.hand_index) continue;
       const b = document.createElement("div");
-      b.className = v.className;
-      b.dataset.card = v.card;
-      b.dataset.index = String(v.handIndex);
+      b.className = `hcard rarity-${c.rarity}${c.playable ? "" : " unplayable"}${s.selected === c.hand_index ? " selected" : ""}${s.readonly ? " readonly" : ""}`;
+      b.dataset.card = c.card;
+      b.dataset.index = String(c.hand_index);
       b.setAttribute("role", "button");
-      b.setAttribute("aria-label", v.ariaLabel);
+      b.setAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
       b.tabIndex = 0;
+      const kindLabel = c.kind === "tactical" ? "tactical · wave" : `${c.kind} · prep`;
       b.innerHTML = `<span class="c-cost"></span><span class="c-name"></span><span class="c-kind"></span><span class="c-rarity"></span><span class="c-text"></span>`;
-      (b.querySelector(".c-cost") as HTMLElement).textContent = v.cost;
-      (b.querySelector(".c-name") as HTMLElement).textContent = v.name;
-      (b.querySelector(".c-kind") as HTMLElement).textContent = v.kind;
-      (b.querySelector(".c-rarity") as HTMLElement).textContent = v.rarity;
-      (b.querySelector(".c-text") as HTMLElement).textContent = v.text;
-      b.addEventListener("click", () => this.cb.select(v.handIndex));
+      (b.querySelector(".c-cost") as HTMLElement).textContent = String(c.cost);
+      (b.querySelector(".c-name") as HTMLElement).textContent = c.name;
+      (b.querySelector(".c-kind") as HTMLElement).textContent = kindLabel;
+      (b.querySelector(".c-rarity") as HTMLElement).textContent = c.rarity;
+      (b.querySelector(".c-text") as HTMLElement).textContent = s.text(c.card);
+      b.addEventListener("click", () => this.cb.select(c.hand_index));
       // Enter or Space on the focused card selects it (and Space does not
       // also reach the window's pause shortcut).
       b.addEventListener("keydown", (ev) => {
         if (ev.target !== b || (ev.key !== "Enter" && ev.key !== " ")) return;
         ev.preventDefault();
         ev.stopPropagation();
-        this.cb.select(v.handIndex);
+        this.cb.select(c.hand_index);
       });
-      if (!v.keep?.button) {
+      const isKept = s.kept.includes(c.hand_index);
+      if (s.readonly) {
         // Read-only: the record's keep marks, no controls.
-        if (v.keep) b.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: v.keep.label }));
+        if (isKept) b.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
         el.appendChild(b);
         continue;
       }
       const keep = document.createElement("button");
-      keep.className = `c-keep${v.keep.on ? " on" : ""}`;
-      keep.textContent = v.keep.label;
-      keep.title = KEEP_TITLE;
+      keep.className = `c-keep${isKept ? " on" : ""}`;
+      keep.textContent = isKept ? "Kept for next wave" : "Keep";
+      keep.title = "Keep this card for the next wave (up to 2); the others are discarded";
       keep.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        this.cb.toggleKeep(v.handIndex);
+        this.cb.toggleKeep(c.hand_index);
       });
       b.appendChild(keep);
       el.appendChild(b);
-      if (focusIndex === String(v.handIndex)) (focusKeep ? keep : b).focus();
+      if (focusIndex === String(c.hand_index)) (focusKeep ? keep : b).focus();
     }
   }
 }

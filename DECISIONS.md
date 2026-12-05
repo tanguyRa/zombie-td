@@ -2565,9 +2565,10 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   card out of the hand, keep marks, read-only replay) and reports card and
   keep clicks through callbacks; `web/src/ui/hud.ts` (`MatchHud`) draws the
   HUD and the match controls from the match status and reports Start,
-  Pause, speed, Retry, Restart and Mulligan clicks. What each shows is a
-  pure view (`handCardViews`, `hudView`, `controlsView`), unit-tested in
-  node; the DOM, texts and keyboard behaviour are unchanged. The result
+  Pause, speed, Retry, Restart and Mulligan clicks. The rendering code
+  moved as it was, reading its state argument instead of `main.ts`'s
+  globals; the DOM, texts and keyboard behaviour are unchanged, and the
+  match, match-ui, match-review and replay e2e specs are the proof. The result
   panel's buttons, the targeting and inspect panels and the window
   shortcuts stay in `main.ts`. Done before the Peek layout and Poster
   cards so those two can change the hand and the corner panels apart.

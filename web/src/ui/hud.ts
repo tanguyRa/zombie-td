@@ -16,7 +16,6 @@ export function fmtTime(ticks: number) {
 }
 
 const PHASE_LABEL: Record<string, string> = { prep: "Prep", running: "Outbreak", wave_won: "Wave won", wave_lost: "Wave lost", match_won: "Match won" };
-export const SPEEDS = [1, 2, 4] as const;
 
 /** What the match controls show. */
 export interface ControlsState {
@@ -30,98 +29,12 @@ export interface ControlsState {
   mulliganAvailable: boolean;
 }
 
-export interface ControlsView {
-  start: { label: string; disabled: boolean };
-  pause: { label: string; disabled: boolean };
-  speed: number | null;
-  retryDisabled: boolean;
-  restartDisabled: boolean;
-  mulligan: { label: string; disabled: boolean };
-  phaseLabel: string;
-  phase: string;
-  toolsTitle: string;
-  toolsHelp: string;
-}
-
-/** The match controls as drawn (pure). */
-export function controlsView(s: ControlsState): ControlsView {
-  const p = s.phase;
-  return {
-    start: { label: p === "wave_won" ? "Next wave" : "Start wave", disabled: s.busy || s.districtWaiting || (p !== "prep" && p !== "wave_won") },
-    pause: { label: s.perf?.paused ? "Resume" : "Pause", disabled: p !== "running" },
-    speed: s.perf?.speed ?? null,
-    // Retry in prep would only count a retry: the prep is already the start.
-    retryDisabled: s.busy || !p || p === "prep" || p === "match_won",
-    restartDisabled: s.busy || !p,
-    mulligan: { label: `Mulligan (${s.mulliganCost ?? 1} supply)`, disabled: s.busy || !s.mulliganAvailable },
-    phaseLabel: !p ? "Loading" : s.perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p],
-    phase: p ?? "",
-    toolsTitle: p === "running" ? "Wave" : p === "prep" ? "Prep" : "Between waves",
-    toolsHelp:
-      p === "prep"
-        ? "Play fortifications and armaments from your hand, click a structure to repair or pull it down, then Start wave."
-        : p === "running"
-          ? "Only tactical cards can be played now."
-          : "",
-  };
-}
-
 /** What the HUD shows. */
 export interface HudState {
   status: MatchStatus;
   perf: Perf | null;
   /** Supply held back by a fence being placed (given back on Cancel), or null. */
   held: number | null;
-}
-
-export interface HudView {
-  wave: string;
-  time: string;
-  civilians: string;
-  infected: string;
-  zombies: string;
-  killed: string;
-  supply: string;
-  deck: string;
-  retries: string;
-  saved: string;
-  /** Saved bar width, percent. */
-  savedPct: number;
-  savedLow: boolean;
-  /** Defeat line position, percent. */
-  linePct: number;
-  lineLabel: string;
-  fatigue: string;
-  fatiguePct: number;
-  sim: string | null;
-}
-
-/** The HUD as drawn (pure). */
-export function hudView({ status: s, perf, held }: HudState): HudView {
-  // Saved: civilians now over the wave's starting civilians (in prep: who
-  // will start it), against the defeat line.
-  const start = s.phase === "prep" ? s.stats.civilians : s.wave_start_civilians;
-  const share = start > 0 ? s.stats.civilians / start : 0;
-  const line = start > 0 ? s.defeat_threshold / start : 0.15;
-  return {
-    wave: `${s.wave}/${s.waves}`,
-    time: fmtTime(s.phase === "prep" ? 0 : s.wave_tick),
-    civilians: s.stats.civilians.toLocaleString(),
-    infected: s.stats.infected.toLocaleString(),
-    zombies: s.stats.zombies.toLocaleString(),
-    killed: s.stats.zombies_killed.toLocaleString(),
-    supply: held !== null ? `${Math.max(0, s.supply - held)} (${held} held)` : String(s.supply),
-    deck: `${s.deck_count} / ${s.discard_count}`,
-    retries: String(s.retries),
-    saved: start > 0 ? `${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}` : "–",
-    savedPct: Math.min(100, 100 * share),
-    savedLow: share < line * 1.5,
-    linePct: 100 * line,
-    lineLabel: s.phase === "prep" ? "lost below 15%" : `lost below ${s.defeat_threshold.toLocaleString()} civilians (15%)`,
-    fatigue: `${Math.round(100 * s.fatigue)}% speed`,
-    fatiguePct: Math.round(100 * s.fatigue),
-    sim: perf ? `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms` : null,
-  };
 }
 
 /** The player's clicks on the match controls. */
@@ -138,52 +51,64 @@ export class MatchHud {
   constructor(cb: ControlsCallbacks) {
     $("start").addEventListener("click", cb.start);
     $("pause").addEventListener("click", cb.pause);
-    for (const s of SPEEDS) $(`speed-${s}`).addEventListener("click", () => cb.speed(s));
+    for (const s of [1, 2, 4]) $(`speed-${s}`).addEventListener("click", () => cb.speed(s));
     $("retry").addEventListener("click", cb.retry);
     $("restart").addEventListener("click", cb.restart);
     $("mulligan").addEventListener("click", cb.mulligan);
   }
 
-  renderControls(state: ControlsState) {
-    const v = controlsView(state);
-    const start = $<HTMLButtonElement>("start");
-    start.disabled = v.start.disabled;
-    setText(start, v.start.label);
-    $<HTMLButtonElement>("pause").disabled = v.pause.disabled;
-    setText($("pause"), v.pause.label);
-    for (const s of SPEEDS) $(`speed-${s}`).classList.toggle("on", v.speed === s);
-    $<HTMLButtonElement>("retry").disabled = v.retryDisabled;
-    $<HTMLButtonElement>("restart").disabled = v.restartDisabled;
+  renderControls(s: ControlsState) {
+    const p = s.phase;
+    const startBtn = $<HTMLButtonElement>("start");
+    startBtn.disabled = s.busy || s.districtWaiting || (p !== "prep" && p !== "wave_won");
+    setText(startBtn, p === "wave_won" ? "Next wave" : "Start wave");
+    $<HTMLButtonElement>("pause").disabled = p !== "running";
+    setText($("pause"), s.perf?.paused ? "Resume" : "Pause");
+    for (const sp of [1, 2, 4]) $(`speed-${sp}`).classList.toggle("on", s.perf?.speed === sp);
+    // Retry in prep would only count a retry: the prep is already the start.
+    $<HTMLButtonElement>("retry").disabled = s.busy || !p || p === "prep" || p === "match_won";
+    $<HTMLButtonElement>("restart").disabled = s.busy || !p;
     const mull = $<HTMLButtonElement>("mulligan");
-    setText(mull, v.mulligan.label);
-    mull.disabled = v.mulligan.disabled;
-    setText($("phase"), v.phaseLabel);
-    $("phase").dataset.phase = v.phase;
-    setText($("t-title"), v.toolsTitle);
-    setText($("t-help"), v.toolsHelp);
+    setText(mull, `Mulligan (${s.mulliganCost ?? 1} supply)`);
+    mull.disabled = s.busy || !s.mulliganAvailable;
+    setText($("phase"), !p ? "Loading" : s.perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p]);
+    $("phase").dataset.phase = p ?? "";
+    setText($("t-title"), p === "running" ? "Wave" : p === "prep" ? "Prep" : "Between waves");
+    setText(
+      $("t-help"),
+      p === "prep"
+        ? "Play fortifications and armaments from your hand, click a structure to repair or pull it down, then Start wave."
+        : p === "running"
+          ? "Only tactical cards can be played now."
+          : "",
+    );
   }
 
-  renderHud(state: HudState) {
-    const v = hudView(state);
-    const set = (id: string, t: string) => setText($(id), t);
-    set("h-wave", v.wave);
-    set("h-time", v.time);
-    set("h-civ", v.civilians);
-    set("h-inf", v.infected);
-    set("h-zom", v.zombies);
-    set("h-dead", v.killed);
-    set("h-supply", v.supply);
-    set("h-deck", v.deck);
-    set("h-retries", v.retries);
-    set("h-saved", v.saved);
+  renderHud({ status: s, perf, held }: HudState) {
+    const set = (id: string, v: string) => setText($(id), v);
+    set("h-wave", `${s.wave}/${s.waves}`);
+    set("h-time", fmtTime(s.phase === "prep" ? 0 : s.wave_tick));
+    set("h-civ", s.stats.civilians.toLocaleString());
+    set("h-inf", s.stats.infected.toLocaleString());
+    set("h-zom", s.stats.zombies.toLocaleString());
+    set("h-dead", s.stats.zombies_killed.toLocaleString());
+    set("h-supply", held !== null ? `${Math.max(0, s.supply - held)} (${held} held)` : String(s.supply));
+    set("h-deck", `${s.deck_count} / ${s.discard_count}`);
+    set("h-retries", String(s.retries));
+    // Saved: civilians now over the wave's starting civilians (in prep: who
+    // will start it), against the defeat line.
+    const start = s.phase === "prep" ? s.stats.civilians : s.wave_start_civilians;
+    const share = start > 0 ? s.stats.civilians / start : 0;
+    const line = start > 0 ? s.defeat_threshold / start : 0.15;
+    set("h-saved", start > 0 ? `${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}` : "–");
     const bar = $("h-saved-bar");
-    bar.style.width = `${v.savedPct}%`;
-    bar.classList.toggle("low", v.savedLow);
-    $("h-line").style.left = `${v.linePct}%`;
-    set("h-line-label", v.lineLabel);
-    set("h-fatigue", v.fatigue);
-    $("h-fatigue-bar").style.width = `${v.fatiguePct}%`;
-    if (v.sim !== null) set("h-sim", v.sim);
+    bar.style.width = `${Math.min(100, 100 * share)}%`;
+    bar.classList.toggle("low", share < line * 1.5);
+    $("h-line").style.left = `${100 * line}%`;
+    set("h-line-label", s.phase === "prep" ? "lost below 15%" : `lost below ${s.defeat_threshold.toLocaleString()} civilians (15%)`);
+    set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);
+    $("h-fatigue-bar").style.width = `${Math.round(100 * s.fatigue)}%`;
+    if (perf) set("h-sim", `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms`);
   }
 
   /** The render fps readout (once a second). */
