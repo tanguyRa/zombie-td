@@ -37,7 +37,7 @@ Find the repo's documented standards: `AGENTS.md`, `CONTRIBUTING.md` if present,
 
 Then hunt **bugs** in the changed code: wrong conditions, off-by-one, unhandled error paths, races, state left inconsistent, resource leaks, security holes (injection, unchecked input at a trust boundary), tests that pass without exercising the change. Each one needs a concrete **failure scenario**: inputs or state that produce the wrong result.
 
-Last, the Fowler smell baseline, always judgement calls and overridden by any documented repo standard: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest. Name the smell and quote the hunk.
+Last, the Fowler smell baseline, always judgement calls and overridden by any documented repo standard: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Message Chains, Refused Bequest. Name the smell and quote the hunk. Over-complexity (speculative generality, needless indirection, a simpler design) is the `review-simplicity` skill's axis, run by a separate reviewer.
 
 Skip what tooling already enforces.
 

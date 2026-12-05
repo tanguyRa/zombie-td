@@ -7,7 +7,7 @@ description: "Implement one GitHub-issue ticket in its own git worktree and comm
 
 Adapted from Matt Pocock's `implement` skill, for one ticket in one worktree, driven by a coordinator.
 
-You are given: a **ticket** (GitHub issue number), a **worktree** path, a **branch**, a **port**, and sometimes **findings** from a verifier or a **rebase** instruction. Work only inside the worktree: start every shell command with `cd <worktree> &&` and edit files under it by absolute path. The main checkout belongs to the coordinator.
+You are given: a **ticket** (GitHub issue number), a **worktree** path, a **branch**, a **port**, and sometimes **findings** from the verifier and simplicity reviewer or a **rebase** instruction. Work only inside the worktree: start every shell command with `cd <worktree> &&` and edit files under it by absolute path. The main checkout belongs to the coordinator.
 
 ## Steps
 
@@ -23,7 +23,7 @@ If the ticket is ambiguous in a way that changes the design, or a blocker is not
 
 ### 2. Build it test-first
 
-Use the `tdd` skill (`mattpocock-skills:tdd`) at the seams the ticket names or the codebase already tests at: a **tracer bullet** through every layer the ticket touches, red then green, then the next behaviour.
+Build the simplest version that meets the criteria (KISS, `AGENTS.md`). Use the `tdd` skill (`mattpocock-skills:tdd`) at the seams the ticket names or the codebase already tests at: a **tracer bullet** through every layer the ticket touches, red then green, then the next behaviour.
 
 - Run the typechecker and the single test file you are working on after every change, not the full suite.
 - Keep to the ticket's scope. Work you notice outside it goes in your report, not in the diff.

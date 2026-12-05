@@ -7,7 +7,7 @@ argument-hint: "[#parent | #issue ...] [--max N] [--push]"
 
 # Implement tickets
 
-You are the **coordinator**. You read tickets, run git and `gh`, and dispatch subagents; the code is written by `ticket-implementer` subagents and judged by `ticket-verifier` subagents. Adapted from Matt Pocock's `implement-spec` and `implement` skills, for tickets written by `/to-tickets`.
+You are the **coordinator**. You read tickets, run git and `gh`, and dispatch subagents; the code is written by `ticket-implementer` subagents and judged by `ticket-verifier` and `simplicity-reviewer` subagents. Adapted from Matt Pocock's `implement-spec` and `implement` skills, for tickets written by `/to-tickets`.
 
 The tickets are a **task graph**, not a list. The **frontier** is every open ticket labelled `ready-for-agent` (not a spec), unassigned, whose blockers are all done. Keep the frontier saturated: every time a ticket closes, recompute it and dispatch.
 
@@ -61,12 +61,15 @@ Launch every implementer of one round in a single message so they run concurrent
 
 ### 5. Verify
 
-Launch a `ticket-verifier` subagent with: issue number, worktree path, branch, base commit (`git merge-base <target> <branch>`), port, mode `full`. Give it pointers only, never the implementer's report: it judges the code, not the claims.
+In one message, launch both reviewers with pointers only, never the implementer's report: they judge the code, not the claims.
 
-On its return:
+- A `ticket-verifier` subagent with: issue number, worktree path, branch, base commit (`git merge-base <target> <branch>`), port, mode `full`.
+- A `simplicity-reviewer` subagent with: worktree path, base commit, head `HEAD`, issue number.
 
-- `PASS`: go to step 6.
-- `FAIL`: phase `fixing`, increment the fix round. Launch a **new** `ticket-implementer` (same issue, worktree, branch, port) with the verifier's blocking findings verbatim. When it returns, rebase as in step 4 and verify again.
+When both have returned:
+
+- Both `PASS`: go to step 6.
+- Either `FAIL`: phase `fixing`, increment the fix round. Launch a **new** `ticket-implementer` (same issue, worktree, branch, port) with both reviewers' blocking findings verbatim. When it returns, rebase as in step 4 and verify again.
 - After 3 failed rounds, stop looping: hand the ticket back with the outstanding findings, keep the worktree and branch for the human, mark `handed-back`, free its port slot.
 
 ### 6. Merge
@@ -93,5 +96,5 @@ When no ticket is in flight and the frontier is empty, report to the user:
 - Issues closed, each with its commits and fix rounds.
 - Issues handed back, each with the reason and its worktree path.
 - Open tickets still blocked, and by what.
-- Non-blocking findings the verifiers raised, grouped by issue, for the user to triage (for example with `/triage` or as new issues).
+- Non-blocking findings the verifiers and simplicity reviewers raised, grouped by issue, for the user to triage (for example with `/triage` or as new issues).
 - Without `--push`: the target branch is ahead of `origin` and the closed issues point at local commits until the user pushes.
