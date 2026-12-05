@@ -13,6 +13,8 @@ import type { ReplaySource } from "./replay";
 import { ReplayUi } from "./ui/replayui";
 import { setText } from "./ui/dom";
 import { HandUi } from "./ui/hand";
+import type { CardDef } from "./ui/cardface";
+import { SPRITE } from "./ui/icons";
 import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
 import { placeLabel } from "./profile/sanitize";
@@ -56,16 +58,19 @@ const PRESETS: Place[] = [
   { name: "Le Vésinet (suburb)", lat: 48.8935, lon: 2.133, presetUrl: suburbUrl, admin: { district: "", city: "Le Vésinet" } },
 ];
 
-// Card texts and limits for the hand and the targeting hints (the rules
+// Card definitions for the hand's faces and the targeting hints (the rules
 // themselves are checked by the core).
-interface CardDef {
-  id: string;
-  name: string;
-  text: string;
-  kind: string;
-  effect: { type: string; buildings?: number; length_m?: number };
-}
 const CARDS = new Map<string, CardDef>((JSON.parse(cardsJson).cards as CardDef[]).map((c) => [c.id, c]));
+/** A garrison card's building count (1 otherwise). */
+function buildingsOf(card: string): number {
+  const e = CARDS.get(card)?.effect;
+  return e?.type === "garrison" ? e.buildings : 1;
+}
+/** A fence card's length limit in meters (undefined otherwise). */
+function fenceLengthOf(card: string): number | undefined {
+  const e = CARDS.get(card)?.effect;
+  return e?.type === "fence" ? e.length_m : undefined;
+}
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie,
 // corpse, hidden, fresh kill (flashes for kill_flash_seconds, then corpse).
@@ -478,7 +483,7 @@ async function onMapClick(x: number, y: number) {
         return; // the match stopped
       }
       if (sel !== s || s.busy) return;
-      const max = CARDS.get(c.card)?.effect.buildings ?? 1;
+      const max = buildingsOf(c.card);
       const i = s.picked.indexOf(pick.building);
       if (pick.building < 0) {
         setHint("Click a building (inside the revealed area)", true);
@@ -580,7 +585,7 @@ function fencePreview(s: Selection): number[][] {
   return fencePath(pts);
 }
 function fenceLimit(s: Selection): number {
-  return CARDS.get(s.card.card)?.effect.length_m ?? Infinity;
+  return fenceLengthOf(s.card.card) ?? Infinity;
 }
 const overLimit = (s: Selection, info: { length: number | null; error: string | null } | null) =>
   !!info && (!!info.error || (info.length !== null && info.length > fenceLimit(s) + 1e-3));
@@ -826,7 +831,6 @@ function updateTargeting() {
   $("targeting").hidden = !sel;
   if (!sel) return;
   const c = sel.card;
-  const def = CARDS.get(c.card);
   setText($("sel-name"), `${c.name} · ${c.cost} supply`);
   ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
@@ -849,12 +853,12 @@ function updateTargeting() {
       else setHint(`${shown} · ${corners} corner${corners > 1 ? "s" : ""} · click to add a corner${corners >= 3 ? ", the first one or Confirm to close" : corners === 2 ? ", then Confirm" : ""}`);
     }
   } else if (c.target === "buildings") {
-    const max = def?.effect.buildings ?? 1;
+    const max = buildingsOf(c.card);
     setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max})`);
     setText(place, `Place (${sel.picked.length}/${max})`);
     place.disabled = sel.picked.length === 0 || sel.busy;
   } else if (c.target === "polyline") {
-    const limit = def?.effect.length_m;
+    const limit = fenceLengthOf(c.card);
     if (!sel.draft) setHint(limit ? `Drag a line on open ground (up to ${limit} m)` : "Drag the route");
     else {
       const info = sel.draftInfo;
@@ -971,12 +975,14 @@ async function toggleKeep(i: number) {
 
 // The hand's DOM (ui/hand.ts): fed the hand and the selection, reports
 // card and keep clicks.
+document.body.insertAdjacentHTML("afterbegin", SPRITE);
 const handUi = new HandUi($("hand"), { select: selectCard, toggleKeep: (i) => void toggleKeep(i) });
 
 function renderHand() {
   handUi.render({
     cards: hand,
-    text: (card) => CARDS.get(card)?.text ?? "",
+    def: (card) => CARDS.get(card)!,
+    phase: status?.phase ?? "prep",
     selected: sel?.handIndex ?? null,
     // The fence being placed is out of the hand until Confirm or Cancel.
     hidden: sel && isFence(sel) ? sel.handIndex : null,
@@ -1334,7 +1340,7 @@ let drawn: { layers: string[]; fogRadius: { revealed: number; next: number }; ag
 
 function draftOver(): boolean {
   if (!sel?.draftInfo || sel.draftInfo.length === null) return false;
-  const limit = CARDS.get(sel.card.card)?.effect.length_m;
+  const limit = fenceLengthOf(sel.card.card);
   return !!limit && sel.draftInfo.length > limit;
 }
 
@@ -1435,7 +1441,10 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       // A retry or a restart (even one that stays in prep) is a new prep:
       // structure ids may be reused, the hand is new.
       const reset = !!prev && (prev.retries !== status.retries || prev.restarts !== status.restarts);
-      if (prev?.phase !== status.phase || reset) onPhaseChange(reset);
+      if (prev?.phase !== status.phase || reset) {
+        onPhaseChange(reset);
+        renderHand(); // the badges on unplayable cards follow the phase
+      }
       if (!replay) profileUi.tracker.onStatus(status); // first blood
       updateControls();
       updateHud();

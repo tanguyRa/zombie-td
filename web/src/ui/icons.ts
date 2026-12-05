@@ -1,0 +1,37 @@
+// One inline SVG sprite of 24×24 line icons, stroked with currentColor:
+// one per card stat keyword (cardface.ts), kind, phase, supply and rarity.
+// `SPRITE` goes into the page once; `icon(id)` draws one by reference.
+
+export const ICONS: Record<string, string> = {
+  // Supply, phases, kinds, rarity.
+  supply: '<path d="M4 8.5 12 4l8 4.5v8L12 21l-8-4.5z"/><path d="M4 8.5 12 13l8-4.5M12 13v8"/><path d="m8 6.3 8 4.5" opacity=".6"/>',
+  prep: '<path d="M14.5 4.5a4 4 0 0 0-5 5L4 15l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2-.5-.5-2z"/>',
+  wave: '<path d="M7 18v-5a5 5 0 0 1 10 0v5"/><path d="M5 18h14v2H5zM12 3v2M4.2 6.2l1.4 1.4M19.8 6.2l-1.4 1.4"/>',
+  fortification: '<path d="M3 7h18v13H3z"/><path d="M3 11.5h18M3 16h18M8 7v4.5M15 7v4.5M11.5 11.5V16M5 16v4M18 16v4"/>',
+  armament: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  tactical: '<path d="M12 21s-6-5.7-6-10.5a6 6 0 0 1 12 0C18 15.3 12 21 12 21z"/><path d="M12 7.5v6M9 10.5h6"/>',
+  rarity: '<path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 4l3 16 3-16" opacity=".6"/>',
+  // Stat keywords.
+  length: '<path d="m3 15 12-12 6 6L9 21z"/><path d="m7 11 2 2M10 8l2 2M13 5l2 2M5.5 14.5l1 1"/>',
+  toughness: '<path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/>',
+  buildings: '<path d="M4 20V10l8-6 8 6v10z"/><path d="M10 20v-5h4v5"/>',
+  range: '<circle cx="5" cy="19" r="1.5" fill="currentColor"/><path d="M5 13a6 6 0 0 1 6 6M5 8a11 11 0 0 1 11 11M5 3a16 16 0 0 1 16 16"/>',
+  damage: '<path d="m12 2 2 6.5 6.5-2-4 5.5 5.5 3.5-7 .5L16 22l-4-4.5L8 22l1-6-7-.5L7.5 12l-4-5.5 6.5 2z"/>',
+  fire_rate: '<path d="M5 20V9l1.5-4L8 9v11zM11 20V9l1.5-4L14 9v11zM17 20V9l1.5-4L20 9v11z"/>',
+  dead_zone: '<circle cx="12" cy="12" r="9" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="4"/><path d="m9.2 9.2 5.6 5.6"/>',
+  splash: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.8 2.8M16.2 16.2 19 19M19 5l-2.8 2.8M7.8 16.2 5 19"/>',
+  delay: '<path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/>',
+  area: '<circle cx="12" cy="12" r="9" stroke-dasharray="3 2.4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 12h9"/>',
+  burn: '<path d="M12 22c4 0 7-2.8 7-6.8 0-4.2-3.3-6-4-10.2-2.2 1.5-3.4 3.6-3.3 6-1.4-1-2-2.4-2.2-3.8C7.2 9 5 11.7 5 15.2 5 19.2 8 22 12 22z"/><path d="M12 22c-1.7 0-3-1.2-3-3 0-2 2-3 2.5-5 1.5 1.3 3.5 2.6 3.5 5 0 1.8-1.3 3-3 3z"/>',
+  scatter: '<circle cx="12" cy="12" r="2"/><circle cx="5" cy="6" r="1" fill="currentColor"/><circle cx="19" cy="7" r="1" fill="currentColor"/><circle cx="6" cy="18" r="1" fill="currentColor"/><circle cx="18" cy="18" r="1" fill="currentColor"/><path d="M12 3v3M12 18v3" stroke-dasharray="1.5 1.5"/>',
+  route: '<circle cx="5" cy="19" r="2"/><path d="M7 19h6a3.5 3.5 0 0 0 0-7h-2a3.5 3.5 0 0 1 0-7h7"/><path d="m16 2 3 3-3 3"/>',
+};
+
+export const SPRITE =
+  '<svg id="icon-sprite" width="0" height="0" style="position:absolute" aria-hidden="true">' +
+  Object.entries(ICONS)
+    .map(([id, d]) => `<symbol id="i-${id}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</symbol>`)
+    .join("") +
+  "</svg>";
+
+export const icon = (id: string) => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;

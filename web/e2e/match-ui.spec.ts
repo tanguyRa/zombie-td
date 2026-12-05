@@ -23,19 +23,27 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#start")).toHaveText("Start wave");
   await expect(page.locator("#pause")).toBeDisabled();
 
-  // The hand: name, cost, kind and rarity of each card, as the core says.
+  // The hand: Poster cards with the name, cost, kind, rarity and phase of
+  // each card as the core says, all playable in prep (no badge).
   const hand = await hook(page, (h) => h.hand);
   expect(hand.map((c) => c.card)).toEqual(["hunting_rifles", "light_fence", "rifles", "rifles", "mortar"]);
   const cards = page.locator("#hand .hcard");
   await expect(cards).toHaveCount(5);
   for (const c of hand) {
     const el = page.locator(`#hand .hcard[data-index="${c.hand_index}"]`);
+    await expect(el).toHaveAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
     await expect(el.locator(".c-name")).toHaveText(c.name);
     await expect(el.locator(".c-cost")).toHaveText(String(c.cost));
-    await expect(el.locator(".c-kind")).toContainText(c.kind);
+    await expect(el.locator(".c-kind")).toHaveText(c.kind);
     await expect(el.locator(".c-rarity")).toHaveText(c.rarity);
+    await expect(el.locator(".c-phase")).toHaveText("prep");
+    await expect(el.locator(".c-badge")).toHaveCount(0);
     await expect(el).toHaveClass(new RegExp(`rarity-${c.rarity}`));
   }
+  // Stats as keyword + value, in card order (cards.json numbers).
+  await expect(cards.nth(0).locator(".c-stat")).toHaveText(["×2 Buildings", "55 m Range", "50 Damage", "1/s Fire rate"]);
+  await expect(cards.nth(1).locator(".c-stat")).toHaveText(["400 m Length", "300 Toughness"]);
+  await expect(cards.nth(4).locator(".c-stat")).toHaveText(["×2 Buildings", "90 m Range", "60 Damage", "0.5/s Fire rate", "20 m Dead zone", "8 m Splash"]);
 
   // Start (through the button) and run 200 ticks: the HUD follows.
   await hook(page, (h) => h.startPaused());
@@ -207,7 +215,10 @@ test("tactical cards: refused in prep with a message, played mid-wave with a cli
   expect(gi).toBeGreaterThanOrEqual(0);
   const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
 
-  // In prep: select Grenades, click the map: refused, the reason shown.
+  // In prep: Grenades is dimmed with a "Wave only" badge; select it, click
+  // the map: refused, the reason shown.
+  await expect(page.locator(`#hand .hcard[data-index="${gi}"]`)).toHaveClass(/\bunplayable\b/);
+  await expect(page.locator(`#hand .hcard[data-index="${gi}"] .c-badge`)).toHaveText("Wave only");
   const err = await uiAction(page, async () => {
     await clickCard(page, gi);
     await expect(page.locator("#hint")).toHaveText("Click a point in the revealed area (during the wave)");
@@ -241,8 +252,9 @@ test("tactical cards: refused in prep with a message, played mid-wave with a cli
   expect(err2).toBeNull();
   expect(await hook(page, (h) => h.supply)).toBe(supply - 1);
   expect(await hook(page, (h) => h.hand.some((c) => c.card === "grenades"))).toBe(false);
-  // Fortifications are refused while the wave runs.
+  // Fortifications are refused while the wave runs, and badged so.
   const fi = await hook(page, (h) => h.hand.findIndex((c) => c.kind === "fortification"));
+  await expect(page.locator(`#hand .hcard[data-index="${fi}"] .c-badge`)).toHaveText("Prep only");
   const e = await hookWith(page, (h, i) => h.playCard(i, { polyline: [[0, 0], [10, 0]] }), fi);
   expect(e).toMatchObject({ error: "card_wrong_phase" });
   expect(e!.message).toMatch(/^[a-z_]+ is a fortification card: it can only be played during prep, not during a wave in progress$/);

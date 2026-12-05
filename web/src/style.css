@@ -135,21 +135,43 @@ body[data-screen="game"] > #explore { display: none; }
 dd.strong { font-weight: 700; color: var(--accent); }
 
 #hand { position: absolute; z-index: 4; left: 228px; right: 264px; bottom: 12px; display: flex; gap: 8px; justify-content: center; align-items: flex-end; pointer-events: none; }
-.hcard { pointer-events: auto; position: relative; width: 118px; min-height: 118px; padding: 8px 8px 30px; display: flex; flex-direction: column; gap: 3px; text-align: left;
-  background: #1d2025; border: 1px solid var(--line); border-top: 4px solid #777; border-radius: 10px; box-shadow: 0 3px 10px rgba(0,0,0,0.35); }
-.hcard.rarity-common { border-top-color: #9aa0a6; }
-.hcard.rarity-uncommon { border-top-color: #3cdc78; }
-.hcard.rarity-rare { border-top-color: #4aa3ff; }
-.hcard.rarity-legendary { border-top-color: #f0b400; }
-.hcard .c-name { font-weight: 650; font-size: 13px; line-height: 1.2; }
-.hcard .c-kind { font-size: 11px; color: var(--text-2); text-transform: capitalize; }
-.hcard .c-rarity { font-size: 10px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.06em; }
-.hcard .c-text { font-size: 11px; color: var(--text-2); line-height: 1.25; }
-.hcard .c-cost { position: absolute; top: 6px; right: 6px; min-width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 12px; background: #2e5f43; color: #d9ffe8; }
-.hcard.unplayable { opacity: 0.6; }
-.hcard.unplayable .c-cost { background: #4a3030; color: #ffd0d0; }
-.hcard.selected { border-color: #7fb6ff; box-shadow: 0 0 0 2px #4a7ab0, 0 6px 16px rgba(0,0,0,0.45); transform: translateY(-8px); }
-.hcard .c-keep { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 2px 6px; font-size: 11px; border-radius: 6px; }
+/* Poster cards: full-bleed picture in a thin frame tinted by kind, cost
+   hexagon top left, phase top right, kind icon + name + rarity gem and the
+   stat keywords over a dark fade at the bottom. The card is the size
+   container: its own sizes are in px, its parts in cqw. */
+.hcard { --kc: #86a3bb; --rc: #9aa0a6; pointer-events: auto; position: relative; flex: 0 1 128px; min-width: 92px; aspect-ratio: 5 / 7;
+  container-type: inline-size; overflow: hidden; border-radius: 10px; background: #15181b; color: #f4f2ec; cursor: pointer; user-select: none;
+  border: 2px solid color-mix(in srgb, var(--kc) 60%, transparent); box-shadow: 0 8px 22px rgba(0,0,0,0.5); transition: transform 0.18s ease; }
+.hcard.armament { --kc: #a9bb5c; }
+.hcard.tactical { --kc: #ea6a43; }
+.hcard.rarity-uncommon { --rc: #3cc8b4; }
+.hcard.rarity-rare { --rc: #4aa3ff; }
+.hcard.rarity-legendary { --rc: #f08a24; }
+.hcard .i { width: 1em; height: 1em; flex: none; }
+.hcard .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hcard .art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hcard .c-art-fallback { position: absolute; inset: 0; display: grid; place-items: center; font-size: 40cqw; color: color-mix(in srgb, var(--kc) 70%, #000);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--kc) 45%, #15181b), #15181b 75%); }
+.hcard .c-cost { position: absolute; z-index: 2; left: 3cqw; top: 3cqw; width: 22cqw; height: 22cqw; display: grid; place-items: center;
+  font: 700 15cqw/1 system-ui, sans-serif; color: #f1c04a; background: rgba(10,12,14,0.82); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hcard .c-phase { position: absolute; z-index: 2; right: 3.5cqw; top: 4cqw; width: 16cqw; height: 16cqw; border-radius: 50%; display: grid; place-items: center;
+  font-size: 10cqw; background: rgba(10,12,14,0.75); color: var(--kc); }
+.hcard .c-foot { position: absolute; inset: auto 0 0 0; z-index: 2; padding: 22cqw 5cqw 5cqw; display: grid; gap: 3cqw;
+  background: linear-gradient(transparent, rgba(9,11,13,0.78) 38%, rgba(9,11,13,0.95)); }
+.hcard .c-title { display: flex; align-items: center; gap: 2.5cqw; }
+.hcard .c-kind { display: flex; font-size: 9cqw; color: var(--kc); }
+.hcard .c-name { font-weight: 700; font-size: 11.5cqw; line-height: 1.05; }
+.hcard .c-rarity { display: flex; margin-left: auto; font-size: 8cqw; color: var(--rc); }
+.hcard .c-stats { display: flex; flex-wrap: wrap; gap: 1.5cqw 4cqw; }
+.hcard .c-stat { display: inline-flex; align-items: center; gap: 1.6cqw; font-size: 8.4cqw; line-height: 1; white-space: nowrap; }
+.hcard .c-stat .i { font-size: 9cqw; color: var(--kc); }
+.hcard .c-line { font-size: 7cqw; line-height: 1.25; color: #dfe2e4; }
+.hcard .c-badge { position: absolute; z-index: 3; left: 0; right: 0; top: 30%; margin: auto; width: max-content; padding: 2cqw 4cqw; border-radius: 99px;
+  background: rgba(0,0,0,0.85); font: 700 8cqw/1 system-ui, sans-serif; color: #fff; }
+.hcard.unplayable { cursor: not-allowed; }
+.hcard.unplayable > :not(.c-badge) { filter: grayscale(0.85) brightness(0.55); }
+.hcard.selected { box-shadow: 0 0 0 3px #f1c04a, 0 0 24px rgba(241,192,74,0.55); transform: translateY(-8px); }
+.hcard .c-keep { justify-self: stretch; padding: 1cqw 3cqw; font-size: 7.5cqw; border-radius: 4cqw; }
 .hcard .c-keep.on { background: #5a4610; border-color: #9a7a20; color: #ffe08a; }
 .r-sub { margin: -6px 0 12px; color: var(--text-2); }
 #r-waves { border-collapse: collapse; margin: 0 0 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -168,7 +190,7 @@ body[data-replay="1"] #topbar label,
 body[data-replay="1"] #new-match,
 body[data-replay="1"] #result { display: none !important; }
 body[data-replay="1"] #hand { left: 292px; }
-.hcard.readonly { cursor: default; opacity: 0.9; }
+.hcard.readonly { cursor: default; }
 .rv-progress { height: 6px; background: #2a2d33; border-radius: 3px; overflow: hidden; }
 .rv-progress .fill { height: 100%; background: var(--accent); width: 0; }
 #rv-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }

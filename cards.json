@@ -71,6 +71,7 @@
     {
       "id": "sniper_nest", "name": "Sniper nest", "rarity": "rare", "kind": "armament", "cost": 3,
       "text": "Equip 1 building with a sniper: very long range, one shot one kill.",
+      "line": "One shot, one kill.",
       "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 120.0, "damage": 100, "fire_rate": 0.67 } }
     },
     {
@@ -81,6 +82,7 @@
     {
       "id": "paratrooper", "name": "Paratrooper", "rarity": "uncommon", "kind": "tactical", "cost": 2,
       "text": "During a wave: a soldier with an assault rifle lands near a point after 10 s.",
+      "line": "Lands near the point and fights on.",
       "effect": { "type": "unit", "delay_s": 10.0, "scatter_m": 15.0, "weapon": { "range_m": 30.0, "damage": 34, "fire_rate": 5.0 } }
     },
     {
@@ -91,11 +93,13 @@
     {
       "id": "airstrike", "name": "Airstrike", "rarity": "legendary", "kind": "tactical", "cost": 6,
       "text": "During a wave: everything undead within 40 m of a point dies after 5 s.",
+      "line": "Every undead in the area dies.",
       "effect": { "type": "strike", "delay_s": 5.0, "radius_m": 40.0, "damage": 1000, "pulses": 1, "interval_s": 1.0 }
     },
     {
       "id": "armored_convoy", "name": "Armored convoy", "rarity": "legendary", "kind": "tactical", "cost": 6,
       "text": "During a wave: an armored car with a heavy machine gun drives along a route after 5 s.",
+      "line": "Drives a route, firing as it goes.",
       "effect": { "type": "unit", "delay_s": 5.0, "scatter_m": 0.0, "follows_path": true, "speed_m_s": 5.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 8.0 } }
     }
   ]

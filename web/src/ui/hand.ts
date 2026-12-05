@@ -1,15 +1,21 @@
-// The hand during a match: one element per hand card (cost, name, kind,
-// rarity, the card's text), its keep control, and the read-only replay
-// variant. It only draws the state it is given and reports clicks through
-// callbacks: what a selection or a keep mark does is main.ts's.
+// The hand during a match: one Poster card per hand card (picture, cost,
+// phase, kind, name, rarity, stat keywords, the optional sentence, and a
+// badge when it can't be played now), its keep control, and the read-only
+// replay variant. It only draws the state it is given and reports clicks
+// through callbacks: what a selection or a keep mark does is main.ts's.
 
-import type { HandCard } from "../protocol";
+import type { HandCard, MatchPhase } from "../protocol";
+import { KEYWORDS, cardFace, unplayableBadge, type CardDef } from "./cardface";
+import { cardArt } from "./cardart";
+import { icon } from "./icons";
 
 /** What the hand shows. */
 export interface HandState {
   cards: HandCard[];
-  /** The card's text (cards.json) by card id. */
-  text: (card: string) => string;
+  /** The card's definition (cards.json) by card id. */
+  def: (card: string) => CardDef;
+  /** The match phase, for the badge on a card that can't be played. */
+  phase: MatchPhase;
   /** Hand index of the selected card, or null. */
   selected: number | null;
   /** Hand index of a card out of the hand meanwhile (the fence being
@@ -25,6 +31,26 @@ export interface HandState {
 export interface HandCallbacks {
   select: (handIndex: number) => void;
   toggleKeep: (handIndex: number) => void;
+}
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+/** The Poster face of a hand card, as HTML. Visually hidden texts keep the
+ *  kind, rarity and keyword names readable from the DOM. */
+function poster(c: HandCard, def: CardDef, phase: MatchPhase): string {
+  const art = cardArt(c.card, `a${c.hand_index}-`);
+  const face = cardFace(def);
+  const stats = face.stats.map(([k, v]) => `<span class="c-stat" data-kw="${k}">${icon(k)}<b>${esc(v)}</b><span class="sr"> ${KEYWORDS[k]}</span></span>`).join("");
+  const badge = c.playable ? "" : `<span class="c-badge">${esc(unplayableBadge(face.phase, phase))}</span>`;
+  return (
+    (art ?? `<div class="c-art-fallback">${icon(c.kind)}</div>`) +
+    `<span class="c-cost">${c.cost}</span>` +
+    `<span class="c-phase" data-phase="${face.phase}">${icon(face.phase)}<span class="sr">${face.phase}</span></span>` +
+    `<div class="c-foot"><div class="c-title"><span class="c-kind">${icon(c.kind)}<span class="sr">${c.kind}</span></span>` +
+    `<span class="c-name">${esc(c.name)}</span><span class="c-rarity">${icon("rarity")}<span class="sr">${c.rarity}</span></span></div>` +
+    `<div class="c-stats">${stats}</div>${face.line ? `<div class="c-line">${esc(face.line)}</div>` : ""}</div>` +
+    badge
+  );
 }
 
 export class HandUi {
@@ -43,19 +69,13 @@ export class HandUi {
     for (const c of s.cards) {
       if (s.hidden === c.hand_index) continue;
       const b = document.createElement("div");
-      b.className = `hcard rarity-${c.rarity}${c.playable ? "" : " unplayable"}${s.selected === c.hand_index ? " selected" : ""}${s.readonly ? " readonly" : ""}`;
+      b.className = `hcard ${c.kind} rarity-${c.rarity}${c.playable ? "" : " unplayable"}${s.selected === c.hand_index ? " selected" : ""}${s.readonly ? " readonly" : ""}`;
       b.dataset.card = c.card;
       b.dataset.index = String(c.hand_index);
       b.setAttribute("role", "button");
       b.setAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
       b.tabIndex = 0;
-      const kindLabel = c.kind === "tactical" ? "tactical · wave" : `${c.kind} · prep`;
-      b.innerHTML = `<span class="c-cost"></span><span class="c-name"></span><span class="c-kind"></span><span class="c-rarity"></span><span class="c-text"></span>`;
-      (b.querySelector(".c-cost") as HTMLElement).textContent = String(c.cost);
-      (b.querySelector(".c-name") as HTMLElement).textContent = c.name;
-      (b.querySelector(".c-kind") as HTMLElement).textContent = kindLabel;
-      (b.querySelector(".c-rarity") as HTMLElement).textContent = c.rarity;
-      (b.querySelector(".c-text") as HTMLElement).textContent = s.text(c.card);
+      b.innerHTML = poster(c, s.def(c.card), s.phase);
       b.addEventListener("click", () => this.cb.select(c.hand_index));
       // Enter or Space on the focused card selects it (and Space does not
       // also reach the window's pause shortcut).
@@ -66,9 +86,10 @@ export class HandUi {
         this.cb.select(c.hand_index);
       });
       const isKept = s.kept.includes(c.hand_index);
+      const foot = b.querySelector(".c-foot") as HTMLElement;
       if (s.readonly) {
         // Read-only: the record's keep marks, no controls.
-        if (isKept) b.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
+        if (isKept) foot.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
         el.appendChild(b);
         continue;
       }
@@ -80,7 +101,7 @@ export class HandUi {
         ev.stopPropagation();
         this.cb.toggleKeep(c.hand_index);
       });
-      b.appendChild(keep);
+      foot.appendChild(keep);
       el.appendChild(b);
       if (focusIndex === String(c.hand_index)) (focusKeep ? keep : b).focus();
     }

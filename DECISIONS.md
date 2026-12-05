@@ -2573,6 +2573,26 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   panel's buttons, the targeting and inspect panels and the window
   shortcuts stay in `main.ts`. Done before the Peek layout and Poster
   cards so those two can change the hand and the corner panels apart.
+- **Poster cards and the card face module.** `web/src/ui/cardface.ts` is
+  pure: from a card definition (cards.json) it returns the phase (prep, or
+  wave for tactical cards), kind, rarity, cost, the stat keywords as
+  `[keyword, display value]` and the optional sentence. Keywords by effect
+  type: fence → length, toughness; garrison → buildings, range, damage,
+  fire rate, then dead zone and splash when present; strike → delay, area,
+  damage (∞ at 1,000 or more), burn (pulses × interval, in s) when it pulses
+  more than once; unit → delay, scatter or route (its speed), range, fire
+  rate. Each keyword id is also its icon's id in the one inline sprite
+  (`ui/icons.ts`), with the kinds, phases, supply and rarity. The one short
+  sentence is a new optional `line` on four cards in `cards.json`; sim-core
+  ignores it (serde drops unknown fields, so the cards hash and the records
+  are unchanged) and `text` stays for the other screens. Placeholder art is
+  the prototype's flat SVG scenes (`ui/cardart.ts`); a card without one gets
+  a kind-tinted gradient with its kind icon. The badge on a card the core
+  says can't be played follows the core's check order: the phase it waits
+  for ("Wave only", "Prep only"), otherwise "Needs supply"; the hand
+  re-renders on a phase change, since the worker sends the hand before the
+  status. Kind, rarity, phase and keyword names stay in the DOM as visually
+  hidden text, for screen readers and the e2e tests.
 
 ## Golden games
 
