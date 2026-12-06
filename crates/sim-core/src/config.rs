@@ -26,6 +26,10 @@ pub struct Config {
     /// How many there are is `match.heavy_chance`.
     pub heavy_speed: f32,
     pub heavy_hp: u16,
+    /// Swimmer zombies: walkers (`zombie_speed`, `zombie_hp`) that also
+    /// cross water, at this speed there. How many there are is
+    /// `match.swimmer_chance`.
+    pub swim_speed: f32,
     pub bite_radius_m: f32,
     pub bite_cooldown_ticks: u8,
     pub wake_radius_m: f32,
@@ -107,6 +111,9 @@ pub struct MatchConfig {
     pub runner_chance: Vec<f32>,
     /// Chance that a newly turned zombie is a heavy, per wave.
     pub heavy_chance: Vec<f32>,
+    /// Chance that a newly turned zombie is a swimmer, per wave, on a map
+    /// with water (0 on a map without: those zombies stay walkers).
+    pub swimmer_chance: Vec<f32>,
     /// Civilian speed multiplier by seconds since the wave started:
     /// `[seconds, factor]` points, linear in between, flat before the first
     /// and after the last. Zombies are not affected.
@@ -174,6 +181,7 @@ impl MatchConfig {
             ("supply_civilians_per_point", self.supply_civilians_per_point.len()),
             ("runner_chance", self.runner_chance.len()),
             ("heavy_chance", self.heavy_chance.len()),
+            ("swimmer_chance", self.swimmer_chance.len()),
         ] {
             if len != w {
                 return Err(format!("match.{name} has {len} entries, ring_radius_m has {w}"));
@@ -204,8 +212,9 @@ impl MatchConfig {
         if self.building_hp.len() != 4 || self.building_hp.iter().any(|h| !(*h > 0.0)) || !(self.overrun_turn_s >= 0.0) || !(self.overrun_breach_m >= 0.0) {
             return Err("match.building_hp must be 4 values > 0, overrun_turn_s and overrun_breach_m >= 0".into());
         }
-        if !self.runner_chance.iter().zip(&self.heavy_chance).all(|(r, h)| *r >= 0.0 && *h >= 0.0 && r + h <= 1.0) {
-            return Err("match.runner_chance and heavy_chance must be >= 0 and sum to at most 1".into());
+        let odds = self.runner_chance.iter().zip(&self.heavy_chance).zip(&self.swimmer_chance);
+        if !odds.into_iter().all(|((r, h), s)| *r >= 0.0 && *h >= 0.0 && *s >= 0.0 && r + h + s <= 1.0) {
+            return Err("match.runner_chance, heavy_chance and swimmer_chance must be >= 0 and sum to at most 1".into());
         }
         if self.fatigue_curve.windows(2).any(|p| p[1][0] <= p[0][0]) {
             return Err("match.fatigue_curve times must increase".into());
@@ -261,6 +270,11 @@ impl Config {
     /// Field cost units per meter (a straight step of one cell costs 10).
     pub fn cost_per_m(&self) -> f32 {
         10.0 / self.cell_size_m
+    }
+    /// Extra field cost of a water cell for a swimmer: a step there takes
+    /// `zombie_speed / swim_speed` times as long as on land.
+    pub fn swim_water_cost(&self) -> i32 {
+        (10.0 * (self.zombie_speed / self.swim_speed - 1.0)).round().max(0.0) as i32
     }
     pub fn tower_period_ticks(&self) -> u32 {
         self.period_ticks(self.tower_fire_rate)

@@ -4,7 +4,7 @@ mod common;
 use sim_core::grid::{FENCE, WALK, WALL};
 use sim_core::level::{self, Building, LevelPack};
 use sim_core::match_::{Action, ActionError, BuildingChunk, LoggedAction, Match, MatchError, MatchSetup, Phase, Target};
-use sim_core::sim::{ABSENT, CIVILIAN, HEAVY, INFECTED, RUNNER, ZOMBIE};
+use sim_core::sim::{ABSENT, CIVILIAN, HEAVY, INFECTED, RUNNER, SWIMMER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -235,7 +235,8 @@ fn win_and_lose_thresholds() {
 /// Zombie types: waves 1-2 are walkers only; from wave 3 the zombies
 /// turned in a wave are runners at about that wave's `runner_chance`, and
 /// from wave 5 heavies at about its `heavy_chance`, each with its type's
-/// HP. The same seed gives the same types.
+/// HP. The Marais has no water: no swimmers, even from wave 6. The same
+/// seed gives the same types.
 #[test]
 fn zombie_types_follow_each_wave_s_odds() {
     let cfg = common::cfg();
@@ -263,12 +264,14 @@ fn zombie_types_follow_each_wave_s_odds() {
                 };
                 assert_eq!(s.hp[i], full, "wave {k}: zombie {i}");
             }
+            assert_eq!(count(SWIMMER), 0, "wave {k}: swimmers on a map without water");
             per_wave.push((count(RUNNER), count(HEAVY), zombies.len()));
             clear_outbreak(&mut m);
             m.step();
         }
         (per_wave, m.sim().zombie_type.clone())
     };
+    assert!(cfg.match_.swimmer_chance[..5].iter().all(|&p| p == 0.0) && cfg.match_.swimmer_chance[5..].iter().all(|&p| p > 0.0));
     let (per_wave, types) = play();
     assert_eq!((per_wave[0].0, per_wave[1].0), (0, 0), "{per_wave:?}");
     assert!(per_wave[..4].iter().all(|w| w.1 == 0), "heavies before wave 5: {per_wave:?}");
@@ -670,6 +673,7 @@ fn ring_cfg(rings: &[f32]) -> Config {
     mc.supply_civilians_per_point.truncate(w);
     mc.runner_chance.truncate(w);
     mc.heavy_chance.truncate(w);
+    mc.swimmer_chance.truncate(w);
     cfg.wave8_radius_m = rings[w - 1];
     cfg.max_population = 5_000;
     cfg

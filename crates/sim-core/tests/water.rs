@@ -1,13 +1,14 @@
 //! Water areas (issue #23): rivers, canals and lakes from the map data.
-//! Nobody walks on water, bridges stay walkable, fences can't cross water,
-//! and a streamed block's water stays inside its block (DECISIONS.md, "Water").
+//! Nobody walks on water but swimmers (issue #32), bridges stay walkable,
+//! fences can't cross water, and a streamed block's water stays inside its
+//! block (DECISIONS.md, "Water").
 mod common;
-use sim_core::field::{self, Mode, INF};
-use sim_core::grid::{Grid, WALK, WATER};
+use sim_core::field::{self, Dial, Mode, INF};
+use sim_core::grid::{Grid, FENCE, WALK, WATER};
 use sim_core::level::{self, LevelPack};
 use sim_core::mapsnap;
-use sim_core::match_::{Action, BuildingChunk, Match, MatchError, MatchSetup, StructureKind, Target};
-use sim_core::sim::{ABSENT, RUNNER, ZOMBIE};
+use sim_core::match_::{Action, BuildingChunk, Match, MatchError, MatchSetup, Phase, StructureKind, Target};
+use sim_core::sim::{ABSENT, INFECTED, RUNNER, SWIMMER, ZOMBIE};
 use sim_core::Sim;
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 2]> {
@@ -269,4 +270,108 @@ fn mines_aimed_at_water_land_on_open_ground() {
     let sim = m.sim();
     assert_eq!(sim.mines.len(), 3);
     assert!(sim.mines.iter().all(|k| sim.grid.kind[sim.grid.cell_of(k.x, k.y)] == WALK), "a mine in the water");
+}
+
+/// The swim field crosses water, each water cell at `swim_water_cost` on
+/// top of the step (`swim_speed` against `zombie_speed`), and the bucket
+/// queue gives the brute-force distances (fences and junk included).
+#[test]
+fn the_swim_field_crosses_water_at_its_cost() {
+    let cfg = common::cfg();
+    let w = cfg.swim_water_cost();
+    assert_eq!(w, 15, "a water step costs 7.5 / 3 = 2.5 land steps");
+    let mut g = Grid::from_level(&river_city(true), &cfg);
+    let cell = |g: &Grid, x: f32, y: f32| g.cell_of(x - g.origin[0], y - g.origin[1]);
+    let (west, east) = (cell(&g, 100.0, 7.0), cell(&g, 170.0, 7.0));
+    let d = field::brute_force(&g, Mode::Swim(w), cfg.fence_path_cost, &[(west as u32, 0)]);
+    // 35 cells straight across, 8 of them water.
+    assert_eq!(d[east], 35 * 10 + 8 * w);
+    // Fences and junk on both banks, then the bucket queue against the reference.
+    for c in (0..g.kind.len()).step_by(41) {
+        if g.kind[c] == WALK {
+            g.set_kind(c, FENCE);
+        }
+    }
+    let junk: Vec<u32> = (0..g.kind.len() as u32).step_by(29).filter(|&c| g.kind[c as usize] == WALK).collect();
+    g.set_junk(&junk, true);
+    let seeds = [(west as u32, 0), (east as u32, 30)];
+    let reference = field::brute_force(&g, Mode::Swim(w), cfg.fence_path_cost, &seeds);
+    let mut dial = Dial::new(cfg.fence_path_cost + w);
+    let mut dist = vec![0; g.kind.len()];
+    dial.run(&g, Mode::Swim(w), cfg.fence_path_cost, &mut dist, seeds, false);
+    assert_eq!(dist, reference);
+    assert!(g.kind.iter().zip(&dist).any(|(&k, &v)| k == WATER && v < INF));
+}
+
+/// A swimmer heads straight across the river toward a civilian on the far
+/// bank, at `swim_speed` in the water and `zombie_speed` on land, where a
+/// walker would go round by the bridge.
+#[test]
+fn a_swimmer_crosses_water_at_swim_speed_and_walks_on_land() {
+    let cfg = common::cfg();
+    let mut sim = Sim::new(&river_city(true), cfg.clone(), 2, 5);
+    let [ex, ey] = sim.to_sim(190.0, 7.0);
+    (sim.x[1], sim.y[1]) = (ex, ey);
+    sim.swimmer_chance = 1.0;
+    let [wx, wy] = sim.to_sim(100.0, 7.0);
+    sim.force_zombie(0, wx, wy);
+    assert_eq!(sim.zombie_type[0], SWIMMER);
+    sim.start_without_outbreak();
+    let far_bank = sim.to_sim(145.0, 0.0)[0];
+    let (mut land, mut water) = (0.0f32, 0.0f32);
+    let mut ticks = 0;
+    while sim.x[0] < far_bank {
+        // Its speed this tick comes from where it starts the tick.
+        let wet = sim.grid.kind[sim.grid.cell_of(sim.x[0], sim.y[0])] == WATER;
+        sim.step();
+        ticks += 1;
+        assert!(ticks < 400, "the swimmer never crossed: at ({}, {})", sim.x[0], sim.y[0]);
+        let v = (sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt();
+        if wet {
+            water = water.max(v);
+        } else {
+            land = land.max(v);
+        }
+    }
+    assert!((water - cfg.swim_speed).abs() < 0.05 * cfg.swim_speed, "in the water {water}");
+    assert!((land - cfg.zombie_speed).abs() < 0.05 * cfg.zombie_speed, "on land {land}");
+    // 29 m on land and 16 m in the water: about 9.5 s (the bridge is ~170 m more).
+    assert!(ticks < 20 * 11, "{ticks} ticks");
+    assert!((sim.y[0] - wy).abs() < 4.0, "straight across, not by the bridge");
+}
+
+/// A match on the river city: no swimmers before wave 6, then about the
+/// wave's `swimmer_chance` of the new zombies are swimmers.
+#[test]
+fn swimmers_come_from_wave_6_on_a_map_with_water() {
+    let mut cfg = common::cfg();
+    cfg.match_.swimmer_chance = vec![0.5; 8];
+    cfg.match_.defeat_fraction = 0.0; // a small map: the outbreaks alone would lose waves
+    for w in 0..5 {
+        cfg.match_.swimmer_chance[w] = 0.0;
+    }
+    let mut m = Match::new(&river_city(true), cfg.clone(), MatchSetup::new(3, &cfg)).unwrap();
+    let mut swimmers = Vec::new();
+    for k in 1..=8u8 {
+        if k > 1 {
+            m.apply(Action::NextWave).unwrap();
+        }
+        m.apply(Action::StartWave).unwrap();
+        assert_eq!(m.sim().swimmer_chance, cfg.match_.swimmer_chance[k as usize - 1], "wave {k}");
+        // The outbreak has turned (`infection_delay_ticks`).
+        for _ in 0..30 {
+            m.step();
+        }
+        let s = m.debug_sim_mut();
+        swimmers.push((0..s.n).filter(|&i| s.state[i] == ZOMBIE && s.zombie_type[i] == SWIMMER).count());
+        for i in 0..s.n {
+            if s.state[i] == ZOMBIE || s.state[i] == INFECTED {
+                s.force_kill(i);
+            }
+        }
+        m.step();
+        assert!(matches!(m.phase(), Phase::WaveWon | Phase::MatchWon), "wave {k}: {:?}", m.phase());
+    }
+    assert!(swimmers[..5].iter().all(|&n| n == 0), "{swimmers:?}");
+    assert!(swimmers[5..].iter().all(|&n| n > 0), "{swimmers:?}");
 }

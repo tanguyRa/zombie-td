@@ -96,7 +96,8 @@ function fenceLengthOf(card: string): number | undefined {
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
 // (walker), corpse, hidden, fresh kill (flashes for kill_flash_seconds, then
-// corpse), runner zombie, soldier (the units' green), heavy zombie.
+// corpse), runner zombie, soldier (the units' green), heavy zombie, swimmer
+// zombie (cyan, to stand out on the water's blue).
 const COLORS: [number, number, number, number][] = [
   [0x4a, 0xa3, 0xff, 255],
   [0xff, 0xd2, 0x3f, 255],
@@ -107,6 +108,7 @@ const COLORS: [number, number, number, number][] = [
   [0xff, 0x4f, 0xc8, 255],
   [40, 200, 110, 255],
   [0xd2, 0x69, 0x1e, 255],
+  [0x00, 0xe5, 0xe5, 255],
 ];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;

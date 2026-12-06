@@ -185,9 +185,9 @@ export interface TestHook {
   // Read-only queries answered by the worker.
   pick(x: number, y: number): Promise<Pick>;
   fenceLength(pts: [number, number][]): Promise<number | null>;
-  /** Every agent in play: position and render state (0 civilian, 1 infected, 2 walker zombie, 3 corpse, 5 fresh kill, 6 runner zombie, 7 soldier, 8 heavy zombie). */
+  /** Every agent in play: position and render state (0 civilian, 1 infected, 2 walker zombie, 3 corpse, 5 fresh kill, 6 runner zombie, 7 soldier, 8 heavy zombie, 9 swimmer zombie). */
   agents(): Promise<{ x: number; y: number; state: number }[]>;
-  /** Walker and runner zombies (render states 2 and 6; a soldier, 7, is not one). */
+  /** Walker, runner, heavy and swimmer zombies (render states 2, 6, 8 and 9; a soldier, 7, is not one). */
   zombies(): Promise<[number, number][]>;
   // Clock (never reaches the sim).
   pause(paused: boolean): void;
@@ -360,7 +360,7 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
       const r = (await d.query({ q: "agents" })) as Extract<QueryResult, { q: "agents" }>;
       return r.states.map((state, i) => ({ x: r.pts[2 * i], y: r.pts[2 * i + 1], state }));
     },
-    zombies: async () => (await hook.agents()).filter((a) => a.state === 2 || a.state === 6 || a.state === 8).map((a) => [a.x, a.y] as [number, number]),
+    zombies: async () => (await hook.agents()).filter((a) => a.state === 2 || a.state === 6 || a.state === 8 || a.state === 9).map((a) => [a.x, a.y] as [number, number]),
     pause: (paused) => d.send({ type: "pause", paused }),
     speed: (s) => d.send({ type: "speed", speed: s }),
     pauseAt: (tick) => d.send({ type: "pause_at", tick }),

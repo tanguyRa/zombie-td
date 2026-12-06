@@ -21,24 +21,26 @@ pub enum Mode {
     Chase,
     /// Civilians (flee field): fences are impassable, gates open ground.
     Flee,
+    /// Swimmer zombies (swim field): `Chase`, and water is passable at this
+    /// extra cost per cell (`Config::swim_water_cost`).
+    Swim(i32),
 }
 
-/// Extra cost of entering a cell (`brute_force`): fences and quarantine
-/// junk cost zombies `fence_cost`.
+/// Extra cost of entering a passable cell (`brute_force`): fences, gates
+/// and quarantine junk cost zombies `fence_cost`, water costs swimmers its
+/// `Swim` cost.
 #[inline]
 fn enter_cost(kind: u8, junk: bool, mode: Mode, fence_cost: i32) -> i32 {
-    match kind {
-        WALK if junk && mode == Mode::Chase => fence_cost,
-        WALK => 0,
-        GATE if mode == Mode::Flee => 0,
-        FENCE | GATE if mode == Mode::Chase => fence_cost,
-        _ => -1,
+    let fence = if mode != Mode::Flee && (kind == FENCE || kind == GATE || junk) { fence_cost } else { 0 };
+    match mode {
+        Mode::Swim(w) if kind == WATER => fence + w,
+        _ => fence,
     }
 }
 
 #[inline]
 fn blocks_corner(kind: u8, mode: Mode) -> bool {
-    kind == BUILDING || kind == WALL || kind == WATER || (kind == FENCE && mode == Mode::Flee)
+    kind == BUILDING || kind == WALL || (kind == WATER && !matches!(mode, Mode::Swim(_))) || (kind == FENCE && mode == Mode::Flee)
 }
 
 /// Offsets of the 8 neighbours for a grid of width `w`.
@@ -51,7 +53,7 @@ pub fn offsets(w: usize) -> [isize; 8] {
 /// Whether a cell of `kind` can be entered in `mode`.
 #[inline]
 pub fn passable(kind: u8, mode: Mode) -> bool {
-    kind == WALK || kind == GATE || (kind == FENCE && mode == Mode::Chase)
+    kind == WALK || kind == GATE || (kind == FENCE && mode != Mode::Flee) || (kind == WATER && matches!(mode, Mode::Swim(_)))
 }
 
 /// Whether the step from `c` in direction `d` is allowed in `mode`
@@ -83,12 +85,13 @@ pub struct FieldGrid<'a> {
     pub kind: &'a [u8],
     pub step_chase: &'a [u8],
     pub step_flee: &'a [u8],
+    pub step_swim: &'a [u8],
     pub junk: &'a [bool],
 }
 
 impl<'a> From<&'a Grid> for FieldGrid<'a> {
     fn from(g: &'a Grid) -> FieldGrid<'a> {
-        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee, junk: &g.junk }
+        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee, step_swim: &g.step_swim, junk: &g.junk }
     }
 }
 
@@ -121,6 +124,8 @@ pub struct Dial {
 }
 
 impl Dial {
+    /// `fence_cost`: the largest extra cost of entering a cell in any run
+    /// (a swim field's: its fence cost plus its water cost).
     pub fn new(fence_cost: i32) -> Dial {
         // A power of two larger than the largest step, so a bucket index is a
         // mask and each bucket only ever holds one distance value.
@@ -197,19 +202,25 @@ impl Dial {
     /// never changes its result.
     pub fn advance_budget<'g>(&mut self, grid: impl Into<FieldGrid<'g>>, dist: &mut [i32], limit: i32, max_pops: usize) {
         let grid = grid.into();
-        let fence = self.mode == Mode::Chase && self.fence_cost != 0;
-        match (fence, self.record_order) {
-            (true, true) => self.advance_impl::<true, true>(grid, dist, limit, max_pops),
-            (true, false) => self.advance_impl::<true, false>(grid, dist, limit, max_pops),
-            (false, true) => self.advance_impl::<false, true>(grid, dist, limit, max_pops),
-            (false, false) => self.advance_impl::<false, false>(grid, dist, limit, max_pops),
+        let fence = self.mode != Mode::Flee && self.fence_cost != 0;
+        match (fence, self.record_order, self.mode) {
+            (_, _, Mode::Swim(_)) => self.advance_impl::<true, false, true>(grid, dist, limit, max_pops),
+            (true, true, _) => self.advance_impl::<true, true, false>(grid, dist, limit, max_pops),
+            (true, false, _) => self.advance_impl::<true, false, false>(grid, dist, limit, max_pops),
+            (false, true, _) => self.advance_impl::<false, true, false>(grid, dist, limit, max_pops),
+            (false, false, _) => self.advance_impl::<false, false, false>(grid, dist, limit, max_pops),
         }
     }
 
-    fn advance_impl<const FENCE_COST: bool, const ORDER: bool>(&mut self, grid: FieldGrid, dist: &mut [i32], limit: i32, max_pops: usize) {
+    fn advance_impl<const FENCE_COST: bool, const ORDER: bool, const SWIM: bool>(&mut self, grid: FieldGrid, dist: &mut [i32], limit: i32, max_pops: usize) {
         let rm = self.buckets.len() as i32 - 1;
         let (kind, junk) = (grid.kind, grid.junk);
-        let masks = if self.mode == Mode::Chase { grid.step_chase } else { grid.step_flee };
+        let (masks, water_cost) = match self.mode {
+            Mode::Chase => (grid.step_chase, 0),
+            Mode::Flee => (grid.step_flee, 0),
+            Mode::Swim(w) => (grid.step_swim, w),
+        };
+        assert!(!SWIM || self.fence_cost + water_cost < self.buckets.len() as i32 - DIAGONAL, "a swim step outgrows the bucket ring");
         assert!(kind.len() == dist.len() && masks.len() == dist.len() && junk.len() == dist.len());
         let off = offsets(grid.w);
         let fence_cost = self.fence_cost;
@@ -266,6 +277,9 @@ impl Dial {
                     let mut nd = cur + STEP_COST[d];
                     if FENCE_COST && (kind[n] == FENCE || kind[n] == GATE || junk[n]) {
                         nd += fence_cost;
+                    }
+                    if SWIM && kind[n] == WATER {
+                        nd += water_cost;
                     }
                     let dn = &mut dist[n];
                     if nd < *dn {

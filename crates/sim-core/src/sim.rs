@@ -20,11 +20,13 @@ pub const ABSENT: u8 = 4;
 pub const SOLDIER: u8 = 5;
 
 /// Zombie types (`Sim::zombie_type`): the baseline walker, the runner
-/// (faster, less HP) and the heavy (slow, tough, chews structures faster),
-/// rolled when a zombie is made (`Sim::runner_chance`, `Sim::heavy_chance`).
+/// (faster, less HP), the heavy (slow, tough, chews structures faster) and
+/// the swimmer (a walker that also crosses water), rolled when a zombie is
+/// made (`Sim::runner_chance`, `heavy_chance`, `swimmer_chance`).
 pub const WALKER: u8 = 0;
 pub const RUNNER: u8 = 1;
 pub const HEAVY: u8 = 2;
+pub const SWIMMER: u8 = 3;
 
 pub const NONE: u32 = u32::MAX;
 /// `nearest_slot_beyond`'s state for what zombies bite: civilians and soldiers.
@@ -262,18 +264,19 @@ struct FrozenGrid {
     kind: Vec<u8>,
     step_chase: Vec<u8>,
     step_flee: Vec<u8>,
+    step_swim: Vec<u8>,
 }
 
 impl FrozenGrid {
     fn copy_from(&mut self, g: &Grid) {
-        for (dst, src) in [(&mut self.kind, &g.kind), (&mut self.step_chase, &g.step_chase), (&mut self.step_flee, &g.step_flee)] {
+        for (dst, src) in [(&mut self.kind, &g.kind), (&mut self.step_chase, &g.step_chase), (&mut self.step_flee, &g.step_flee), (&mut self.step_swim, &g.step_swim)] {
             dst.clear();
             dst.extend_from_slice(src);
         }
     }
 
     fn bytes(&self) -> usize {
-        self.kind.capacity() + self.step_chase.capacity() + self.step_flee.capacity()
+        self.kind.capacity() + self.step_chase.capacity() + self.step_flee.capacity() + self.step_swim.capacity()
     }
 }
 
@@ -292,7 +295,7 @@ fn job_grid<'a>(grid: &'a Grid, frozen: &'a [FrozenGrid; 2], src: JobGrid, versi
         JobGrid::Frozen(e) => {
             let f = &frozen[e];
             // Junk only changes in prep, never under a job: the live copy.
-            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee, junk: &grid.junk }
+            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee, step_swim: &f.step_swim, junk: &grid.junk }
         }
     }
 }
@@ -322,7 +325,8 @@ pub struct Sim {
     pub state: Vec<u8>,
     pub timer: Vec<u16>,
     pub hp: Vec<u16>,
-    /// `WALKER`, `RUNNER` or `HEAVY`, rolled when the agent became a zombie.
+    /// `WALKER`, `RUNNER`, `HEAVY` or `SWIMMER`, rolled when the agent
+    /// became a zombie.
     pub zombie_type: Vec<u8>,
     pub bite_cd: Vec<u8>,
     /// Ticks a zombie stays slowed (spike strips), 0: not slowed.
@@ -355,11 +359,17 @@ pub struct Sim {
     pub chase: Vec<i32>,
     pub threat: Vec<i32>,
     pub flee: Vec<i32>,
+    /// The swimmers' chase field (water passable, `Mode::Swim`): computed
+    /// with the chase field, from its seeds, while `swimmer_chance > 0`
+    /// (empty until then).
+    pub swim: Vec<i32>,
     /// Back buffers the field jobs write into (see `update_fields`).
     chase_next: Vec<i32>,
+    swim_next: Vec<i32>,
     threat_next: Vec<i32>,
     flee_next: Vec<i32>,
     pub(crate) chase_dial: Dial,
+    swim_dial: Dial,
     /// Threat stops at `threat_limit` (the flee cap, or the wake radius if
     /// larger); cells beyond hold values above it.
     pub(crate) threat_dial: Dial,
@@ -438,6 +448,9 @@ pub struct Sim {
     pub runner_chance: f32,
     /// Chance that a new zombie is a heavy (0 outside a match).
     pub heavy_chance: f32,
+    /// Chance that a new zombie is a swimmer (0 outside a match and on maps
+    /// without water). Above 0 it also turns the swim field on.
+    pub swimmer_chance: f32,
     /// The game is lost when civilians drop below this (1: when none are left).
     pub loss_below: u32,
     /// End with `Timeout` after `max_game_seconds` (a match has no timeout).
@@ -540,7 +553,9 @@ impl Sim {
             chase: vec![INF; cells],
             threat: vec![INF; cells],
             flee: vec![INF; cells],
+            swim: Vec::new(),
             chase_next: vec![INF; cells],
+            swim_next: Vec::new(),
             threat_next: vec![INF; cells],
             flee_next: vec![INF; cells],
             chase_job: false,
@@ -558,6 +573,7 @@ impl Sim {
             chase_work: cells,
             threat_work: 2 * cells,
             chase_dial: Dial::new(cfg.fence_path_cost),
+            swim_dial: Dial::new(cfg.fence_path_cost + cfg.swim_water_cost()),
             threat_dial: Dial::new(cfg.fence_path_cost),
             flee_dial: Dial::new(cfg.fence_path_cost),
             flee_base: Vec::new(),
@@ -585,6 +601,7 @@ impl Sim {
             fatigue: 1.0,
             runner_chance: 0.0,
             heavy_chance: 0.0,
+            swimmer_chance: 0.0,
             loss_below: 1,
             timeout: true,
             tower_budget: cfg.tower_budget,
@@ -1012,14 +1029,17 @@ impl Sim {
         }
         self.state[i] = ZOMBIE;
         // One draw: runner below `runner_chance`, heavy in the next
-        // `heavy_chance`. No draw at chance 0, so walker-only waves keep
-        // their old streams (and waves without heavies their old types).
-        let (pr, ph) = (self.runner_chance, self.heavy_chance);
-        let u = if pr + ph > 0.0 { self.type_rng.f32() } else { 1.0 };
+        // `heavy_chance`, swimmer in the next `swimmer_chance`. No draw at
+        // chance 0, so walker-only waves keep their old streams (and waves
+        // without heavies or swimmers their old types).
+        let (pr, ph, ps) = (self.runner_chance, self.heavy_chance, self.swimmer_chance);
+        let u = if pr + ph + ps > 0.0 { self.type_rng.f32() } else { 1.0 };
         let (t, hp) = if u < pr {
             (RUNNER, self.cfg.runner_hp)
         } else if u < pr + ph {
             (HEAVY, self.cfg.heavy_hp)
+        } else if u < pr + ph + ps {
+            (SWIMMER, self.cfg.zombie_hp)
         } else {
             (WALKER, self.cfg.zombie_hp)
         };
@@ -1292,13 +1312,14 @@ impl Sim {
             self.start_threat_job();
         }
         // Budgets: the last job's work + 50%, never more than an upper bound
-        // (a chase job finalizes each passable cell at most once, threat +
-        // flee at most twice, plus the flee seed scan), spread over the
+        // (a chase job finalizes each passable cell at most once, twice
+        // with the swim field, threat + flee at most twice, plus the flee
+        // seed scan), spread over the
         // interval. Whatever is left at
         // the publish tick is finished there. Budgets never change results.
         let slots = iv as usize;
         let est = |last: usize, bound: usize| (last + last / 2).min(bound).div_ceil(slots).max(1024);
-        let mut chase_budget = est(self.chase_work, self.field_cells);
+        let mut chase_budget = est(self.chase_work, 2 * self.field_cells);
         let mut threat_budget = est(self.threat_work, 2 * self.field_cells + self.grid.kind.len() / 2);
         if let Some(f) = self.test_budget {
             chase_budget = f(self.tick, 0, chase_budget);
@@ -1306,7 +1327,7 @@ impl Sim {
         }
         self.advance_chase_job(chase_budget);
         self.advance_threat_job(threat_budget);
-        if self.chase_job && !self.chase_dial.finished() {
+        if self.chase_job && !(self.chase_dial.finished() && self.swim_dial.finished()) {
             self.job_pauses[0] += 1;
         }
         match self.threat_job {
@@ -1363,16 +1384,30 @@ impl Sim {
         self.chase_breaks.clear();
         self.chase_next.fill(INF);
         self.chase_dial.begin(Mode::Chase, self.cfg.fence_path_cost, false);
+        // The swim field: same seeds, water passable.
+        self.swim_dial.seeds.clear();
+        if self.swimmer_chance > 0.0 {
+            self.swim_dial.seeds.extend_from_slice(&self.chase_dial.seeds);
+            self.swim_next.clear();
+            self.swim_next.resize(self.grid.kind.len(), INF);
+        }
+        self.swim_dial.begin(Mode::Swim(self.cfg.swim_water_cost()), self.cfg.fence_path_cost, false);
         self.chase_job = true;
         if self.eager_fields {
             self.advance_chase_job(usize::MAX);
         }
     }
 
+    /// Chase, then swim (each `budget` cells a tick).
     fn advance_chase_job(&mut self, budget: usize) {
-        if self.chase_job && !self.chase_dial.finished() {
-            let g = job_grid(&self.grid, &self.frozen, self.chase_src, self.chase_version);
+        if !self.chase_job || (self.chase_dial.finished() && self.swim_dial.finished()) {
+            return;
+        }
+        let g = job_grid(&self.grid, &self.frozen, self.chase_src, self.chase_version);
+        if !self.chase_dial.finished() {
             self.chase_dial.advance_budget(g, &mut self.chase_next, i32::MAX, budget);
+        } else if !self.swim_dial.finished() {
+            self.swim_dial.advance_budget(g, &mut self.swim_next, i32::MAX, budget);
         }
     }
 
@@ -1380,9 +1415,14 @@ impl Sim {
         if !self.chase_job {
             return;
         }
-        self.advance_chase_job(usize::MAX);
+        while !self.chase_dial.finished() || !self.swim_dial.finished() {
+            self.advance_chase_job(usize::MAX);
+        }
         std::mem::swap(&mut self.chase, &mut self.chase_next);
-        self.chase_work = self.chase_dial.pops;
+        if self.swimmer_chance > 0.0 {
+            std::mem::swap(&mut self.swim, &mut self.swim_next);
+        }
+        self.chase_work = self.chase_dial.pops + self.swim_dial.pops;
         self.chase_job = false;
     }
 
@@ -1574,7 +1614,7 @@ impl Sim {
     /// on the grid of its start tick. Jobs on the same grid share one copy.
     /// At most once per job (afterwards it reads its copy).
     fn freeze_job_grids(&mut self) {
-        let chase_live = self.chase_job && !self.chase_dial.finished() && self.chase_src == JobGrid::Live;
+        let chase_live = self.chase_job && !(self.chase_dial.finished() && self.swim_dial.finished()) && self.chase_src == JobGrid::Live;
         let threat_live = matches!(self.threat_job, ThreatJob::Threat | ThreatJob::FleeScan | ThreatJob::Flee) && self.threat_src == JobGrid::Live;
         if !chase_live && !threat_live {
             return;
@@ -1697,10 +1737,14 @@ impl Sim {
                 continue;
             }
             self.step_mul[i] = 1;
-            // Speed and structure damage (fences, gates, bait, buildings) by type.
+            let (x, y) = (self.x[i], self.y[i]);
+            let c = self.grid.cell_of(x, y);
+            // Speed and structure damage (fences, gates, bait, buildings) by
+            // type; only a swimmer is ever in water.
             let (mut base_speed, dps) = match self.zombie_type[i] {
                 RUNNER => (self.cfg.runner_speed, self.cfg.zombie_fence_dps),
                 HEAVY => (self.cfg.heavy_speed, self.cfg.heavy_fence_dps),
+                _ if self.grid.kind[c] == WATER => (self.cfg.swim_speed, self.cfg.zombie_fence_dps),
                 _ => (self.cfg.zombie_speed, self.cfg.zombie_fence_dps),
             };
             let dps_tick = dps * dt;
@@ -1710,8 +1754,8 @@ impl Sim {
             if self.bite_cd[i] > 0 {
                 self.bite_cd[i] -= 1;
             }
-            let (x, y) = (self.x[i], self.y[i]);
-            let c = self.grid.cell_of(x, y);
+            // A swimmer follows the swim field while it is on.
+            let (chase, masks) = if self.zombie_type[i] == SWIMMER && self.swimmer_chance > 0.0 { (&self.swim, &self.grid.step_swim) } else { (&self.chase, &self.grid.step_chase) };
             let speed = if self.grid.junk[c] { base_speed * self.cfg.quarantine_speed_factor } else { base_speed };
             let mut target = self.nearest_of_state(x, y, seek_r, PREY, i);
             if let Some((j, d2)) = target {
@@ -1773,7 +1817,7 @@ impl Sim {
             }
             let (dx, dy) = match desired {
                 Some(v) => v,
-                None => match field::downhill_masked(self.grid.step_chase[c], &self.chase, c, &off) {
+                None => match field::downhill_masked(masks[c], chase, c, &off) {
                     Some(d) => {
                         let nc = (c as isize + off[d]) as usize;
                         if self.grid.kind[nc] == FENCE || self.grid.kind[nc] == GATE {
@@ -1982,10 +2026,11 @@ impl Sim {
             let (x, y) = (self.x[i], self.y[i]);
             let nx = x + self.vx[i] * dt * m as f32 + self.sep_x[i];
             let ny = y + self.vy[i] * dt * m as f32 + self.sep_y[i];
-            // Open ground, and gates for civilians and soldiers (people
-            // pass a checkpoint). An agent already in a gate (one who turned
-            // there) may move within it to leave.
+            // Open ground, gates for civilians and soldiers (people pass a
+            // checkpoint) and water for swimmers. An agent already in a gate
+            // (one who turned there) may move within it to leave.
             let person = is_prey(self.state[i]);
+            let swimmer = self.state[i] == ZOMBIE && self.zombie_type[i] == SWIMMER;
             let open = |px: f32, py: f32| {
                 if !(px >= 0.0 && py >= 0.0) {
                     return false;
@@ -1994,6 +2039,7 @@ impl Sim {
                 match g.kind[c] {
                     WALK => true,
                     GATE => person || c == g.cell_of(x, y),
+                    WATER => swimmer,
                     _ => false,
                 }
             };
@@ -2271,11 +2317,13 @@ impl Sim {
     /// itself stays as it was, since the single-wave fixture hash is checked
     /// in every browser. Covers:
     /// - the RNG states (wander, zombie type), `n`, `loss_below`, `fatigue`,
-    ///   `runner_chance`, `heavy_chance`, `timeout`, the stats counters and the spawn
-    ///   positions and zombie types of the agents in play;
+    ///   `runner_chance`, `heavy_chance`, `swimmer_chance` (when above 0), `timeout`, the
+    ///   stats counters and the spawn positions and zombie types of the
+    ///   agents in play;
     /// - while running (`GamePhase::Running`; in setup every field is
     ///   recomputed at Start, and an ended game never steps again): the
-    ///   published chase and flee fields, the threat field clamped to
+    ///   published chase and flee fields, the swim field while it is on
+    ///   (its job shares the chase job's seeds), the threat field clamped to
     ///   `threat_limit() + 1` (values above it are never read exactly, and
     ///   the lazy job leaves them unfinished), and for each pending job its
     ///   seeds and the cells broken since it started. A job's result depends
@@ -2300,6 +2348,10 @@ impl Sim {
             h.u64(b);
         }
         h.u64(self.runner_chance.to_bits() as u64 | (self.heavy_chance.to_bits() as u64) << 32);
+        // Only when on: dry maps and waves before swimmers keep their hashes.
+        if self.swimmer_chance > 0.0 {
+            h.u64(self.swimmer_chance.to_bits() as u64);
+        }
         h.i32s(self.zombie_type[..self.n].iter().map(|&t| t as i32));
         h.u64(self.n as u64);
         h.u64(self.loss_below as u64);
@@ -2317,6 +2369,9 @@ impl Sim {
         }
         h.u64(1);
         h.i32s(self.chase.iter().copied());
+        if self.swimmer_chance > 0.0 {
+            h.i32s(self.swim.iter().copied());
+        }
         h.i32s(self.flee.iter().copied());
         let top = self.threat_limit().saturating_add(1);
         h.i32s(self.threat.iter().map(|&v| v.min(top)));
@@ -2343,10 +2398,11 @@ impl Sim {
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();
+        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes();
         let fields = fields + b(&self.flee_base) + b(&self.flee_counts) + b(&self.flee_zone) + self.frozen.iter().map(FrozenGrid::bytes).sum::<usize>();
         let fences = b(&self.fence_damage) + b(&self.fence_touched);
         let g = &self.grid;
-        let grid = b(&g.kind) + b(&g.building) + b(&g.fence_hp) + b(&g.junk) + b(&g.step_chase) + b(&g.step_flee) + g.buildings.iter().map(|bi| b(&bi.polygon) + std::mem::size_of_val(bi)).sum::<usize>();
+        let grid = b(&g.kind) + b(&g.building) + b(&g.fence_hp) + b(&g.junk) + b(&g.step_chase) + b(&g.step_flee) + b(&g.step_swim) + g.buildings.iter().map(|bi| b(&bi.polygon) + std::mem::size_of_val(bi)).sum::<usize>();
         agents + hash + fields + fences + grid
     }
 
@@ -2377,8 +2433,8 @@ impl Sim {
         use std::mem::take;
         let empty = || Dial::new(0);
         Scratch {
-            fields: [take(&mut self.chase), take(&mut self.threat), take(&mut self.flee), take(&mut self.chase_next), take(&mut self.threat_next), take(&mut self.flee_next), take(&mut self.flee_base)],
-            dials: [std::mem::replace(&mut self.chase_dial, empty()), std::mem::replace(&mut self.threat_dial, empty()), std::mem::replace(&mut self.flee_dial, empty())],
+            fields: [take(&mut self.chase), take(&mut self.threat), take(&mut self.flee), take(&mut self.chase_next), take(&mut self.threat_next), take(&mut self.flee_next), take(&mut self.flee_base), take(&mut self.swim), take(&mut self.swim_next)],
+            dials: [std::mem::replace(&mut self.chase_dial, empty()), std::mem::replace(&mut self.threat_dial, empty()), std::mem::replace(&mut self.flee_dial, empty()), std::mem::replace(&mut self.swim_dial, empty())],
             u32s: [take(&mut self.flee_counts), take(&mut self.flee_zone), take(&mut self.bucket_start), take(&mut self.bucket_civ_end), take(&mut self.bucket_fill), take(&mut self.agent_ids), take(&mut self.agent_bucket), take(&mut self.fence_touched)],
             f32s: [take(&mut self.hx), take(&mut self.hy), take(&mut self.sep_x), take(&mut self.sep_y), take(&mut self.fence_damage)],
             hs: take(&mut self.hs),
@@ -2388,8 +2444,8 @@ impl Sim {
 
     fn put_scratch(&mut self, s: Scratch) {
         let Scratch { fields, dials, u32s, f32s, hs, frozen } = s;
-        [self.chase, self.threat, self.flee, self.chase_next, self.threat_next, self.flee_next, self.flee_base] = fields;
-        [self.chase_dial, self.threat_dial, self.flee_dial] = dials;
+        [self.chase, self.threat, self.flee, self.chase_next, self.threat_next, self.flee_next, self.flee_base, self.swim, self.swim_next] = fields;
+        [self.chase_dial, self.threat_dial, self.flee_dial, self.swim_dial] = dials;
         [self.flee_counts, self.flee_zone, self.bucket_start, self.bucket_civ_end, self.bucket_fill, self.agent_ids, self.agent_bucket, self.fence_touched] = u32s;
         [self.hx, self.hy, self.sep_x, self.sep_y, self.fence_damage] = f32s;
         self.hs = hs;
@@ -2463,8 +2519,8 @@ impl Words {
 
 /// Buffers moved aside by `Sim::snapshot` / `restore_from`.
 struct Scratch {
-    fields: [Vec<i32>; 7],
-    dials: [Dial; 3],
+    fields: [Vec<i32>; 9],
+    dials: [Dial; 4],
     u32s: [Vec<u32>; 8],
     f32s: [Vec<f32>; 5],
     hs: Vec<u8>,

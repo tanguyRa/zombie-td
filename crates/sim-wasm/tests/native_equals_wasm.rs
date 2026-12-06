@@ -41,18 +41,21 @@ fn wasm_bot_prep_matches_native_fixture() {
     assert!(BOT_FIXTURE.contains(&h), "wasm bot prep hash {h} != native fixture {BOT_FIXTURE}");
 }
 
-/// Runners and heavies render apart from walkers, and soldiers apart from all.
+/// Runners, heavies and swimmers render apart from walkers, and soldiers
+/// apart from all.
 #[wasm_bindgen_test]
 fn zombie_types_and_soldiers_have_their_own_render_states() {
-    let mut s = sim_core::Sim::new(&sim_core::level::open_field(60.0), sim_core::Config::default_config(), 5, 1);
+    let mut s = sim_core::Sim::new(&sim_core::level::open_field(60.0), sim_core::Config::default_config(), 6, 1);
     s.force_zombie(0, 10.0, 10.0);
     s.runner_chance = 1.0;
     s.force_zombie(1, 20.0, 20.0);
     (s.runner_chance, s.heavy_chance) = (0.0, 1.0);
     s.force_zombie(2, 30.0, 30.0);
-    s.state[3] = sim_core::sim::SOLDIER;
-    let r: Vec<u8> = (0..5).map(|i| sim_wasm::render_state(&s, i)).collect();
-    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, sim_wasm::HEAVY_ZOMBIE, sim_wasm::SOLDIER_RENDER, 0]);
+    (s.heavy_chance, s.swimmer_chance) = (0.0, 1.0);
+    s.force_zombie(3, 40.0, 40.0);
+    s.state[4] = sim_core::sim::SOLDIER;
+    let r: Vec<u8> = (0..6).map(|i| sim_wasm::render_state(&s, i)).collect();
+    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, sim_wasm::HEAVY_ZOMBIE, sim_wasm::SWIMMER_ZOMBIE, sim_wasm::SOLDIER_RENDER, 0]);
 }
 
 #[wasm_bindgen_test]

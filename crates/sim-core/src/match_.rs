@@ -1984,6 +1984,9 @@ impl Match {
         sim.fatigue = mc.fatigue_at(0.0);
         sim.runner_chance = mc.runner_chance[k as usize - 1];
         sim.heavy_chance = mc.heavy_chance[k as usize - 1];
+        // No water on the map so far, no swimmers: those zombies stay walkers.
+        let wet = sim.grid.kind.contains(&WATER);
+        sim.swimmer_chance = if wet { mc.swimmer_chance[k as usize - 1] } else { 0.0 };
         sim.type_rng = Pcg32::new(self.setup.seed, streams::stream(streams::ZOMBIE_TYPE, k));
         st.counters0 = [sim.stats.zombies_killed, sim.stats.bites, sim.stats.fence_cells_broken];
 
@@ -2565,6 +2568,7 @@ mod tests {
             }),
             ("runner chance", |m| m.state.sim.runner_chance += 0.01),
             ("heavy chance", |m| m.state.sim.heavy_chance += 0.01),
+            ("swimmer chance", |m| m.state.sim.swimmer_chance += 0.01),
             ("zombie type", |m| m.state.sim.zombie_type[3] ^= 1),
             ("loss_below", |m| m.state.sim.loss_below += 1),
             ("wave_start_civilians", |m| m.state.wave_start_civilians += 1),

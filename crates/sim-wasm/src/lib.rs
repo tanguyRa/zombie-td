@@ -1,7 +1,7 @@
 //! wasm-bindgen wrapper around sim-core. No game logic lives here: it only
 //! marshals data between JS and the core.
 
-use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, HEAVY, RUNNER, SOLDIER, ZOMBIE};
+use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, HEAVY, RUNNER, SOLDIER, SWIMMER, ZOMBIE};
 use sim_core::{Config, LevelPack, Sim};
 use wasm_bindgen::prelude::*;
 
@@ -20,12 +20,13 @@ impl Clock for PerfClock {
 
 /// Render state per agent: 0 civilian, 1 infected, 2 zombie (walker), 3
 /// corpse, 4 hidden (unused), 5 fresh kill (the first `kill_flash_seconds`
-/// after a tower kill), 6 runner zombie, 7 soldier, 8 heavy zombie. Corpses
-/// stay on the map for the rest of the game.
+/// after a tower kill), 6 runner zombie, 7 soldier, 8 heavy zombie, 9
+/// swimmer zombie. Corpses stay on the map for the rest of the game.
 pub const FRESH_KILL: u8 = 5;
 pub const RUNNER_ZOMBIE: u8 = 6;
 pub const SOLDIER_RENDER: u8 = 7;
 pub const HEAVY_ZOMBIE: u8 = 8;
+pub const SWIMMER_ZOMBIE: u8 = 9;
 
 /// Agent `i`'s render state.
 pub fn render_state(s: &Sim, i: usize) -> u8 {
@@ -33,6 +34,7 @@ pub fn render_state(s: &Sim, i: usize) -> u8 {
         DEAD if s.timer[i] > 0 => FRESH_KILL,
         ZOMBIE if s.zombie_type[i] == RUNNER => RUNNER_ZOMBIE,
         ZOMBIE if s.zombie_type[i] == HEAVY => HEAVY_ZOMBIE,
+        ZOMBIE if s.zombie_type[i] == SWIMMER => SWIMMER_ZOMBIE,
         SOLDIER => SOLDIER_RENDER,
         st => st,
     }

@@ -1669,7 +1669,7 @@ yet: that comes after T5).
   time and adding a field is a format change. `Action`, `Target` and the
   shell's `LevelPack` still ignore unknown keys: the browser sends actions
   and level files carry extra keys; neither is compared through them):
-  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (14 since garrison buffs),
+  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (15 since swimmers),
     the only part a verifier compares; the crate version and the git commit
     of the build (`build.rs` runs `git rev-parse --short=12 HEAD`, no
     network; `ZT_GIT_HASH` overrides it, absent without git) are
@@ -2914,7 +2914,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Render states are allocated in one place**: the `sim_wasm` render state
   list (doc comment above `FRESH_KILL`) with the browser's `COLORS` table
   indexed by it. A new state takes the next free number there: runners
-  took 6, soldiers (#24) 7 and heavies (#31) 8, so the next is 9.
+  took 6, soldiers (#24) 7, heavies (#31) 8 and swimmers (#32) 9, so the
+  next is 10.
 - **Heavies** (#31): `HEAVY` 2, `heavy_hp` (400), `heavy_speed` (5 m/s)
   and `heavy_fence_dps` (30/s, 3x a walker's `zombie_fence_dps`, which
   walkers and runners keep).
@@ -2960,6 +2961,47 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **The browser match scenario moved from seed 9 to seed 14** (seed 9
   now loses wave 7 five times): it still loses wave 1, pulls down and
   repairs (21,709 ticks, 3 repairs, under `node e2e/bot-check.mts 14`).
+- **Swimmers** (#32): `SWIMMER` 3, a walker (`zombie_hp`, `zombie_speed`,
+  `zombie_fence_dps`) that also enters water, where it moves at
+  `swim_speed` (3 m/s, `config.default.json`); slow and junk factors apply
+  on top as for any zombie.
+- **Swimmer odds**: `match.swimmer_chance`
+  `[0, 0, 0, 0, 0, 0.1, 0.1, 0.1]` ("a fixed share from wave 6": 10%),
+  drawn after the heavy band of the same one draw, so a swimmer only
+  replaces a walker and runners and heavies roll as before. The three
+  chances sum to at most 1 per wave (config check).
+- **Maps with water only**: `start_wave` sets `Sim::swimmer_chance` to the
+  wave's chance when the played grid has a water cell at that point (the
+  rings revealed so far), else 0, so on a dry map those zombies stay
+  walkers. A streamed map whose river is still beyond the revealed rings
+  has no swimmers until it is revealed.
+- **The swim field**: swimmers path on their own chase field,
+  `Sim::swim` (`field::Mode::Swim`): the chase field's rules with water
+  passable and never blocking a corner, a water cell costing
+  `Config::swim_water_cost` on top of the step (15, so a straight water
+  step costs 25 = 10 × 7.5 / 3: the same time as a land path), with its own
+  step masks (`Grid::step_swim`). It is part of the chase job (same seeds,
+  same grid of the start tick, frozen copy included), run after the chase
+  Dijkstra within its budget, and published with it; the job's budget
+  bound doubles. It runs only while `swimmer_chance > 0` (waves 6+ on
+  water maps), so dry maps and earlier waves pay nothing; outside that a
+  swimmer (tests only) follows the chase field.
+- **Threat and swimmers**: the threat field (civilians' flee, soldiers'
+  hunt) keeps chase rules: a swimmer in the water seeds its own cell, and
+  its threat spreads onto the land next to it but not across the water. People
+  never enter water, so they only react once it comes near the bank.
+- **On the map**: render state 9 (`SWIMMER_ZOMBIE`) in cyan (`#00e5e5`),
+  which stands out on the water's blue. The test hook's `zombies()` and
+  `bot-check.mts` count 9 as a zombie.
+- **Swimmer hashes**: `wave_state_hash` mixes `swimmer_chance` and the
+  published swim field only while `swimmer_chance > 0`: the field is
+  always freshly computed then (a wave start recomputes the chase job),
+  and dry maps keep their hashes. The new config values (`swim_speed`,
+  `swimmer_chance`) changed the config hash: `SIM_RULES_VERSION` 15, on
+  top of garrison buffs' 14 (`GOLDEN_HASHES` entry: config
+  `269787147abfb276`). The Marais has no water, so the golden record's
+  final hash, the match and bot-prep fixtures and every seeded script
+  did not move.
 
 ## Water
 
@@ -3002,7 +3044,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   a bridge deck; a pocket cut off by water is walled like any other. A
   fence whose line crosses a water cell is refused ("fences cannot cross
   water"), not clipped like a line over a building: a fence across a river
-  would be a fence nobody needs. Swimmers (docs/CARDS.md) are not in yet.
+  would be a fence nobody needs. Swimmers (#32, "Zombie types") are the
+  one exception: they path and move through water.
 - **Hash:** the map snapshot's canonical chunk line appends the water
   rings and bridge lines (integer centimetres, chunk order) only when
   either is present, so maps without water keep their snapshot hashes. A

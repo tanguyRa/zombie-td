@@ -345,10 +345,11 @@ fn step_masks_follow_kind_changes() {
             g.set_kind(c, k);
         }
     }
-    let (sc, sf) = (g.step_chase.clone(), g.step_flee.clone());
+    let (sc, sf, sw) = (g.step_chase.clone(), g.step_flee.clone(), g.step_swim.clone());
     g.rebuild_step_masks();
     assert_eq!(sc, g.step_chase);
     assert_eq!(sf, g.step_flee);
+    assert_eq!(sw, g.step_swim);
     let off = field::offsets(g.w);
     for c in (g.w + 1..g.kind.len() - g.w - 1).step_by(13) {
         if c % g.w == 0 || c % g.w == g.w - 1 {
@@ -357,6 +358,7 @@ fn step_masks_follow_kind_changes() {
         for d in 0..8 {
             assert_eq!((g.step_chase[c] >> d) & 1 != 0, field::step_allowed(&g.kind, c, d, &off, Mode::Chase));
             assert_eq!((g.step_flee[c] >> d) & 1 != 0, field::step_allowed(&g.kind, c, d, &off, Mode::Flee));
+            assert_eq!((g.step_swim[c] >> d) & 1 != 0, field::step_allowed(&g.kind, c, d, &off, Mode::Swim(0)));
         }
     }
 }
@@ -372,4 +374,34 @@ fn fence_break_hash_fixture() {
     }
     let s = std::fs::read_to_string(&path).expect("fixture missing: run with UPDATE_FIXTURES=1");
     assert!(s.contains(&format!("{got:016x}")), "native hash {got:016x} differs from fixture {s}");
+}
+
+/// The swim field (issue #32) rides the chase job: on a bridged river city
+/// with a fence the zombies break, swimmers at every turn and a budget of a
+/// few cells a tick give the same game and fields as the eager reference.
+#[test]
+fn the_swim_field_job_matches_the_eager_reference() {
+    let mut l = level::grid_city(6, 30.0, 12.0, 1);
+    l.water = vec![vec![vec![[124.0, -10.0], [140.0, -10.0], [140.0, 274.0], [124.0, 274.0]]]];
+    l.bridges = vec![vec![[118.0, 90.0], [146.0, 90.0]]];
+    l.fences = vec![vec![[160.0, -10.0], [160.0, 274.0]]];
+    let swimmers = |s: &mut Sim| s.swimmer_chance = 1.0;
+    let (mut lazy, mut eager) = pair(&l, 1_500, 3, swimmers);
+    lazy.test_budget = Some(|_, _, _| 7);
+    let mut t = 0;
+    let mut swum = 0;
+    while t < 1500 && lazy.outcome().is_none() {
+        lazy.step();
+        eager.step();
+        t += 1;
+        assert_eq!(lazy.state_hash(), eager.state_hash(), "hash differs at tick {}", lazy.tick);
+        assert_eq!(lazy.wave_state_hash(), eager.wave_state_hash(), "wave hash differs at tick {}", lazy.tick);
+        if t % 5 == 0 {
+            assert_eq!(lazy.swim, eager.swim, "swim differs at tick {}", lazy.tick);
+        }
+        let g = &lazy.grid;
+        swum += (0..lazy.n).filter(|&i| lazy.state[i] == sim_core::sim::ZOMBIE && g.kind[g.cell_of(lazy.x[i], lazy.y[i])] == sim_core::grid::WATER).count();
+    }
+    eprintln!("{t} ticks, {} fence cells broken, {swum} zombie-ticks in the water, pauses {:?}", lazy.stats.fence_cells_broken, lazy.job_pauses);
+    assert!(swum > 0 && lazy.stats.fence_cells_broken > 0 && lazy.job_pauses[0] > 0);
 }

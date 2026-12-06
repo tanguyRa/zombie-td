@@ -4,7 +4,7 @@ use sim_core::field::{brute_force, Dial, Mode};
 use sim_core::grid::{Grid, FENCE, GATE, WALK};
 use sim_core::level::{self, Building, BuildingKind, LevelPack};
 use sim_core::rng::Pcg32;
-use sim_core::sim::{CIVILIAN, HEAVY, INFECTED, RUNNER, WALKER, ZOMBIE};
+use sim_core::sim::{CIVILIAN, HEAVY, INFECTED, RUNNER, SWIMMER, WALKER, ZOMBIE};
 use sim_core::Sim;
 
 #[test]
@@ -261,14 +261,16 @@ fn runners_move_at_their_own_speed() {
     assert!((runner - cfg.runner_speed).abs() < 0.05 * cfg.runner_speed, "runner {runner}");
 }
 
-/// Heavies: rolled at `heavy_chance` next to runners, with their own HP.
+/// Heavies and swimmers: rolled at `heavy_chance` and `swimmer_chance` next
+/// to runners, heavies with their own HP, swimmers with a walker's.
 #[test]
-fn new_zombies_are_heavies_at_the_heavy_chance() {
+fn new_zombies_are_heavies_and_swimmers_at_their_chances() {
     let n = 10_000;
     let cfg = common::cfg();
     let mut sim = Sim::new(&level::open_field(400.0), cfg.clone(), n as u32, 3);
     sim.runner_chance = 0.25;
     sim.heavy_chance = 0.1;
+    sim.swimmer_chance = 0.2;
     for i in 0..n {
         let (x, y) = (sim.x[i], sim.y[i]);
         sim.force_zombie(i, x, y);
@@ -276,8 +278,10 @@ fn new_zombies_are_heavies_at_the_heavy_chance() {
     let share = |t: u8| (0..n).filter(|&i| sim.zombie_type[i] == t).count() as f32 / n as f32;
     assert!((share(RUNNER) - 0.25).abs() < 0.02, "runner share {}", share(RUNNER));
     assert!((share(HEAVY) - 0.1).abs() < 0.015, "heavy share {}", share(HEAVY));
-    for i in (0..n).filter(|&i| sim.zombie_type[i] == HEAVY) {
-        assert_eq!(sim.hp[i], cfg.heavy_hp, "heavy {i}");
+    assert!((share(SWIMMER) - 0.2).abs() < 0.02, "swimmer share {}", share(SWIMMER));
+    for i in 0..n {
+        let hp = if sim.zombie_type[i] == HEAVY { cfg.heavy_hp } else if sim.zombie_type[i] == RUNNER { cfg.runner_hp } else { cfg.zombie_hp };
+        assert_eq!(sim.hp[i], hp, "zombie {i}");
     }
 }
 

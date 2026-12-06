@@ -55,8 +55,8 @@ function api(m: WasmMatch): ScenarioApi {
       const pos = new Float32Array(wasm.memory.buffer, m.positions_ptr(), n * 2);
       const st = new Uint8Array(wasm.memory.buffer, m.render_ptr(), n);
       const out: [number, number][] = [];
-      // Walkers, runners and heavies (render states 2, 6 and 8), not soldiers (7), like the hook.
-      for (let i = 0; i < n; i++) if (st[i] === 2 || st[i] === 6 || st[i] === 8) out.push([pos[2 * i], pos[2 * i + 1]]);
+      // Walkers, runners, heavies and swimmers (render states 2, 6, 8 and 9), not soldiers (7), like the hook.
+      for (let i = 0; i < n; i++) if (st[i] === 2 || st[i] === 6 || st[i] === 8 || st[i] === 9) out.push([pos[2 * i], pos[2 * i + 1]]);
       return out;
     },
     runWave: async (every) => {

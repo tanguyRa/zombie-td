@@ -48,11 +48,13 @@ pub struct Grid {
     /// Walkable cells removed because they were cut off from the main area.
     pub enclosed_cells_removed: u32,
     /// Per-cell bit masks of allowed steps (bit d: the step in `field::DIRS[d]`
-    /// passes `field::step_allowed`), for zombies (`Mode::Chase`) and civilians
-    /// (`Mode::Flee`). Border cells are 0. Kept in sync by `set_kind`; call
-    /// `rebuild_step_masks` after writing `kind` directly.
+    /// passes `field::step_allowed`), for zombies (`Mode::Chase`), civilians
+    /// (`Mode::Flee`) and swimmers (`Mode::Swim`). Border cells are 0. Kept
+    /// in sync by `set_kind`; call `rebuild_step_masks` after writing `kind`
+    /// directly.
     pub step_chase: Vec<u8>,
     pub step_flee: Vec<u8>,
+    pub step_swim: Vec<u8>,
     /// Bumped whenever `kind` changes through `set_kind` or the masks are
     /// rebuilt, so caches derived from `kind` know when to refresh.
     pub version: u32,
@@ -104,6 +106,7 @@ impl Grid {
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],
             step_flee: vec![0; n],
+            step_swim: vec![0; n],
             version: 0,
         };
 
@@ -351,18 +354,17 @@ impl Grid {
         walled
     }
 
-    fn masks_at(&self, c: usize) -> (u8, u8) {
+    fn masks_at(&self, c: usize) -> [u8; 3] {
         let off = field::offsets(self.w);
-        let (mut mc, mut mf) = (0u8, 0u8);
+        let mut m = [0u8; 3];
         for d in 0..8 {
-            if field::step_allowed(&self.kind, c, d, &off, Mode::Chase) {
-                mc |= 1 << d;
-            }
-            if field::step_allowed(&self.kind, c, d, &off, Mode::Flee) {
-                mf |= 1 << d;
+            for (k, mode) in [Mode::Chase, Mode::Flee, Mode::Swim(0)].into_iter().enumerate() {
+                if field::step_allowed(&self.kind, c, d, &off, mode) {
+                    m[k] |= 1 << d;
+                }
             }
         }
-        (mc, mf)
+        m
     }
 
     /// Recompute every cell's step masks from `kind`.
@@ -371,9 +373,7 @@ impl Grid {
         for cy in 1..self.h - 1 {
             for cx in 1..self.w - 1 {
                 let c = cy * self.w + cx;
-                let (mc, mf) = self.masks_at(c);
-                self.step_chase[c] = mc;
-                self.step_flee[c] = mf;
+                [self.step_chase[c], self.step_flee[c], self.step_swim[c]] = self.masks_at(c);
             }
         }
     }
@@ -390,9 +390,7 @@ impl Grid {
         for y in cy.saturating_sub(1).max(1)..=(cy + 1).min(self.h - 2) {
             for x in cx.saturating_sub(1).max(1)..=(cx + 1).min(self.w - 2) {
                 let i = y * self.w + x;
-                let (mc, mf) = self.masks_at(i);
-                self.step_chase[i] = mc;
-                self.step_flee[i] = mf;
+                [self.step_chase[i], self.step_flee[i], self.step_swim[i]] = self.masks_at(i);
             }
         }
     }
@@ -693,6 +691,7 @@ mod tests {
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],
             step_flee: vec![0; n],
+            step_swim: vec![0; n],
             version: 0,
         }
     }
