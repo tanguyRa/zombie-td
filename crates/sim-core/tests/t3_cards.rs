@@ -2,7 +2,7 @@
 //! upkeep (repair, pull down), retries with cards.
 mod common;
 use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, STARTER_DECK};
-use sim_core::grid::{FENCE, GATE, WALK};
+use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
 use sim_core::sim::{Mine, Sim, SpikeStrip, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
@@ -2221,4 +2221,30 @@ fn a_lure_played_on_water_or_a_gate_lands_on_open_ground() {
         assert_ne!(lc, c);
         assert_eq!(m.sim().grid.kind[lc], WALK, "zombies can reach it");
     }
+}
+
+#[test]
+fn a_wall_between_a_zombie_and_the_bait_blocks_the_pull() {
+    // A building wall across the straight line, 24 m tall: the zombie
+    // behind it moves as if there were no bait (it follows the chase route
+    // instead of stalling against the wall).
+    let walled = |bait_played: bool| {
+        let mut m = match_with(lure_cfg(), vec!["bait".into(); 20], 66);
+        let (bait, start) = open_run(&m, 15);
+        if bait_played {
+            m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }).unwrap();
+        }
+        let g = &m.sim().grid;
+        let mid = g.cell_of(bait[0], bait[1]) + 7;
+        let w = g.w;
+        for r in 0..25 {
+            m.debug_sim_mut().grid.set_kind(mid + r * w - 12 * w, WALL);
+        }
+        let z = lone_zombie(&mut m, start);
+        for _ in 0..60 {
+            m.step();
+        }
+        (m.sim().x[z], m.sim().y[z])
+    };
+    assert_eq!(walled(true), walled(false));
 }

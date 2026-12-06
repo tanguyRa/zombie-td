@@ -1670,13 +1670,19 @@ impl Sim {
                     desired = Some(((self.x[j] - x) * inv, (self.y[j] - y) * inv));
                 }
             }
-            // Otherwise the nearest active lure that covers it pulls it in
-            // a straight line; within reach it stops and claws at it.
+            // Otherwise the nearest active lure that covers it, with open
+            // ground all the way (a wall, water or fence in between blocks
+            // the pull, so nobody stalls against it), pulls it in a straight
+            // line; within reach it stops and claws at it.
             if desired.is_none() {
                 let mut best: Option<(usize, f32)> = None;
                 for (k, l) in self.lures.iter().enumerate() {
                     let d2 = (l.x - x) * (l.x - x) + (l.y - y) * (l.y - y);
-                    if l.active(tick) && d2 <= l.radius_m * l.radius_m && best.is_none_or(|(_, b)| d2 < b) {
+                    if l.active(tick)
+                        && d2 <= l.radius_m * l.radius_m
+                        && best.is_none_or(|(_, b)| d2 < b)
+                        && self.grid.clear_line(x, y, l.x, l.y)
+                    {
                         best = Some((k, d2));
                     }
                 }

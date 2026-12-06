@@ -3179,12 +3179,18 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Steering**: a zombie with no prey to steer to (the existing
   seek-radius rule, so a lured zombie still bites civilians and soldiers
   within its seek radius) walks straight at the nearest active lure whose radius
-  covers it, instead of following the chase field. Straight, not a flow
-  field of its own (first pass, KISS): `integrate` slides a zombie along
-  a wall, but one behind a building can stall against it until the lure
-  ends. A zombie pulled against a fence pushes on it without damaging it
-  (only the chase route claws at fences). A per-lure field is the fix if
-  play shows stalls.
+  covers it and has open ground all the way to it, instead of following
+  the chase field. Straight, not a flow field of its own (KISS), so a lure
+  pulls only zombies in its line of sight: `Grid::clear_line` (the
+  4-connected Bresenham line of cells, the fences' rasterization, integer
+  steps) must be all `WALK`. A building, water, a fence or a gate in
+  between blocks the pull, and that zombie keeps to the chase route. A
+  straight pull with no such check stalled zombies against walls with the
+  bait never reached (review fix 1: Le Marais seed 1, 9 of 25 baits still
+  at 300 HP after 300 s, up to 39 zombies frozen within 80 m; with the
+  check all 25 are clawed down within 125 s). A bait across the Seine or
+  inside a fence ring pulls nobody outside. A per-lure field (pulling
+  round corners) is the upgrade if play wants it.
 - **Bait HP**: a zombie within `lure_reach_m` (2 m, `config.default.json`)
   stops and claws at the bait at `zombie_fence_dps` (10 HP/s, like a
   fence): a lone zombie needs 30 s. At 0 HP it stops luring at once (later

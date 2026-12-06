@@ -2498,6 +2498,7 @@ mod tests {
             ("cells broken under the threat job", |m| m.state.sim.threat_breaks.push(7)),
             ("spike strip", |m| m.state.sim.spikes.push(SpikeStrip { cells: vec![7], damage: 20, slow_ticks: 40 })),
             ("mine", |m| m.state.sim.mines.push(Mine { x: 1.0, y: 2.0, trigger_m: 1.5, radius_m: 8.0, damage: 150 })),
+            ("lure", |m| m.state.sim.lures.push(Lure { x: 1.0, y: 2.0, radius_m: 80.0, hp: Some(300.0), until_tick: None })),
         ];
         for (name, edit) in edits {
             let mut m = running();
@@ -2513,6 +2514,15 @@ mod tests {
         let mut slowed = with_strip();
         slowed.state.sim.slow[3] = 1;
         assert_ne!(slowed.state_hash(), with_strip().state_hash(), "slow is not in the hash");
+        // A clawed bait.
+        let with_bait = || {
+            let mut m = running();
+            m.state.sim.lures.push(Lure { x: 1.0, y: 2.0, radius_m: 80.0, hp: Some(300.0), until_tick: None });
+            m
+        };
+        let mut clawed = with_bait();
+        clawed.state.sim.lures[0].hp = Some(299.5);
+        assert_ne!(clawed.state_hash(), with_bait().state_hash(), "bait HP is not in the hash");
         // Threat values above `threat_limit` are never read exactly (the lazy
         // job leaves them unfinished): they don't count.
         let mut m = running();

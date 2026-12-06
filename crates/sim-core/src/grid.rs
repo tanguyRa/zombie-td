@@ -502,6 +502,43 @@ impl Grid {
         dedup_keep_first(out)
     }
 
+    /// Every cell of the 4-connected Bresenham line from (x0, y0)'s cell to
+    /// (x1, y1)'s cell is `WALK`: open ground all the way (integer steps,
+    /// no allocation). Both points must be on the map (non-negative).
+    pub fn clear_line(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        let (c0, c1) = (self.cell_of(x0, y0), self.cell_of(x1, y1));
+        let (mut x, mut y) = ((c0 % self.w) as i64, (c0 / self.w) as i64);
+        let (tx, ty) = ((c1 % self.w) as i64, (c1 / self.w) as i64);
+        let open = |x: i64, y: i64| self.kind[y as usize * self.w + x as usize] == WALK;
+        let (dx, dy) = ((tx - x).abs(), -(ty - y).abs());
+        let (sx, sy) = (if x < tx { 1 } else { -1 }, if y < ty { 1 } else { -1 });
+        let mut err = dx + dy;
+        if !open(x, y) {
+            return false;
+        }
+        while x != tx || y != ty {
+            let e2 = 2 * err;
+            let (step_x, step_y) = (e2 >= dy, e2 <= dx);
+            // A diagonal step also checks the corner cell, so the line
+            // never slips between two diagonal walls.
+            if step_x && step_y && !open(x + sx, y) {
+                return false;
+            }
+            if step_x {
+                err += dy;
+                x += sx;
+            }
+            if step_y {
+                err += dx;
+                y += sy;
+            }
+            if !open(x, y) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The nearest `WALK` cell to `c` in the square rings `1..max_r` around
     /// it (Chebyshev distance r): the first ring holding one, and in it the
     /// smallest squared distance, then the lowest index. Walks only each
