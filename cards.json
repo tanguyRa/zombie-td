@@ -145,6 +145,16 @@
       "text": "Draw the first fortification card from the top of your deck, if there is one.",
       "line": "Draws the first fortification from the top of the deck.",
       "effect": { "type": "draw_first", "kind": "fortification" }
+    },
+    {
+      "id": "observation_post", "name": "Observation post", "rarity": "common", "kind": "buff", "cost": 2,
+      "text": "On a building: garrisons within 60 m get +15% range.",
+      "effect": { "type": "garrison_buff", "radius_m": 60.0, "range_bonus": 0.15 }
+    },
+    {
+      "id": "ammo_depot", "name": "Ammo depot", "rarity": "uncommon", "kind": "buff", "cost": 2,
+      "text": "On a building: garrisons within 60 m get +25% fire rate.",
+      "effect": { "type": "garrison_buff", "radius_m": 60.0, "fire_rate_bonus": 0.25 }
     }
   ]
 }

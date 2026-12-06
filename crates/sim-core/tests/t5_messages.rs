@@ -57,14 +57,14 @@ fn no_debug_names_or_hidden_indices() {
     all.push(twice);
     for p in phases {
         all.push(ActionError::WrongPhase { action: "start_wave".into(), phase: p });
-        for k in [CardKind::Fortification, CardKind::Armament, CardKind::Tactical, CardKind::Trap, CardKind::Lure, CardKind::Logistics] {
+        for k in [CardKind::Fortification, CardKind::Armament, CardKind::Buff, CardKind::Tactical, CardKind::Trap, CardKind::Lure, CardKind::Logistics] {
             all.push(ActionError::CardWrongPhase { card: "x".into(), kind: k, phase: p });
         }
     }
     for e in &all {
         let m = e.to_string();
         assert!(!m.contains("4711"), "index in {m:?}");
-        for debug in ["Prep", "Running", "WaveWon", "WaveLost", "MatchWon", "Fortification", "Armament", "Tactical", "Trap", "Lure", "Logistics", "Buildings", "Polyline", "Point", "_"] {
+        for debug in ["Prep", "Running", "WaveWon", "WaveLost", "MatchWon", "Fortification", "Armament", "Buff", "Tactical", "Trap", "Lure", "Logistics", "Buildings", "Polyline", "Point", "_"] {
             assert!(!m.contains(debug), "{debug:?} in {m:?}");
         }
     }

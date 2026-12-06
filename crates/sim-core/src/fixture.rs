@@ -22,7 +22,7 @@ pub fn compute_fixture_hash(level: &LevelPack) -> u64 {
 pub const MATCH_FIXTURE_SEED: u64 = 2026;
 
 /// Play every playable prep card of the hand, in hand order: armaments on
-/// the first revealed buildings without a garrison, fences as horizontal
+/// the first revealed buildings holding no card, fences as horizontal
 /// lines north of the centre. A fixed script shared by native and WASM.
 pub fn fixture_prep_plays(m: &mut crate::match_::Match) {
     use crate::cards::{Effect, TargetKind};
@@ -41,7 +41,7 @@ pub fn fixture_prep_plays(m: &mut crate::match_::Match) {
                 let bs: Vec<u32> = (0..sim.grid.buildings.len() as u32)
                     .filter(|&b| {
                         let info = &sim.grid.buildings[b as usize];
-                        info.cell_count > 0 && m.wave_of_point(info.centroid[0], info.centroid[1]) <= m.wave() && !sim.towers.iter().any(|t| t.building == b)
+                        info.cell_count > 0 && m.wave_of_point(info.centroid[0], info.centroid[1]) <= m.wave() && m.structure_of_building(b).is_none()
                     })
                     .take(max)
                     .collect();

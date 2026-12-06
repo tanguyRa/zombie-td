@@ -723,6 +723,90 @@ fn a_lure_behind_the_held_building_leaves_its_siege() {
     assert_eq!(m.sim().lures[0].hp, Some(1e6), "the lure is out of sight");
 }
 
+/// A match whose opening hand holds at least `n` copies of each card (the
+/// first seed that deals them).
+fn dealt(deck: Vec<String>, need: &[(&str, usize)]) -> Match {
+    for seed in 1..500 {
+        let m = match_with(common::cfg(), deck.clone(), seed);
+        if need.iter().all(|&(c, n)| m.hand_ids().iter().filter(|&&h| h == c).count() >= n) {
+            return m;
+        }
+    }
+    panic!("no seed deals {need:?}");
+}
+
+#[test]
+fn garrison_buffs_reach_the_garrisons_within_their_radius() {
+    let mut m = dealt(ids(&[("rifles", 4), ("observation_post", 8), ("ammo_depot", 8)]), &[("rifles", 1), ("observation_post", 2), ("ammo_depot", 1)]);
+    m.debug_edit_cards(DebugCardEdit::Supply(50));
+    let cfg = common::cfg();
+    let free = free_buildings(&m, 10_000);
+    let pos: Vec<[f32; 2]> = m.sim().grid.buildings.iter().map(|i| i.centroid).collect();
+    let scale: Vec<f32> = (0..pos.len() as u32).map(|b| band_scale(&m, b)).collect();
+    let dist = |a: u32, b: u32| ((pos[a as usize][0] - pos[b as usize][0]).powi(2) + (pos[a as usize][1] - pos[b as usize][1]).powi(2)).sqrt();
+    // A buff's radius (60 m) scales with its building's band.
+    let reaches = |buff: u32, g: u32| dist(buff, g) <= 60.0 * scale[buff as usize];
+    // A garrison `near` three buff buildings reach, the first of them a big
+    // building only reaching it thanks to its band, and a garrison `far`
+    // none of them reaches.
+    let (near, buffs, far) = free
+        .iter()
+        .find_map(|&g| {
+            let mut bs: Vec<u32> = free.iter().copied().filter(|&b| b != g && reaches(b, g)).collect();
+            let first = bs.iter().position(|&b| scale[b as usize] > 1.0 && dist(b, g) > 60.0)?;
+            let b0 = bs.remove(first);
+            bs.truncate(2);
+            let buffs = [b0, *bs.first()?, *bs.get(1)?];
+            let far = free.iter().copied().find(|&f| f != g && !buffs.contains(&f) && buffs.iter().all(|&b| !reaches(b, f)))?;
+            Some((g, buffs, far))
+        })
+        .expect("a garrison three buff buildings reach");
+    let tower = |m: &Match, b: u32| m.sim().towers.iter().find(|t| t.building == b).unwrap().weapon;
+    let base = |b: u32| 40.0 * scale[b as usize];
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+    // A buff placed before the garrison applies to it.
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "observation_post"), target: Target::Buildings(vec![buffs[0]]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "rifles"), target: Target::Buildings(vec![near, far]) }).unwrap();
+    assert!(close(tower(&m, near).range_m, base(near) * 1.15), "{:?}", tower(&m, near));
+    assert_eq!(tower(&m, far).range_m, base(far), "out of reach: no buff");
+    // A second buff of the same kind adds up; a fire-rate buff too.
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "observation_post"), target: Target::Buildings(vec![buffs[1]]) }).unwrap();
+    assert!(close(tower(&m, near).range_m, base(near) * 1.30), "{:?}", tower(&m, near));
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "ammo_depot"), target: Target::Buildings(vec![buffs[2]]) }).unwrap();
+    assert_eq!(tower(&m, near).period_ticks, cfg.period_ticks(2.0 * 1.25));
+    assert_eq!(tower(&m, far).period_ticks, cfg.period_ticks(2.0));
+    assert!(close(tower(&m, near).range_m, base(near) * 1.30));
+    assert_eq!(tower(&m, far).range_m, base(far));
+    assert_eq!(m.structures()[2].kind, StructureKind::Buff { building: buffs[1] });
+    // Buffs are building cards: one card per building, one building per buff.
+    assert_eq!(m.structure_of_building(buffs[0]).unwrap().card, "observation_post");
+    m.debug_edit_cards(DebugCardEdit::Supply(50));
+    // Pulling a buff down takes its bonus away.
+    let id = m.structure_of_building(buffs[0]).unwrap().id;
+    m.apply(Action::PullDown { placement_id: id }).unwrap();
+    assert!(close(tower(&m, near).range_m, base(near) * 1.15), "{:?}", tower(&m, near));
+    assert_eq!(tower(&m, near).period_ticks, cfg.period_ticks(2.5));
+    let op = hand_index_of(&m, "observation_post");
+    assert_eq!(m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![near]) }), Err(ActionError::BuildingHasCard { building: near }));
+    assert_eq!(m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![buffs[1]]) }), Err(ActionError::BuildingHasCard { building: buffs[1] }));
+    assert_eq!(
+        m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![buffs[0], free[0]]) }),
+        Err(ActionError::TooManyBuildings { card: "observation_post".into(), max: 1 })
+    );
+}
+
+#[test]
+fn buff_cards_are_played_in_prep_on_one_building() {
+    let db = CardDb::default_cards();
+    for (id, range, rate) in [("observation_post", 0.15, 0.0), ("ammo_depot", 0.0, 0.25)] {
+        let c = db.get(id).unwrap();
+        assert_eq!((c.kind, c.effect.target_kind()), (CardKind::Buff, TargetKind::Buildings));
+        assert_eq!(c.effect, Effect::GarrisonBuff { radius_m: 60.0, range_bonus: range, fire_rate_bonus: rate });
+    }
+    assert_eq!((db.get("observation_post").unwrap().rarity, db.get("ammo_depot").unwrap().rarity), (Rarity::Common, Rarity::Uncommon));
+}
+
 /// A single-wave sim with a few civilians and frozen, harmless zombies.
 fn frozen_sim() -> Sim {
     let mut cfg = common::cfg();

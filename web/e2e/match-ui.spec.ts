@@ -3,7 +3,7 @@
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
 import type { Locator, Page } from "@playwright/test";
-import { centreOn, clickCard, clickKeep, clickSim, CORNERS, dragSim, expectApart, LOAD_WAIT_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
+import { centreOn, clickCard, clickKeep, clickSim, CORNERS, dragSim, expectApart, LOAD_WAIT_MS, OPEN_LEVEL_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -537,6 +537,65 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   await expect.poll(reach).toEqual({ on: true, reach: { radius: 55 * scale, deadZone: 0 } });
   expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
   await expect.poll(reach).toEqual({ on: false, reach: null });
+});
+
+test("garrison buffs: placing one shows its radius scaled by the building's band, a placed one marks its building", async ({ page }) => {
+  test.setTimeout(OPEN_LEVEL_MS + 30 * LOAD_WAIT_MS);
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  // The starter deck with Observation posts and Ammo depots in place of its
+  // fences, imported like a profile export and used for matches.
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const st = x.state;
+    const starter = st.decks[0];
+    const swap: Record<string, string> = { light_fence: "observation_post", barbed_wire: "observation_post", heavy_stockade: "ammo_depot" };
+    const instanceIds = starter.instanceIds.map((id, k) => {
+      const inst = st.instances.find((c) => c.instanceId === id)!;
+      const to = swap[inst.cardId];
+      if (!to) return id;
+      st.instances.push({ ...inst, instanceId: `buff-${k}`, cardId: to });
+      return `buff-${k}`;
+    });
+    st.decks.push({ ...starter, id: "deck-buffs", name: "Buffs", instanceIds });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-buffs");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  const hand = () => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.map((c) => c.card) : []));
+  await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
+  expect(await hook(page, (h) => h.profile.match!.deckId)).toBe("deck-buffs");
+  // The first seed whose opening hand holds an Observation post.
+  for (let seed = 2; !(await hand()).includes("observation_post"); seed++) {
+    expect(seed, "no Observation post in 30 opening hands").toBeLessThan(30);
+    await openMenu(page);
+    await page.locator("#seed").fill(String(seed));
+    await page.locator("#seed").press("Enter");
+    await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
+  }
+  await waitMapIdle(page);
+  const reach = () => hook(page, (h) => h.drawn.reach && { radius: h.drawn.reach.radius, deadZone: h.drawn.reach.deadZone });
+
+  // Over a building: Observation post's 60 m × that building's band scale.
+  const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50 && x.scale !== 1)?.index))!;
+  const bld = (await hookWith(page, (h, i) => h.buildings[i], b))!;
+  await clickCard(page, (await hand()).indexOf("observation_post"));
+  await expect(page.locator("#hint")).toHaveText("Click up to 1 highlighted building (0/1)");
+  const p = (await hookWith(page, (h, i) => h.buildingPoint(i), b))!;
+  const s = await centreOn(page, p[0], p[1]);
+  await page.mouse.move(s.x + 1, s.y);
+  await page.mouse.move(s.x, s.y);
+  await expect.poll(reach).toEqual({ radius: 60 * bld.scale, deadZone: 0 });
+  // The hover tooltip names that radius too.
+  const bands = ["small", "medium", "large", "landmark"];
+  await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[bld.band]} building · radius ${(60 * bld.scale).toFixed(0)} m`);
+  await clickSim(page, p[0], p[1]);
+  expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
+  await expect.poll(reach).toBeNull();
+  // Placed: a buff structure on that building, drawn on the map.
+  expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toEqual([{ type: "buff", building: b }]);
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("buffs");
 });
 
 test("invalid plays are refused with the core's reason", async ({ page }) => {

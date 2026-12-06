@@ -1,8 +1,9 @@
 # Card design: families and rules
 
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
-holds what is implemented today (fences, garrisons, strikes, units,
-traps, lures). Match rules (deck size, hand, supply, phases) live in `docs/GAMEPLAY.md`.
+holds what is implemented today (fences, garrisons, garrison buffs,
+strikes, units, traps, lures). Match rules (deck size, hand, supply,
+phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
 
@@ -216,8 +217,8 @@ building's band:
 
 | Card | Rarity | Cost | Effect |
 |---|---|---|---|
-| Observation post | common | 2 | Garrisons within 60 m: +15% range. |
-| Ammo depot | uncommon | 2 | Garrisons within 60 m: +25% fire rate. |
+| Observation post *(existing)* | common | 2 | Garrisons within 60 m: +15% range. |
+| Ammo depot *(existing)* | uncommon | 2 | Garrisons within 60 m: +25% fire rate. |
 | Engineer corps | uncommon | 3 | Fences and buildings within 80 m repair 5 HP/s. |
 | Looting depot | uncommon | 3 | +2 supply at the start of every later wave (scales, rounded down). **Consumable.** |
 | Training center | rare | 4 | A safe zone for 10 civilians (scales); one leaves as armed militia every 10 s. |

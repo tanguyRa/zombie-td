@@ -39,6 +39,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   car_alarm: [["pull", "100 m"], ["duration", "10 s"]],
   radio_hq: [["draw", "2"]],
   quartermaster: [["draw", "1"]],
+  observation_post: [["area", "60 m"], ["range", "+15%"]],
+  ammo_depot: [["area", "60 m"], ["fire_rate", "+25%"]],
 };
 
 const LINES: Record<string, string> = {
@@ -79,6 +81,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   car_alarm: { radius: 100, deadZone: 0 },
   radio_hq: null,
   quartermaster: null,
+  observation_post: { radius: 60, deadZone: 0 },
+  ammo_depot: { radius: 60, deadZone: 0 },
 };
 
 // Card keywords, by name, from cards.json.
@@ -117,7 +121,7 @@ describe("card face", () => {
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {
     for (const k of KEYWORDS) expect(ICONS, k).toHaveProperty(k);
-    for (const k of ["fortification", "armament", "tactical", "trap", "lure", "logistics", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
+    for (const k of ["fortification", "armament", "buff", "tactical", "trap", "lure", "logistics", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
   });
 });
 
@@ -237,6 +241,14 @@ const TIPS: Record<string, Record<string, string>> = {
   quartermaster: {
     draw: "Draws the first fortification card from the top of the deck, if there is one. The rest of the deck keeps its order.",
   },
+  observation_post: {
+    area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
+    range: "Garrisons in the area reach 15% farther.",
+  },
+  ammo_depot: {
+    area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
+    fire_rate: "Garrisons in the area fire 25% faster.",
+  },
 };
 
 describe("keyword tooltips", () => {
@@ -253,7 +265,7 @@ describe("keyword tooltips", () => {
     );
     expect(tip("prep", rifles)).toMatch(/^Play it during prep/);
     expect(tip("wave", rifles)).toMatch(/can't be played in prep/);
-    for (const k of ["fortification", "armament", "tactical", "trap", "lure", "logistics"] as const) expect(tip(k, rifles)).not.toBe("");
+    for (const k of ["fortification", "armament", "buff", "tactical", "trap", "lure", "logistics"] as const) expect(tip(k, rifles)).not.toBe("");
     expect(tip("common", rifles)).toBe("Common: up to 3 copies in a 20-card deck.");
     expect(tip("uncommon", rifles)).toBe("Uncommon: up to 2 copies in a 20-card deck.");
     expect(tip("rare", rifles)).toBe("Rare: up to 1 copy in a 20-card deck.");
@@ -285,7 +297,7 @@ describe("keyword tooltips", () => {
   });
 
   it("every glossary id has a name, an icon in the sprite, and short and long texts", () => {
-    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
+    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "buff", "tactical", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
     expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
     for (const id of ids) {
       const g = GLOSSARY[id];

@@ -31,13 +31,15 @@ impl std::fmt::Display for Rarity {
     }
 }
 
-/// When a card can be played: fortifications, armaments, traps, lures and
-/// logistics in prep, tactical cards while the wave runs.
+/// When a card can be played: fortifications, armaments, buffs, traps,
+/// lures and logistics in prep, tactical cards while the wave runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
     Fortification,
     Armament,
+    /// A building card that improves the garrisons around it.
+    Buff,
     Tactical,
     Trap,
     Lure,
@@ -50,6 +52,7 @@ impl std::fmt::Display for CardKind {
         f.write_str(match self {
             CardKind::Fortification => "fortification",
             CardKind::Armament => "armament",
+            CardKind::Buff => "buff",
             CardKind::Tactical => "tactical",
             CardKind::Trap => "trap",
             CardKind::Lure => "lure",
@@ -170,6 +173,17 @@ pub enum Effect {
     /// Draw the topmost card of `kind` in the deck, if any; the rest of the
     /// deck keeps its order and the discard is not reshuffled.
     DrawFirst { kind: CardKind },
+    /// On one building: garrisons within `radius_m` (scaled by the
+    /// building's band) of it get `range_bonus` more range and
+    /// `fire_rate_bonus` more shots per second (fractions, 0.15 = +15%).
+    /// Several buffs on one garrison add up.
+    GarrisonBuff {
+        radius_m: f32,
+        #[serde(default)]
+        range_bonus: f32,
+        #[serde(default)]
+        fire_rate_bonus: f32,
+    },
 }
 
 impl Effect {
@@ -177,7 +191,7 @@ impl Effect {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
-            Effect::Garrison { .. } => TargetKind::Buildings,
+            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } => TargetKind::Buildings,
             Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
             Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
@@ -188,6 +202,7 @@ impl Effect {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
+            Effect::GarrisonBuff { .. } => CardKind::Buff,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
             Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
@@ -334,6 +349,9 @@ impl CardDb {
                 Effect::Lure { radius_m, hp, duration_s } => *radius_m > 0.0 && *hp >= 0.0 && *duration_s >= 0.0 && (*hp > 0.0 || *duration_s > 0.0),
                 Effect::Draw { cards } => *cards > 0,
                 Effect::DrawFirst { .. } => true,
+                Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => {
+                    *radius_m > 0.0 && *range_bonus >= 0.0 && *fire_rate_bonus >= 0.0 && *range_bonus + *fire_rate_bonus > 0.0
+                }
             };
             if !ok {
                 return Err(format!("cards: {} has invalid effect numbers", c.id));

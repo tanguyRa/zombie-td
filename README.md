@@ -403,8 +403,8 @@ figure, see "Scale (T1, wave-8 size)" in DECISIONS.md.)
   chunks. Every change goes through `Match::apply(Action)` and `step()`.
   Cards (`cards.rs`, data in `cards.json`) are the player's tools: a 20-card
   deck, a hand of 5 per wave (2 can be kept), supply per wave, one
-  mulligan, repair and pull-down. Fortifications and armaments are played
-  in prep, tactical cards during the wave.
+  mulligan, repair and pull-down. Fortifications, armaments and buffs are
+  played in prep, tactical cards during the wave.
   Run records (`record.rs`) and the replay verifier: `RunRecord::from_match`
   and `replay(record, map)`; the map snapshot hash is `mapsnap.rs`.
   The browser plays the match through `WasmMatch` since T5.

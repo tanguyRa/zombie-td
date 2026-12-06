@@ -44,6 +44,7 @@ import {
   nowAbs,
   sharedBytes,
   slotViews,
+  structureBuildings,
 } from "./protocol";
 import { ChunkQueue, errorText } from "./stream";
 
@@ -439,12 +440,13 @@ function query(q: Query): QueryResult {
   switch (q.q) {
     case "pick": {
       const building = w.building_at(q.x, q.y);
-      // A click inside a garrisoned building means that garrison, even with
+      // A click inside a building holding a card means that card's structure
+      // (a garrison, a buff), even with
       // a fence just outside its wall. Otherwise a fence cell at the point or
       // within ~3 m (cells are 2 m: a click needn't hit the exact cell),
       // nearest first.
       let structure = -1;
-      const garrison = building >= 0 ? structures.find((s) => s.kind.type === "garrison" && s.kind.buildings.includes(building)) : undefined;
+      const garrison = building >= 0 ? structures.find((s) => structureBuildings(s).includes(building)) : undefined;
       if (garrison) structure = garrison.id;
       const r = 3;
       let best = Infinity;

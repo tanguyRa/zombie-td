@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind};
+use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
@@ -464,6 +464,8 @@ pub enum StructureKind {
     Garrison { buildings: Vec<u32> },
     /// Quarantine zone: the junk cells it put down (`Grid::junk`).
     Quarantine { cells: Vec<u32>, length_m: f32 },
+    /// A garrison buff on one building.
+    Buff { building: u32 },
 }
 
 /// Take `cells` away from the fence structures that hold them, remembering
@@ -1311,37 +1313,23 @@ impl Match {
                 structure = Some(StructureKind::Quarantine { cells, length_m: len });
             }
             (Effect::Garrison { buildings, weapon }, Target::Buildings(bs)) => {
-                if bs.is_empty() {
-                    return Err(ActionError::Placement { reason: "choose at least one building".into() });
-                }
-                if bs.len() as u32 > *buildings {
-                    return Err(ActionError::TooManyBuildings { card: def.id.clone(), max: *buildings });
-                }
-                for (k, &b) in bs.iter().enumerate() {
-                    if bs[..k].contains(&b) {
-                        return Err(ActionError::Placement { reason: "the same building is chosen twice".into() });
-                    }
-                    if !self.building_revealed(b) {
-                        return Err(ActionError::NotRevealed { building: b });
-                    }
-                    if self.structure_of_building(b).is_some() {
-                        return Err(ActionError::BuildingHasCard { building: b });
-                    }
-                }
-                let w = weapon.weapon(&self.cfg);
+                self.check_buildings(&def.id, bs, *buildings)?;
                 let mc = &self.cfg.match_;
                 let sim = &mut self.state.sim;
                 for &b in bs {
                     let info = &sim.grid.buildings[b as usize];
                     let [x, y] = info.centroid;
                     let band = mc.building_band(info.area_m2);
-                    let range_m = w.range_m * mc.building_band_scale[band];
-                    let mut t = Tower::garrison(b, x, y, Weapon { range_m, ..w });
+                    let mut t = Tower::garrison(b, x, y, weapon.weapon(&self.cfg));
                     (t.max_hp, t.hp, t.crew) = (mc.building_hp[band], mc.building_hp[band], mc.garrison_crew);
                     t.doors = sim.building_doors(b);
                     sim.towers.push(t);
                 }
                 structure = Some(StructureKind::Garrison { buildings: bs.clone() });
+            }
+            (Effect::GarrisonBuff { .. }, Target::Buildings(bs)) => {
+                self.check_buildings(&def.id, bs, 1)?;
+                structure = Some(StructureKind::Buff { building: bs[0] });
             }
             (Effect::Unit { delay_s, scatter_m, follows_path, speed_m_s, weapon }, t) => {
                 let pts: Vec<[f32; 2]> = match t {
@@ -1445,6 +1433,9 @@ impl Match {
         if self.state.phase == Phase::Prep {
             cs.played_this_prep += 1;
         }
+        if expected == TargetKind::Buildings {
+            self.update_garrison_weapons();
+        }
         Ok(())
     }
 
@@ -1474,6 +1465,65 @@ impl Match {
             }
         }
         Ok([x, y])
+    }
+
+    /// A building card's target: 1 to `max` distinct revealed buildings that
+    /// hold no card yet.
+    fn check_buildings(&self, card: &str, bs: &[u32], max: u32) -> Result<(), ActionError> {
+        if bs.is_empty() {
+            return Err(ActionError::Placement { reason: "choose at least one building".into() });
+        }
+        if bs.len() as u32 > max {
+            return Err(ActionError::TooManyBuildings { card: card.to_string(), max });
+        }
+        for (k, &b) in bs.iter().enumerate() {
+            if bs[..k].contains(&b) {
+                return Err(ActionError::Placement { reason: "the same building is chosen twice".into() });
+            }
+            if !self.building_revealed(b) {
+                return Err(ActionError::NotRevealed { building: b });
+            }
+            if self.structure_of_building(b).is_some() {
+                return Err(ActionError::BuildingHasCard { building: b });
+            }
+        }
+        Ok(())
+    }
+
+    /// Every garrison's weapon from its card: the range scaled by its
+    /// building's band, then range and fire rate raised by the buffs whose
+    /// radius (scaled by their own building's band) reaches its building,
+    /// bonuses adding up. Run whenever a garrison or a buff comes or goes.
+    fn update_garrison_weapons(&mut self) {
+        let mc = &self.cfg.match_;
+        let sim = &mut self.state.sim;
+        let grid = &sim.grid;
+        let scale = |b: u32| mc.building_band_scale[mc.building_band(grid.buildings[b as usize].area_m2)];
+        let mut buffs = Vec::new();
+        let mut garrisons = Vec::new();
+        for st in &self.state.cards.structures {
+            match (&st.kind, &self.cards.get(&st.card).expect("known card").effect) {
+                (StructureKind::Buff { building }, Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus }) => {
+                    buffs.push((grid.buildings[*building as usize].centroid, radius_m * scale(*building), *range_bonus, *fire_rate_bonus));
+                }
+                (StructureKind::Garrison { buildings }, Effect::Garrison { weapon, .. }) => garrisons.extend(buildings.iter().map(|&b| (b, *weapon))),
+                _ => {}
+            }
+        }
+        for t in sim.towers.iter_mut() {
+            let Some(&(b, def)) = garrisons.iter().find(|g| g.0 == t.building) else { continue };
+            let [x, y] = grid.buildings[b as usize].centroid;
+            let (mut range_bonus, mut rate_bonus) = (0.0f32, 0.0f32);
+            for &([bx, by], r, rb, fb) in &buffs {
+                let (dx, dy) = (x - bx, y - by);
+                if dx * dx + dy * dy <= r * r {
+                    range_bonus += rb;
+                    rate_bonus += fb;
+                }
+            }
+            let w = WeaponDef { fire_rate: def.fire_rate * (1.0 + rate_bonus), ..def }.weapon(&self.cfg);
+            t.weapon = Weapon { range_m: w.range_m * scale(b) * (1.0 + range_bonus), ..w };
+        }
     }
 
     fn mulligan(&mut self) -> Result<(), ActionError> {
@@ -1543,7 +1593,7 @@ impl Match {
                 let ts = self.state.sim.towers.iter().filter(|t| !t.is_unit() && buildings.contains(&t.building));
                 return Some(ts.fold((0.0, 0.0), |(m, t0), t| (m + (t.max_hp - t.hp), t0 + t.max_hp)));
             }
-            StructureKind::Quarantine { .. } => return None,
+            StructureKind::Quarantine { .. } | StructureKind::Buff { .. } => return None,
         };
         let g = &self.state.sim.grid;
         let mut missing = 0.0f32;
@@ -1687,6 +1737,7 @@ impl Match {
                     }
                 }
             }
+            StructureKind::Buff { .. } => self.update_garrison_weapons(),
         }
         let cs = &mut self.state.cards;
         cs.supply += refund;
@@ -2240,9 +2291,13 @@ impl Match {
     pub fn building_band(&self, b: u32) -> Option<usize> {
         self.state.sim.grid.buildings.get(b as usize).map(|i| self.cfg.match_.building_band(i.area_m2))
     }
-    /// The garrison structure on building `b`.
+    /// The building card's structure (garrison, buff) on building `b`.
     pub fn structure_of_building(&self, b: u32) -> Option<&Structure> {
-        self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Garrison { buildings } if buildings.contains(&b)))
+        self.state.cards.structures.iter().find(|s| match &s.kind {
+            StructureKind::Garrison { buildings } => buildings.contains(&b),
+            StructureKind::Buff { building } => *building == b,
+            StructureKind::Fence { .. } | StructureKind::Quarantine { .. } => false,
+        })
     }
     /// Placed length (meters) a fence along `points` would have, or why it
     /// can't be placed: lets the UI show "312 / 400 m" while dragging.
@@ -2449,6 +2504,10 @@ impl Match {
                     for c in cells {
                         eat_dyn(&c.to_le_bytes());
                     }
+                }
+                StructureKind::Buff { building } => {
+                    eat_dyn(&[4]);
+                    eat_dyn(&building.to_le_bytes());
                 }
             }
         }

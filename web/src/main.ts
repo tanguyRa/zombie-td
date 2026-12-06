@@ -53,6 +53,7 @@ import {
   headerViews,
   nowAbs,
   slotViews,
+  structureBuildings,
 } from "./protocol";
 import "./style.css";
 
@@ -169,11 +170,14 @@ interface Bld {
 }
 let buildings: Bld[] = [];
 const BANDS = ["small", "medium", "large", "landmark"];
-/** A building's size band, and the range a garrison of `card` would have there. */
+/** A building's size band, and the range a garrison of `card` (or the
+ *  radius a buff of `card`) would have there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
-  const range = e?.type === "garrison" ? e.weapon.range_m : undefined;
-  return `${BANDS[b.band]} building · ${range !== undefined ? `range ${(range * b.scale).toFixed(0)} m` : `garrison range ×${b.scale}`}`;
+  const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m`
+    : e?.type === "garrison_buff" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : `garrison range ×${b.scale}`;
+  return `${BANDS[b.band]} building · ${reach}`;
 }
 /** A held building's HP as the map shows it. */
 function hpText([hp, max]: [number, number]): string {
@@ -600,7 +604,7 @@ async function onMapClick(x: number, y: number) {
  *  highlighted `validBuildings`). */
 function unavailable(b: number): string | null {
   if (validBuildings().some((v) => v.index === b)) return null;
-  if (structures.some((s) => s.kind.type === "garrison" && s.kind.buildings.includes(b))) return "already holds a card";
+  if (structures.some((s) => structureBuildings(s).includes(b))) return "already holds a card";
   const bld = buildings[b];
   if (bld && bld.cells === 0) return "too small to garrison";
   return "outside the revealed area";
@@ -1002,12 +1006,13 @@ function updateInspect() {
   const garrisonHp = (bs: number[]) => bs.map((b) => (hp.has(b) ? hpText(hp.get(b)!) : "?")).join(", ");
   const what =
     s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}: ${garrisonHp(s.kind.buildings)}`
+    : s.kind.type === "buff" ? "1 building"
     : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
     : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
     : `${s.kind.length_m.toFixed(0)} m of fence`;
   setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
   const rep = $("i-repair") as HTMLButtonElement;
-  rep.hidden = s.kind.type === "quarantine";
+  rep.hidden = s.kind.type === "quarantine" || s.kind.type === "buff";
   setText(rep, repairCost >= 0 ? `Repair (${repairCost} supply)` : "Repair (intact)");
   rep.disabled = !prep || repairCost < 0;
   const pull = $("i-pull") as HTMLButtonElement;
@@ -1226,6 +1231,7 @@ let pdCache: {
   f: F32 | null;
   s: Structure[] | null;
   garrisonData: Bld[];
+  buffData: Bld[];
   /** Garrisoned buildings' [hp, max hp]. */
   hp: Map<number, [number, number]>;
   towerData: (Pt & { r: number })[];
@@ -1239,6 +1245,7 @@ let pdCache: {
   s: null,
   garrisonData: [],
   hp: new Map(),
+  buffData: [],
   towerData: [],
   unitData: [],
   fenceData: [],
@@ -1268,6 +1275,7 @@ function placementData() {
     pdCache.junkData = structures.flatMap((s) =>
       s.kind.type === "quarantine" ? s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c })) : [],
     );
+    pdCache.buffData = structures.flatMap((s) => (s.kind.type === "buff" ? [buildings[s.kind.building]] : []));
   }
   if (pdCache.f !== fences) {
     const fenceData: FenceCell[] = [];
@@ -1280,17 +1288,16 @@ function placementData() {
   return pdCache;
 }
 
-/** Buildings an armament can go on now: revealed (the core's rule: centroid
- *  inside the current ring, at least one cell) and not garrisoned yet. */
+/** Buildings a building card can go on now: revealed (the core's rule:
+ *  centroid inside the current ring, at least one cell) and holding no card. */
 function garrisonable(): Bld[] {
   if (!status) return [];
-  const taken = new Set<number>();
-  for (let i = 0; i < towers.length; i += TOWER_STRIDE) if (towers[i] >= 0) taken.add(towers[i]);
+  const taken = new Set(structures.flatMap(structureBuildings));
   return buildings.filter((b) => b.cells > 0 && b.wave <= status!.wave && !taken.has(b.index));
 }
 let validCache: { key: unknown[]; data: Bld[] } = { key: [], data: [] };
 function validBuildings(): Bld[] {
-  const key = [towers, buildings, status?.wave];
+  const key = [structures, buildings, status?.wave];
   if (key.some((k, i) => k !== validCache.key[i])) validCache = { key, data: garrisonable() };
   return validCache.data;
 }
@@ -1353,7 +1360,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, hp, towerData, unitData, fenceData, gateData, junkData } = placementData();
+  const { garrisonData, buffData, hp, towerData, unitData, fenceData, gateData, junkData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1416,6 +1423,17 @@ function renderLayers(pos: F32, col: U8) {
       getLineColor: (d: Bld) => garrisonColor(hp.get(d.index)!, 255),
       lineWidthMinPixels: 2,
       updateTriggers: { getFillColor: towers, getLineColor: towers },
+    }),
+    new PolygonLayer({
+      ...g,
+      id: "buffs",
+      data: buffData,
+      getPolygon: (d: Bld) => d.polygon,
+      filled: true,
+      stroked: true,
+      getFillColor: [63, 184, 176, 110],
+      getLineColor: [40, 150, 143, 255],
+      lineWidthMinPixels: 2,
     }),
     new ScatterplotLayer({
       ...g,
@@ -1634,6 +1652,7 @@ let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0,
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
   fortification: [0x86, 0xa3, 0xbb],
   armament: [0xa9, 0xbb, 0x5c],
+  buff: [0x3f, 0xb8, 0xb0],
   tactical: [0xea, 0x6a, 0x43],
   trap: [0xc9, 0xa0, 0x4a],
   lure: [0xe0, 0xb2, 0x3c],
@@ -1664,8 +1683,8 @@ function inspectedFenceCells(): Pt[] {
   if (!s) return [];
   const w = level.gridW;
   const c = level.cell;
-  if (s.kind.type !== "garrison") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
-  return s.kind.buildings.map((b) => buildings[b]).filter(Boolean).map((b) => ({ x: b.x, y: b.y }));
+  if (s.kind.type === "fence" || s.kind.type === "quarantine") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
+  return structureBuildings(s).map((b) => buildings[b]).filter(Boolean).map((b) => ({ x: b.x, y: b.y }));
 }
 
 let hashLines: { s: number[]; t: number[] }[] = [];
@@ -1729,7 +1748,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], hp: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], hp: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

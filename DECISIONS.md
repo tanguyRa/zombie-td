@@ -1669,7 +1669,7 @@ yet: that comes after T5).
   time and adding a field is a format change. `Action`, `Target` and the
   shell's `LevelPack` still ignore unknown keys: the browser sends actions
   and level files carry extra keys; neither is compared through them):
-  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (4 since Zombie types),
+  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (14 since garrison buffs),
     the only part a verifier compares; the crate version and the git commit
     of the build (`build.rs` runs `git rev-parse --short=12 HEAD`, no
     network; `ZT_GIT_HASH` overrides it, absent without git) are
@@ -3400,3 +3400,68 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   before any tactical play, so the late-tactical tamper test reads the
   whole record. The browser match scenario keeps seed 1 (30,969 ticks,
   pull-down and 3 repairs, under `node e2e/bot-check.mts 1`).
+
+## Garrison buffs
+
+- **A buff kind and effect** (`docs/CARDS.md`, "Buffs"): `CardKind::Buff`
+  ("buff", played in prep like fortifications and armaments) and
+  `Effect::GarrisonBuff {radius_m, range_bonus, fire_rate_bonus}`, the
+  bonuses as fractions (0.15 = +15%, an absent one is 0). Observation
+  post (common, 2: 60 m, range +15%) and Ammo depot (uncommon, 2: 60 m,
+  fire rate +25%) are appended to `cards.json`, so the other cards keep
+  their indices (and the hashes that hold them). Neither is in the
+  starter deck yet. Later buffs that touch something other than
+  garrisons (Engineer corps, Looting depot) get their own effect type.
+- **A building card on one building:** targeted like a garrison
+  (`Target::Buildings`, exactly one; `check_buildings` holds the shared
+  rules: revealed, distinct, one card per building), it leaves a
+  `StructureKind::Buff {building}`. `structure_of_building` finds
+  garrisons and buffs, so a buff and a garrison never share a building,
+  and a click on a buff's building selects it for pull-down.
+- **Reach:** a garrison gets a buff when its building's centroid is
+  within `radius_m × the buff building's band scale` of the buff
+  building's centroid (the ticket's "radius scales with the band").
+- **Weapons are recomputed, not patched:** `update_garrison_weapons`
+  sets every garrison's weapon from its card after any building card is
+  played or a buff pulled down: range `card range × band scale × (1 +
+  range bonuses)`, fire rate `card rate × (1 + fire-rate bonuses)`.
+  Bonuses add up (two Observation posts: +30%), and the order of placing
+  buffs and garrisons doesn't matter. With no buff the factors are
+  exactly 1, so every existing garrison keeps its weapon bit for bit.
+- **Hashes:** the buff structure enters `Match::state_hash` (tag 4, its
+  building, after fences' 1, garrisons' 2 and quarantine zones' 3). The
+  cards hash changed, so `SIM_RULES_VERSION` is 14, on top of heavies'
+  13 (written as 5 before the batch from water to heavies landed first);
+  the golden record was regenerated (`GOLDEN_HASHES` entry: final
+  `2adbcffeb17f5f43` and config unchanged, cards `118573f253bd6f5c`).
+  The buff cards are appended after the logistics cards, so no other
+  card's index moves; no fixture hash moved and the seeds hold (golden
+  script 8, `match_cli` 3, browser match 14).
+- **UI:** the targeting ring of a buff is its radius scaled by the
+  hovered building's band (the card face's `reach`, like a strike's
+  area); the hover tooltip reads "medium building · radius 60 m". The
+  card face shows `area` (the radius) and `range` "+15%" or `fire_rate`
+  "+25%", with their tooltips worded for a buff. Placed buffs are drawn
+  as teal buildings (`buffs` layer); the kind colour is teal
+  (`#3fb8b0`) with a chevron icon: the first-pass amber was too close to
+  the trap and lure ambers that landed with it. Highlighted targets for
+  any building card exclude every building holding a card (garrison or
+  buff): `garrisonable()` reads the structures, not the towers.
+- **A buff building is not held** (on top of building HP, #30): a buff
+  leaves no tower, so its building has no HP, crew or doors, zombies are
+  not drawn to it and it can't be overrun; the inspect panel hides
+  Repair for it and its pull-down refunds by its cost as if intact (like
+  a quarantine zone). An overrun garrison keeps its buffed weapon, but
+  doesn't fire until repaired; a repair restores HP and crew only, the
+  weapon (and its buffs) are untouched.
+- **Buffs are not fortifications**, so Quartermaster (`draw_first`
+  fortification, #29) never draws them: they strengthen garrisons, they
+  don't wall off an area. Both join the crate pools by their rarity
+  (Observation post the commons, Ammo depot the uncommons), appended
+  last in `cards.json` order like every new card.
+- **A taken building is one holding a card:** the shared fixture script
+  (`fixture_prep_plays`) skips buildings with any building card
+  (`structure_of_building`), not just a garrison tower, so a buff in a
+  future starter deck can't make a later garrison play fail. The
+  defence bot plays only armaments and fortifications, so its "taken"
+  (towers) is unchanged.

@@ -28,7 +28,9 @@ export type EffectDef =
   | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number }
   | { type: "lure"; radius_m: number; hp?: number; duration_s?: number }
   | { type: "draw"; cards: number }
-  | { type: "draw_first"; kind: CardKind };
+  | { type: "draw_first"; kind: CardKind }
+
+  | { type: "garrison_buff"; radius_m: number; range_bonus?: number; fire_rate_bonus?: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -105,6 +107,8 @@ export function supplyRule(n: GameNumbers): string {
 
 const fmt = (v: number) => v.toLocaleString("en-US");
 const plural = (v: number, one: string, many = `${one}s`) => `${fmt(v)} ${v === 1 ? one : many}`;
+/** A bonus fraction as a percentage ("15%"). */
+const pct = (f = 0) => `${Math.round(f * 100)}%`;
 const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" ? c.effect.weapon : null);
 /** Hits for one zombie at this damage per hit. */
 const hits = (damage: number, n: GameNumbers) => Math.ceil(n.zombieHp / damage);
@@ -168,6 +172,12 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "armament",
     short: "Weapons for buildings.",
     long: () => "Pick buildings to arm. Each one fires at zombies in range for the rest of the match.",
+  },
+  buff: {
+    name: "Buff",
+    icon: "buff",
+    short: "Improves the garrisons around a building.",
+    long: () => "Pick a building to hold it. Garrisons around it, placed before or after, fight better for the rest of the match; several buffs add up.",
   },
   tactical: {
     name: "Tactical",
@@ -261,7 +271,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Range",
     icon: "range",
     short: "How far it shoots.",
-    long: (c) => `Fires at zombies up to ${fmt(weaponOf(c)?.range_m ?? 0)} m away.`,
+    long: (c) =>
+      c.effect.type === "garrison_buff"
+        ? `Garrisons in the area reach ${pct(c.effect.range_bonus)} farther.`
+        : `Fires at zombies up to ${fmt(weaponOf(c)?.range_m ?? 0)} m away.`,
   },
   damage: {
     name: "Damage",
@@ -279,6 +292,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "fire_rate",
     short: "Shots per second.",
     long: (c, n) => {
+      if (c.effect.type === "garrison_buff") return `Garrisons in the area fire ${pct(c.effect.fire_rate_bonus)} faster.`;
       const w = weaponOf(c);
       if (!w) return "";
       return (
@@ -317,6 +331,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     long: (c) =>
       c.effect.type === "strike" ? `Hits everything within ${fmt(c.effect.radius_m)} m of the point.`
       : c.effect.type === "mines" ? `Each mine that bursts hits everyone within ${fmt(c.effect.radius_m)} m of it, people included.`
+      : c.effect.type === "garrison_buff" ? `Reaches the garrisons within ${fmt(c.effect.radius_m)} m of its building, more on a big building (it scales with the building's size).`
       : "",
   },
   burn: {
@@ -380,9 +395,9 @@ export interface CardFace {
   stats: [Keyword, string][];
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
-   *  the strike's area, where mines land or the lure's pull, and the weapon's
-   *  dead zone (0 without one). Fences, gates, quarantine zones, spike
-   *  strips and logistics cards have none. */
+   *  the strike's or buff's area, where mines land or the lure's pull, and
+   *  the weapon's dead zone (0 without one). Fences, gates, quarantine
+   *  zones, spike strips and logistics cards have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -437,10 +452,15 @@ export function cardFace(c: CardDef): CardFace {
     case "draw_first":
       s.push(["draw", "1"]);
       break;
+    case "garrison_buff":
+      s.push(["area", `${e.radius_m} m`]);
+      if (e.range_bonus) s.push(["range", `+${pct(e.range_bonus)}`]);
+      if (e.fire_rate_bonus) s.push(["fire_rate", `+${pct(e.fire_rate_bonus)}`]);
+      break;
   }
   const reach =
     e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "draw" || e.type === "draw_first" ? null
-    : e.type === "strike" || e.type === "lure" ? { radius: e.radius_m, deadZone: 0 }
+    : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

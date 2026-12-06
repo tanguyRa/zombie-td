@@ -196,6 +196,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 #hand .hcard:hover, #hand .hcard:focus-visible, #hand .hcard:has(:focus-visible) { z-index: 1; transform: translateX(var(--x)) translateY(-14px) scale(1.2); }
 @media (prefers-reduced-motion: reduce) { .hcard { transition: none; } }
 .hcard.armament { --kc: #a9bb5c; }
+.hcard.buff { --kc: #3fb8b0; }
 .hcard.tactical { --kc: #ea6a43; }
 .hcard.trap { --kc: #c9a04a; }
 .hcard.lure { --kc: #e0b23c; }

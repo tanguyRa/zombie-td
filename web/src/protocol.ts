@@ -9,7 +9,7 @@ import type { BuildingChunk } from "./map/chunks";
 // meters (grid origin at a corner).
 
 export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_won";
-export type CardKind = "fortification" | "armament" | "tactical" | "trap" | "lure" | "logistics";
+export type CardKind = "fortification" | "armament" | "buff" | "tactical" | "trap" | "lure" | "logistics";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
 export type TargetKind = "buildings" | "polyline" | "point" | "points" | "none";
@@ -85,7 +85,13 @@ export interface Structure {
   kind:
     | { type: "fence"; cells: number[]; cell_hp: number; length_m: number; gate?: boolean }
     | { type: "garrison"; buildings: number[] }
-    | { type: "quarantine"; cells: number[]; length_m: number };
+    | { type: "quarantine"; cells: number[]; length_m: number }
+    | { type: "buff"; building: number };
+}
+
+/** The buildings a structure's building card is on (none for a fence or zone). */
+export function structureBuildings(s: Structure): number[] {
+  return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" ? [s.kind.building] : [];
 }
 
 /** sim-core `WaveResult` (hashes are lossy JS numbers: use attempts). */
