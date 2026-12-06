@@ -3758,6 +3758,6 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Hashes**: the capacity, the shelter field and the structure marker 5
   enter the match hash only when a safe zone exists. The cards hash
   changed: `SIM_RULES_VERSION` 20 (`GOLDEN_HASHES`: cards
-  `f0500cb43ab57dfc`; final hash and config unchanged). Neither card is
+  `5af30bf67a9169b8`; final hash and config unchanged). Neither card is
   in the starter deck yet (`docs/CARDS.md`'s draft deck has two Safe
   houses), and the bots don't play them.
