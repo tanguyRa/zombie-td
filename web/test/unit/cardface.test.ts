@@ -34,13 +34,34 @@ const LINES: Record<string, string> = {
   armored_convoy: "Drives a route, firing as it goes.",
 };
 
+// The targeting ring: weapon range (garrison, unit) or strike area, and the
+// weapon's dead zone (0 without one); fences have none.
+const REACH: Record<string, { radius: number; deadZone: number } | null> = {
+  light_fence: null,
+  barbed_wire: null,
+  heavy_stockade: null,
+  concrete_barriers: null,
+  rifles: { radius: 40, deadZone: 0 },
+  hunting_rifles: { radius: 55, deadZone: 0 },
+  militia: { radius: 25, deadZone: 0 },
+  machine_gun_nest: { radius: 35, deadZone: 0 },
+  mortar: { radius: 90, deadZone: 20 },
+  sniper_nest: { radius: 120, deadZone: 0 },
+  grenades: { radius: 8, deadZone: 0 },
+  paratrooper: { radius: 30, deadZone: 0 },
+  napalm: { radius: 20, deadZone: 0 },
+  airstrike: { radius: 40, deadZone: 0 },
+  armored_convoy: { radius: 40, deadZone: 0 },
+};
+
 describe("card face", () => {
   it("covers every card in cards.json", () => {
     expect(CARDS.map((c) => c.id).sort()).toEqual(Object.keys(EXPECTED).sort());
+    expect(CARDS.map((c) => c.id).sort()).toEqual(Object.keys(REACH).sort());
   });
 
   for (const card of CARDS)
-    it(`${card.id}: phase, kind, rarity, cost, stat keywords and sentence`, () => {
+    it(`${card.id}: phase, kind, rarity, cost, stat keywords, sentence and reach`, () => {
       const f = cardFace(card);
       expect(f.phase).toBe(card.kind === "tactical" ? "wave" : "prep");
       expect(f.kind).toBe(card.kind);
@@ -48,6 +69,7 @@ describe("card face", () => {
       expect(f.cost).toBe(card.cost);
       expect(f.stats).toEqual(EXPECTED[card.id]);
       expect(f.line).toBe(LINES[card.id] ?? null);
+      expect(f.reach).toEqual(REACH[card.id]);
     });
 
   it("strike damage reads ∞ from 1,000 up, and burn needs more than one pulse", () => {

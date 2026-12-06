@@ -13,16 +13,18 @@ import type { ReplaySource } from "./replay";
 import { ReplayUi } from "./ui/replayui";
 import { setText } from "./ui/dom";
 import { HandUi } from "./ui/hand";
-import type { CardDef } from "./ui/cardface";
+import { cardFace, type CardDef } from "./ui/cardface";
 import { SPRITE } from "./ui/icons";
 import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
+import type { Drawn } from "./testhook";
 import { placeLabel } from "./profile/sanitize";
 import { ProfileUi } from "./ui/profileui";
 import type { MatchPlace } from "./ui/profilematch";
 import {
   Action,
   ActionError,
+  CardKind,
   FromWorker,
   FromWorkerTagged,
   Geometry,
@@ -150,7 +152,8 @@ interface Selection {
   /** Placed length of what is drawn now (for a fence: the corners plus the
    *  mouse point), or why it can't be placed; null until measured. */
   draftInfo: { length: number | null; error: string | null } | null;
-  /** Fence: the mouse point on the map (the next corner if clicked). */
+  /** The mouse point on the map: a fence's next corner if clicked, any
+   *  other card's targeting ring centre. */
   hover: number[] | null;
   /** Fence: placed length of the clicked corners alone (what Confirm plays). */
   placedInfo: { length: number | null; error: string | null } | null;
@@ -728,9 +731,10 @@ map.on("mousemove", (e) => {
     updateTargeting();
     return;
   }
-  if (!sel?.draft || sel.busy) return;
+  if (!sel) return;
   const p = toSim(e.lngLat);
-  if (!p) return;
+  sel.hover = p; // the targeting ring follows the pointer
+  if (!sel.draft || sel.busy || !p) return;
   const last = sel.draft[sel.draft.length - 1];
   if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2) sel.draft.push(p);
   // Ask the core for the placed length at most every 80 ms, plus once
@@ -744,8 +748,9 @@ map.on("mousemove", (e) => {
   updateTargeting();
 });
 map.on("mouseout", () => {
-  if (!sel || !isFence(sel) || !sel.hover) return;
+  if (!sel?.hover) return;
   sel.hover = null;
+  if (!isFence(sel)) return;
   void measureFence(sel);
   updateTargeting();
 });
@@ -1196,6 +1201,7 @@ function renderLayers(pos: F32, col: U8) {
   const picking = sel?.card.target === "buildings";
   const pickedSet = new Set(sel?.picked ?? []);
   const inspectedCells = inspectedFenceCells();
+  const reach = targetingRing();
   const layers: unknown[] = [
     new SolidPolygonLayer({ ...g, id: "outside", data: [fog.outside], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 160] }),
     fog.ring && new SolidPolygonLayer({ ...g, id: "fog", data: [fog.ring], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 95] }),
@@ -1331,12 +1337,47 @@ function renderLayers(pos: F32, col: U8) {
         getLineColor: draftOver() || sel.draftInfo?.error ? [230, 40, 40, 255] : [40, 40, 48, 255],
         lineWidthMinPixels: 2,
       }),
+    reach &&
+      new ScatterplotLayer({
+        ...g,
+        id: "reach",
+        // The reach, then the dead zone inside it (darkened: no shot lands there).
+        data: reach.deadZone > 0 ? [reach.radius, reach.deadZone] : [reach.radius],
+        getPosition: () => [reach.at[0], reach.at[1]],
+        getRadius: (r: number) => r,
+        radiusUnits: "meters",
+        stroked: true,
+        getFillColor: (r: number) => (r === reach.radius ? [...reach.rgb, 40] : [16, 18, 22, 110]),
+        getLineColor: [...reach.rgb, 230],
+        lineWidthMinPixels: 1.5,
+        updateTriggers: { getPosition: reach.at.join(","), getFillColor: reach.radius },
+      }),
   ].filter(Boolean);
-  drawn = { layers: (layers as { id: string }[]).map((l) => l.id), fogRadius: fogRadii(), agents: n };
+  drawn = {
+    layers: (layers as { id: string }[]).map((l) => l.id),
+    fogRadius: fogRadii(),
+    agents: n,
+    reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone },
+  };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: { layers: string[]; fogRadius: { revealed: number; next: number }; agents: number } = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0 };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null };
+
+// Kind colours of the targeting ring (style.css's `--kc` for .hcard).
+const KIND_RGB: Record<CardKind, [number, number, number]> = {
+  fortification: [0x86, 0xa3, 0xbb],
+  armament: [0xa9, 0xbb, 0x5c],
+  tactical: [0xea, 0x6a, 0x43],
+};
+/** The selected card's reach around the pointer (a preview: nothing is sent),
+ *  or null: no card, a fence (drawn corner by corner), or no pointer on the map. */
+function targetingRing(): { at: number[]; radius: number; deadZone: number; rgb: [number, number, number] } | null {
+  if (!sel?.hover || isFence(sel)) return null;
+  const def = CARDS.get(sel.card.card);
+  const r = def && cardFace(def).reach;
+  return r ? { at: sel.hover, ...r, rgb: KIND_RGB[def.kind] } : null;
+}
 
 function draftOver(): boolean {
   if (!sel?.draftInfo || sel.draftInfo.length === null) return false;

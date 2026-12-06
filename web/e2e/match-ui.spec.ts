@@ -191,6 +191,45 @@ test("a fence card fences off an area: corners by click, closed outline, Confirm
   await expect(page.locator("#targeting")).toBeHidden();
 });
 
+test("targeting ring: the selected card's reach follows the pointer, gone on cancel and on play", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  // Hand: hunting rifles, light fence, rifles, rifles, mortar.
+  const vp = page.viewportSize()!;
+  // The ring layer is drawn, and its radius and dead zone (meters).
+  const reach = () => hook(page, (h) => ({ on: h.drawn.layers.includes("reach"), reach: h.drawn.reach && { radius: h.drawn.reach.radius, deadZone: h.drawn.reach.deadZone } }));
+
+  // Mortar: a 90 m ring with its 20 m dead zone, centred on the pointer.
+  await clickCard(page, 4);
+  await page.mouse.move(vp.width / 2, vp.height / 2, { steps: 4 });
+  await expect.poll(reach).toEqual({ on: true, reach: { radius: 90, deadZone: 20 } });
+  const pointer = (await hookWith(page, (h, p) => h.toSimPoint(p[0], p[1]), [vp.width / 2, vp.height / 2]))!;
+  const at = (await hook(page, (h) => h.drawn.reach?.at))!;
+  expect(at[0]).toBeCloseTo(pointer[0], 0);
+  expect(at[1]).toBeCloseTo(pointer[1], 0);
+  // It follows the pointer.
+  await page.mouse.move(vp.width / 2 + 80, vp.height / 2, { steps: 4 });
+  await expect.poll(() => hook(page, (h) => h.drawn.reach?.at[0] ?? 0)).toBeGreaterThan(at[0] + 1);
+  // Esc cancels: no ring.
+  await page.keyboard.press("Escape");
+  await expect.poll(reach).toEqual({ on: false, reach: null });
+
+  // A fence card shows no ring (its corners are drawn as before).
+  await clickCard(page, 1);
+  await page.mouse.move(vp.width / 2, vp.height / 2 + 20, { steps: 4 });
+  await expect.poll(() => hook(page, (h) => h.selection?.card)).toBe("light_fence");
+  expect(await reach()).toEqual({ on: false, reach: null });
+  await page.keyboard.press("Escape");
+
+  // Hunting rifles: a 55 m ring, gone once the card is placed.
+  const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50)?.index))!;
+  await clickCard(page, 0);
+  const p = (await hookWith(page, (h, i) => h.buildingPoint(i), b))!;
+  await clickSim(page, p[0], p[1]);
+  await expect.poll(reach).toEqual({ on: true, reach: { radius: 55, deadZone: 0 } });
+  expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
+  await expect.poll(reach).toEqual({ on: false, reach: null });
+});
+
 test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
   await openLevel(page, MARAIS, 2);

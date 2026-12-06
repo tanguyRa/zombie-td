@@ -1,7 +1,8 @@
 // The card face (pure): what a Poster card shows from its cards.json
 // definition. The phase it is played in, its kind, rarity and cost, its
 // stats as [keyword, display value] in a fixed order per effect type, and
-// the optional one-sentence `line`. The hand only draws what this returns.
+// the optional one-sentence `line`, and its reach for the targeting ring.
+// The hand and the map only draw what this returns.
 
 import type { CardKind, MatchPhase } from "../protocol";
 
@@ -62,6 +63,10 @@ export interface CardFace {
   cost: number;
   stats: [Keyword, string][];
   line: string | null;
+  /** The targeting ring, in meters: the weapon's range (garrison, unit) or
+   *  the strike's area, and the weapon's dead zone (0 without one). Fences
+   *  have none. */
+  reach: { radius: number; deadZone: number } | null;
 }
 
 export function cardFace(c: CardDef): CardFace {
@@ -91,7 +96,11 @@ export function cardFace(c: CardDef): CardFace {
       weapon(e.weapon, false);
       break;
   }
-  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null };
+  const reach =
+    e.type === "fence" ? null
+    : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
+    : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
+  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach };
 }
 
 /** The badge on a card the core says can't be played now: the phase it

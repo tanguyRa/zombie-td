@@ -2626,6 +2626,15 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   font files are not shipped yet (the tests never hit the network, and a
   font package is a dependency of its own); the Poster cards keep their
   system font. Bundling them is left for later.
+- **Targeting ring from the card face.** `cardFace(card).reach` is the
+  weapon's range (garrison, and unit: the paratrooper's and convoy's own
+  gun) or the strike's area, with the weapon's dead zone (0 without one);
+  fences have none and keep their corner-by-corner drawing. While a card
+  is selected the map draws it as one `reach` ScatterplotLayer centred on
+  the pointer (the selection's `hover`, now set for every card), the dead
+  zone a darkened disc inside, in the kind's colour (copied from
+  style.css's `--kc`, as deck.gl needs RGB). Nothing is sent; the ring
+  goes with the pointer leaving the map, Esc, or the play.
 
 ## Golden games
 

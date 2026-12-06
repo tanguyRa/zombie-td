@@ -35,6 +35,16 @@ import type {
 } from "./protocol";
 
 /** A picked place's streamed map (`MapSession.info()`). */
+/** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
+ *  disc, next ring), the number of agents drawn, and the targeting ring (its
+ *  centre in sim meters, radius and dead zone) or null. */
+export interface Drawn {
+  layers: string[];
+  fogRadius: { revealed: number; next: number };
+  agents: number;
+  reach: { at: number[]; radius: number; deadZone: number } | null;
+}
+
 export interface HookMap {
   center: [number, number];
   radius: number;
@@ -90,7 +100,7 @@ export interface TestHookDeps {
   result(): string | null;
   toast(): string;
   uiActions(): { count: number; type: string; error: ActionError | null };
-  drawn(): { layers: string[]; fogRadius: { revealed: number; next: number }; agents: number };
+  drawn(): Drawn;
   hint(): string;
   selection(): { handIndex: number; card: string; picked: number[] } | null;
   /** The fence being placed: its corners, its measured length with the
@@ -139,9 +149,7 @@ export interface TestHook {
   /** How many actions the UI controls sent, the last one's type and refusal. */
   readonly uiActions: { count: number; type: string; error: ActionError | null };
   readonly hint: string;
-  /** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
-   *  disc, next ring) and the number of agents drawn. */
-  readonly drawn: { layers: string[]; fogRadius: { revealed: number; next: number }; agents: number };
+  readonly drawn: Drawn;
   readonly selection: { handIndex: number; card: string; picked: number[] } | null;
   readonly fence: { corners: number[][]; length: number | null; over: boolean; canConfirm: boolean; refusedCorners: number } | null;
   readonly inspected: { id: number; repairCost: number; refund: number } | null;
