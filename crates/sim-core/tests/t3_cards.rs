@@ -652,6 +652,36 @@ fn a_lure_pulls_zombies_off_a_held_building() {
     assert!(m.sim().lures[0].hp.unwrap() < 1e6, "the lure is clawed instead");
 }
 
+/// The pull needs a clear line: a zombie at a door with the building
+/// between it and the lure keeps breaking the doors.
+#[test]
+fn a_lure_behind_the_held_building_leaves_its_siege() {
+    let mut m = match_with(siege_cfg(), vec!["machine_gun_nest".into(); 20], 31);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    let g = &m.sim().grid;
+    let open: Vec<usize> = m.sim().towers[0].doors.iter().map(|&c| c as usize).filter(|&c| g.kind[c] == WALK).collect();
+    // Two doors on opposite sides: the straight line between them runs through the building.
+    let (door, far) = open
+        .iter()
+        .flat_map(|&a| open.iter().map(move |&b| (a, b)))
+        .find(|&(a, b)| {
+            let ([ax, ay], [bx, by]) = (g.cell_center(a), g.cell_center(b));
+            !g.clear_line(ax, ay, bx, by)
+        })
+        .expect("doors on opposite sides");
+    let (at, lure) = (g.cell_center(door), g.cell_center(far));
+    let d = ((at[0] - lure[0]).powi(2) + (at[1] - lure[1]).powi(2)).sqrt();
+    assert!(d < 80.0, "the zombie is inside the lure's radius ({d} m)");
+    one_frozen_zombie(&mut m, at);
+    m.debug_sim_mut().lures.push(sim_core::sim::Lure { x: lure[0], y: lure[1], radius_m: 80.0, hp: Some(1e6), until_tick: None });
+    for _ in 0..3 {
+        m.step();
+    }
+    assert!(m.sim().towers[0].hp < 10.0, "the building is still clawed");
+    assert_eq!(m.sim().lures[0].hp, Some(1e6), "the lure is out of sight");
+}
+
 /// A single-wave sim with a few civilians and frozen, harmless zombies.
 fn frozen_sim() -> Sim {
     let mut cfg = common::cfg();

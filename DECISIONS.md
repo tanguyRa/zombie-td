@@ -3332,9 +3332,13 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Lures outrank held buildings, which are not lures**: a garrisoned
   building pulls zombies through the chase field like civilians do, and a
   lure already outranks the chase field, so a zombie inside a bait's or an
-  alarm's radius walks to (and claws) the lure, not the building's doors
-  (`a_lure_pulls_zombies_off_a_held_building`). A bait is the cheap way to
-  pull a siege off a garrison.
+  alarm's radius with a clear line to it walks to (and claws) the lure, not
+  the building's doors (`a_lure_pulls_zombies_off_a_held_building`). The
+  building itself blocks that line: zombies at the doors on its far side
+  from the lure stay on the chase field and keep breaking the doors
+  (`a_lure_behind_the_held_building_leaves_its_siege`). A bait pulls a siege
+  off a garrison only from the side it sits on, so it goes where the doors
+  are being broken.
 - **Rules version 12** (on top of the logistics' 11; written as 5 before
   the batch with water, soldiers, quarantine, gates, traps, lures and
   logistics landed first). Fixtures moved: `match_hash.json`,
