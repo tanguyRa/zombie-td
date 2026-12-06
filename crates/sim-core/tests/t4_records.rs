@@ -40,6 +40,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (9, "f513fbec30081b95", "37e94553f3821e78", "42a9c7197fced42c", "e9b1fbac85820411"),
     (10, "f513fbec30081b95", "004cb08b1a278b88", "f9d9fb0e6d964f7d", "e9b1fbac85820411"),
     (11, "f513fbec30081b95", "004cb08b1a278b88", "1765bd2d8a890d3a", "e9b1fbac85820411"),
+    (12, "58f13618cb3491db", "e5bb07b9eacc58a3", "1765bd2d8a890d3a", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -360,10 +361,12 @@ fn tamper_changed_action() {
     assert_diverged(rejected(&r, level_map()), k, r0.attempts[k].wave);
 }
 
-/// A tactical play 3 ticks late: its wave diverges.
+/// A tactical play 3 ticks late: its wave diverges. The whole record (the
+/// replay stops at the divergence): since buildings have HP the prefix's
+/// waves end before a tactical play.
 #[test]
 fn tamper_changed_tick() {
-    let r0 = prefix();
+    let r0 = scripted();
     let i = (0..r0.actions.len() - 1)
         .find(|&i| {
             let a = &r0.actions[i];

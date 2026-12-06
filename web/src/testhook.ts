@@ -33,6 +33,7 @@ import type {
   WaveAttempt,
   WaveResult,
 } from "./protocol";
+import { TOWER_STRIDE } from "./protocol";
 
 /** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
  *  disc, next ring), the number of agents drawn, and the targeting ring (its
@@ -143,8 +144,8 @@ export interface TestHook {
   readonly structures: Structure[];
   readonly results: WaveResult[];
   readonly attempts: WaveAttempt[];
-  /** Shooters: building (or -1 for a vehicle, -2 for a soldier), position, range, kills. */
-  readonly towers: { building: number; x: number; y: number; range: number; kills: number }[];
+  /** Shooters: building (or -1 for a vehicle, -2 for a soldier), position, range, kills, building HP. */
+  readonly towers: { building: number; x: number; y: number; range: number; kills: number; hp: number; maxHp: number }[];
   /** Active lures (bait, car alarms): position and pull radius. */
   readonly lures: { x: number; y: number; radius: number }[];
   readonly buildings: HookBuilding[];
@@ -278,7 +279,7 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
     get towers() {
       const t = d.towers();
       const out = [];
-      for (let i = 0; i < t.length; i += 5) out.push({ building: t[i], x: t[i + 1], y: t[i + 2], range: t[i + 3], kills: t[i + 4] });
+      for (let i = 0; i < t.length; i += TOWER_STRIDE) out.push({ building: t[i], x: t[i + 1], y: t[i + 2], range: t[i + 3], kills: t[i + 4], hp: t[i + 5], maxHp: t[i + 6] });
       return out;
     },
     get lures() {

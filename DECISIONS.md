@@ -3273,3 +3273,82 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   specs**: inline, after `profile.ready`, before clicking the level.
   `openLevel` takes no `beforeStart` hook: it only waits for `__zt`, not
   for the profile, so a hook there could import before the profile loads.
+
+## Building HP and overrun
+
+- **HP by size band** (`match.building_hp`, 1500 / 3000 / 6000 / 12000,
+  `docs/CARDS.md` reference values). It lives on the garrison's tower
+  (`Tower::hp`, `max_hp`), one per building, set when the card is played;
+  `max_hp` 0 means "can't be attacked", so units and the single-wave
+  game's towers are untouched (`Sim::state_hash`, the single-wave
+  fixture, is unchanged).
+- **People inside: the crew** (`match.garrison_crew`, 4). They are not
+  agents while inside; they appear only when the building is overrun.
+- **Zombies go for held buildings**: the open cells next to a building
+  with HP left (`Tower::doors`, every 8-neighbour cell not its own, taken
+  when the card is played; only the `WALK` ones count each time) seed the
+  chase field like civilians do. A zombie at the bottom of the chase
+  field (no lower neighbour) next to such a building takes
+  `zombie_fence_dps` × dt off its HP each tick, the fence rate (runners
+  too: the same 10/s in `docs/CARDS.md`).
+- **Overrun at 0 HP**, at once, inside the zombie update: the tower stops
+  firing and is no longer a chase target; `crew / 2` (rounded down) come
+  out as civilians on open doors at least `match.overrun_breach_m` (6 m)
+  from the breach (the attacking zombie's cell), the rest come out as
+  Infected whose timer is `match.overrun_turn_s` (3 s), so they turn like
+  bitten civilians and a wave is not won while they wait. Both are spread
+  evenly over the doors ordered around the building (a trig-free
+  pseudo-angle from the centroid). "Every wall except the breached one"
+  became a distance from the breach: polygons have many short edges, so a
+  nearest-edge rule would exclude almost nothing. No open door, or no free
+  agent slot: those people are lost.
+- **Repair in prep like a fence**: `Repair` takes a garrison's structure id
+  too (the field stays `fence_id`, the record format's name), costs
+  `ceil(cost × repair_cost_factor × missing HP share)` and restores every
+  building's HP and crew. A pull-down's condition is the HP share too, so
+  an overrun garrison refunds nothing. `nothing_to_repair` now says "that
+  structure is not damaged".
+- **On the map**: `WasmMatch::towers` grows to 7 numbers a shooter (hp,
+  max hp; `TOWER_STRIDE` in `protocol.ts`). A garrison is green when
+  intact, redder as its HP drops, grey once overrun (and loses its range
+  circle); the hover tooltip and the inspect panel say "HP 2400 / 3000"
+  or "overrun", and the panel's Repair button shows for garrisons.
+- **Gates and fences at the doors**: a door cell counts only while it is
+  open ground (`WALK`). A fence or gate across a building's doors is not a
+  chase target and no one comes out there: zombies reach the building by
+  breaking the gate like any fence cell, and survivors and the turned
+  half use the other open doors. Gates let civilians through, but a door
+  on one is still closed for the overrun, to keep one rule for both.
+- **Quarantine zones and traps don't touch the building**: junk is open
+  ground, so a door in a zone stays open (zombies there move at x0.4 like
+  anywhere in the band); spike strips and mines act on the zombies at the
+  doors and on the crew's turned half like on any agent. A quarantine
+  structure has no HP: `Repair` on it is `nothing_to_repair` (the Repair
+  button hides for it), its pull-down refund keeps full condition.
+- **Soldiers are not a held building**: a paratrooper is a unit tower
+  (`max_hp` 0), never attacked as a building nor overrun; it is bitten as
+  an agent (#24). A garrison's crew is not soldiers: the alive half come
+  out as civilians.
+- **Lures outrank held buildings, which are not lures**: a garrisoned
+  building pulls zombies through the chase field like civilians do, and a
+  lure already outranks the chase field, so a zombie inside a bait's or an
+  alarm's radius walks to (and claws) the lure, not the building's doors
+  (`a_lure_pulls_zombies_off_a_held_building`). A bait is the cheap way to
+  pull a siege off a garrison.
+- **Rules version 12** (on top of the logistics' 11; written as 5 before
+  the batch with water, soldiers, quarantine, gates, traps, lures and
+  logistics landed first). Fixtures moved: `match_hash.json`,
+  `bot_prep_hash.json`, the golden record (`GOLDEN_HASHES` entry: final
+  `58f13618cb3491db`, config `e5bb07b9eacc58a3`); the starter-deck script
+  plays [5, 5, 5, 3, 4, 3, 3, 3] cards per wave. Garrisons drawing the
+  zombies in make the bot's waves shorter: seed 8 no longer loses a wave,
+  so the bot determinism test uses seed 7 (loses wave 1 once). The golden
+  `sim-headless match` test (`match_cli.rs`) moves from seed 1 (now one
+  retry at wave 8) to seed 2, which clears the Marais without one; the
+  golden record's wave 1 ends with 597 civilians (was 616). The golden
+  record's script repairs fences only (`repair_fences`): repairing
+  garrisons too spent the supply its wave 7 needed, and a retried wave
+  replays the same plays, so it lost for good. Its waves 1–2 now end
+  before any tactical play, so the late-tactical tamper test reads the
+  whole record. The browser match scenario keeps seed 1 (30,969 ticks,
+  pull-down and 3 repairs, under `node e2e/bot-check.mts 1`).

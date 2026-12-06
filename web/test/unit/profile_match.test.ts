@@ -114,11 +114,12 @@ describe("summary", () => {
 describe("MVP card", () => {
   it("the armament whose garrisons killed the most; ties by card id; none without kills", () => {
     const s = [garrison(1, "rifles", [10, 11]), garrison(2, "mortar", [12]), garrison(3, "hunting_rifles", [13])];
-    // [building, x, y, range, kills]; a unit (-1) is not counted.
-    const towers = [10, 0, 0, 30, 4, 11, 0, 0, 30, 3, 12, 0, 0, 30, 6, 13, 0, 0, 30, 1, -1, 0, 0, 30, 50];
+    // [building, x, y, range, kills, hp, max hp]; a unit (-1) is not counted.
+    const t = (b: number, kills: number) => [b, 0, 0, 30, kills, 3000, 3000];
+    const towers = [...t(10, 4), ...t(11, 3), ...t(12, 6), ...t(13, 1), ...t(-1, 50)];
     expect(mvpCard(towers, s)).toBe("rifles");
-    expect(mvpCard([10, 0, 0, 30, 6, 12, 0, 0, 30, 6], s)).toBe("mortar");
-    expect(mvpCard([10, 0, 0, 30, 0], s)).toBeNull();
+    expect(mvpCard([...t(10, 6), ...t(12, 6)], s)).toBe("mortar");
+    expect(mvpCard(t(10, 0), s)).toBeNull();
     expect(mvpCard([], [])).toBeNull();
   });
 });

@@ -1,11 +1,11 @@
 {
   "format": 1,
   "sim": {
-    "rules": 11,
+    "rules": 12,
     "crate_version": "0.1.0",
-    "git": "bb2d9765406e"
+    "git": "0e3c38bc8d00"
   },
-  "config_hash": "004cb08b1a278b88",
+  "config_hash": "e5bb07b9eacc58a3",
   "cards_hash": "1765bd2d8a890d3a",
   "map": {
     "source": "level",
@@ -2473,19 +2473,26 @@
       }
     },
     {
-      "tick": 4693,
+      "tick": 6713,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 4693,
+      "tick": 6713,
+      "action": {
+        "type": "repair",
+        "fence_id": 5
+      }
+    },
+    {
+      "tick": 6713,
       "action": {
         "type": "mulligan"
       }
     },
     {
-      "tick": 4693,
+      "tick": 6713,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -2497,7 +2504,7 @@
       }
     },
     {
-      "tick": 4693,
+      "tick": 6713,
       "action": {
         "type": "play_card",
         "hand_index": 2,
@@ -2510,7 +2517,7 @@
       }
     },
     {
-      "tick": 4693,
+      "tick": 6713,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -2969,283 +2976,31 @@
       }
     },
     {
-      "tick": 4693,
-      "action": {
-        "type": "play_card",
-        "hand_index": 0,
-        "target": {
-          "polyline": [
-            [
-              347.50153,
-              358.30753
-            ],
-            [
-              350.97705,
-              354.5805
-            ],
-            [
-              354.5805,
-              350.97702
-            ],
-            [
-              358.30756,
-              347.50153
-            ],
-            [
-              362.15363,
-              344.1582
-            ],
-            [
-              366.114,
-              340.95117
-            ],
-            [
-              370.18393,
-              337.88428
-            ],
-            [
-              374.3584,
-              334.96127
-            ],
-            [
-              378.63232,
-              332.1858
-            ],
-            [
-              383.0005,
-              329.56113
-            ],
-            [
-              387.4576,
-              327.0905
-            ],
-            [
-              391.99826,
-              324.77698
-            ],
-            [
-              396.61685,
-              322.6233
-            ],
-            [
-              401.30783,
-              320.63208
-            ],
-            [
-              406.0654,
-              318.80585
-            ],
-            [
-              410.88385,
-              317.14673
-            ],
-            [
-              415.75723,
-              315.6568
-            ],
-            [
-              420.67966,
-              314.33783
-            ],
-            [
-              425.6451,
-              313.19147
-            ],
-            [
-              430.64755,
-              312.21912
-            ],
-            [
-              435.68088,
-              311.42194
-            ],
-            [
-              440.73895,
-              310.80084
-            ],
-            [
-              445.81564,
-              310.35672
-            ],
-            [
-              450.90472,
-              310.09003
-            ],
-            [
-              456.0,
-              310.0011
-            ],
-            [
-              461.0953,
-              310.09003
-            ],
-            [
-              466.1844,
-              310.35675
-            ],
-            [
-              471.26105,
-              310.8009
-            ],
-            [
-              476.31912,
-              311.42197
-            ],
-            [
-              481.35245,
-              312.21918
-            ],
-            [
-              486.3549,
-              313.19156
-            ],
-            [
-              491.32034,
-              314.33795
-            ],
-            [
-              496.24274,
-              315.6569
-            ],
-            [
-              501.11615,
-              317.14685
-            ],
-            [
-              505.93454,
-              318.80597
-            ],
-            [
-              510.69214,
-              320.63226
-            ],
-            [
-              515.38306,
-              322.62347
-            ],
-            [
-              520.0017,
-              324.77716
-            ],
-            [
-              524.5423,
-              327.0907
-            ],
-            [
-              528.9994,
-              329.56134
-            ],
-            [
-              533.36755,
-              332.186
-            ],
-            [
-              537.6415,
-              334.96155
-            ],
-            [
-              541.8159,
-              337.88452
-            ],
-            [
-              545.88586,
-              340.95142
-            ],
-            [
-              549.8462,
-              344.15848
-            ],
-            [
-              553.69226,
-              347.5018
-            ],
-            [
-              557.41925,
-              350.97733
-            ],
-            [
-              561.0227,
-              354.58078
-            ],
-            [
-              564.4982,
-              358.3078
-            ],
-            [
-              567.8415,
-              362.15387
-            ],
-            [
-              571.0486,
-              366.11426
-            ],
-            [
-              574.1154,
-              370.18414
-            ],
-            [
-              577.0384,
-              374.3586
-            ],
-            [
-              579.8139,
-              378.6325
-            ],
-            [
-              582.4386,
-              383.0007
-            ],
-            [
-              584.9092,
-              387.45782
-            ],
-            [
-              587.2227,
-              391.9984
-            ]
-          ]
-        }
-      }
-    },
-    {
-      "tick": 4693,
+      "tick": 6713,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
-          0
+          1
         ]
       }
     },
     {
-      "tick": 4713,
+      "tick": 6733,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 4752,
-      "action": {
-        "type": "play_card",
-        "hand_index": 0,
-        "target": {
-          "point": [
-            391.09467,
-            296.30612
-          ]
-        }
-      }
-    },
-    {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "play_card",
-        "hand_index": 1,
+        "hand_index": 2,
         "target": {
           "buildings": [
             382
@@ -3254,10 +3009,10 @@
       }
     },
     {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "play_card",
-        "hand_index": 1,
+        "hand_index": 2,
         "target": {
           "buildings": [
             225,
@@ -3269,10 +3024,10 @@
       }
     },
     {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "play_card",
-        "hand_index": 1,
+        "hand_index": 2,
         "target": {
           "buildings": [
             186,
@@ -3283,40 +3038,55 @@
       }
     },
     {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "keep_cards",
-        "hand_indices": []
+        "hand_indices": [
+          0
+        ]
       }
     },
     {
-      "tick": 4905,
+      "tick": 6874,
       "action": {
         "type": "pull_down",
-        "placement_id": 12
+        "placement_id": 11
       }
     },
     {
-      "tick": 4925,
+      "tick": 6894,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 5206,
+      "tick": 6933,
+      "action": {
+        "type": "play_card",
+        "hand_index": 0,
+        "target": {
+          "point": [
+            304.6938,
+            330.34967
+          ]
+        }
+      }
+    },
+    {
+      "tick": 7175,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "pull_down",
         "placement_id": 1
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3329,7 +3099,7 @@
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3344,7 +3114,7 @@
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3359,7 +3129,7 @@
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3372,7 +3142,7 @@
       }
     },
     {
-      "tick": 5206,
+      "tick": 7175,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -3381,19 +3151,19 @@
       }
     },
     {
-      "tick": 5226,
+      "tick": 7195,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3407,7 +3177,7 @@
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3420,7 +3190,7 @@
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3531,7 +3301,7 @@
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3818,7 +3588,7 @@
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3917,7 +3687,7 @@
       }
     },
     {
-      "tick": 7114,
+      "tick": 8392,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -3926,32 +3696,32 @@
       }
     },
     {
-      "tick": 7134,
+      "tick": 8412,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 7173,
+      "tick": 8451,
       "action": {
         "type": "play_card",
         "hand_index": 0,
         "target": {
           "point": [
-            676.15247,
-            293.96408
+            503.83804,
+            182.87004
           ]
         }
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "retry_wave"
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3965,7 +3735,7 @@
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3978,7 +3748,7 @@
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4089,7 +3859,7 @@
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4376,7 +4146,7 @@
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4475,7 +4245,7 @@
       }
     },
     {
-      "tick": 11424,
+      "tick": 9577,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -4484,46 +4254,32 @@
       }
     },
     {
-      "tick": 11444,
+      "tick": 9597,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 11483,
+      "tick": 9636,
       "action": {
         "type": "play_card",
         "hand_index": 0,
         "target": {
           "point": [
-            676.15247,
-            293.96408
+            503.83804,
+            182.87004
           ]
         }
       }
     },
     {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 15734,
-      "action": {
-        "type": "repair",
-        "fence_id": 9
-      }
-    },
-    {
-      "tick": 15734,
-      "action": {
-        "type": "repair",
-        "fence_id": 19
-      }
-    },
-    {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4536,7 +4292,7 @@
       }
     },
     {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4551,10 +4307,10 @@
       }
     },
     {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "play_card",
-        "hand_index": 1,
+        "hand_index": 0,
         "target": {
           "buildings": [
             387
@@ -4563,10 +4319,10 @@
       }
     },
     {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "play_card",
-        "hand_index": 1,
+        "hand_index": 0,
         "target": {
           "buildings": [
             646,
@@ -4578,7 +4334,7 @@
       }
     },
     {
-      "tick": 15734,
+      "tick": 10762,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -4587,32 +4343,32 @@
       }
     },
     {
-      "tick": 15754,
+      "tick": 10782,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 15793,
+      "tick": 10821,
       "action": {
         "type": "play_card",
         "hand_index": 0,
         "target": {
           "point": [
-            170.82251,
-            365.94873
+            750.7952,
+            418.76587
           ]
         }
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4627,7 +4383,7 @@
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4640,7 +4396,7 @@
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "play_card",
         "hand_index": 2,
@@ -4653,7 +4409,7 @@
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4768,7 +4524,7 @@
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -5011,61 +4767,26 @@
       }
     },
     {
-      "tick": 16299,
+      "tick": 11679,
       "action": {
         "type": "keep_cards",
         "hand_indices": []
       }
     },
     {
-      "tick": 16319,
+      "tick": 11699,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 22403,
+      "tick": 12600,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 22403,
-      "action": {
-        "type": "repair",
-        "fence_id": 19
-      }
-    },
-    {
-      "tick": 22403,
-      "action": {
-        "type": "repair",
-        "fence_id": 20
-      }
-    },
-    {
-      "tick": 22403,
-      "action": {
-        "type": "repair",
-        "fence_id": 21
-      }
-    },
-    {
-      "tick": 22403,
-      "action": {
-        "type": "repair",
-        "fence_id": 29
-      }
-    },
-    {
-      "tick": 22403,
-      "action": {
-        "type": "repair",
-        "fence_id": 30
-      }
-    },
-    {
-      "tick": 22403,
+      "tick": 12600,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -5079,13 +4800,24 @@
       }
     },
     {
-      "tick": 22403,
+      "tick": 12600,
       "action": {
         "type": "play_card",
-        "hand_index": 3,
+        "hand_index": 0,
         "target": {
           "buildings": [
-            84,
+            84
+          ]
+        }
+      }
+    },
+    {
+      "tick": 12600,
+      "action": {
+        "type": "play_card",
+        "hand_index": 0,
+        "target": {
+          "buildings": [
             574,
             655,
             503
@@ -5094,14 +4826,42 @@
       }
     },
     {
-      "tick": 22403,
+      "tick": 12600,
+      "action": {
+        "type": "play_card",
+        "hand_index": 0,
+        "target": {
+          "buildings": [
+            514,
+            611
+          ]
+        }
+      }
+    },
+    {
+      "tick": 12600,
+      "action": {
+        "type": "play_card",
+        "hand_index": 0,
+        "target": {
+          "buildings": [
+            49,
+            419,
+            594,
+            627
+          ]
+        }
+      }
+    },
+    {
+      "tick": 12600,
       "action": {
         "type": "keep_cards",
         "hand_indices": []
       }
     },
     {
-      "tick": 22423,
+      "tick": 12620,
       "action": {
         "type": "start_wave"
       }
@@ -5114,7 +4874,7 @@
       "start_tick": 0,
       "end_tick": 35,
       "prep_hash": "c89b8c8a7407da2c",
-      "end_hash": "be9d1e99bb20e176"
+      "end_hash": "2413e69b65542575"
     },
     {
       "wave": 1,
@@ -5130,89 +4890,89 @@
       "start_tick": 2922,
       "end_tick": 3122,
       "prep_hash": "c89b8c8a7407da2c",
-      "end_hash": "592780f70df721eb"
+      "end_hash": "978602c3480771eb"
     },
     {
       "wave": 1,
       "result": "won",
       "start_tick": 3122,
-      "end_tick": 4693,
+      "end_tick": 6713,
       "prep_hash": "c89b8c8a7407da2c",
-      "end_hash": "cefd9e7fb272f5ee"
+      "end_hash": "c76e96c4d26cb4e8"
     },
     {
       "wave": 2,
       "result": "won",
-      "start_tick": 4693,
-      "end_tick": 4905,
-      "prep_hash": "03dd0f091f935d4a",
-      "end_hash": "0f9072e06c12c553"
+      "start_tick": 6713,
+      "end_tick": 6874,
+      "prep_hash": "10e1ff915ef0c5af",
+      "end_hash": "aa02876398c98631"
     },
     {
       "wave": 3,
       "result": "won",
-      "start_tick": 4905,
-      "end_tick": 5206,
-      "prep_hash": "ed5d326efe8603e8",
-      "end_hash": "de83fa62ae45798b"
+      "start_tick": 6874,
+      "end_tick": 7175,
+      "prep_hash": "297ff116962f711d",
+      "end_hash": "a4f625f6fc13889a"
     },
     {
       "wave": 4,
       "result": "won",
-      "start_tick": 5206,
-      "end_tick": 7114,
-      "prep_hash": "e69604bd6ca4a666",
-      "end_hash": "760d5f4ab1fe569e"
+      "start_tick": 7175,
+      "end_tick": 8392,
+      "prep_hash": "aad5decd2f8f5160",
+      "end_hash": "5d63659c7edb009c"
     },
     {
       "wave": 5,
       "result": "won",
-      "start_tick": 7114,
-      "end_tick": 11424,
-      "prep_hash": "f990019b5f644071",
-      "end_hash": "cbdcfb63914dda9c"
+      "start_tick": 8392,
+      "end_tick": 9577,
+      "prep_hash": "963beafdd290d065",
+      "end_hash": "adf7cc316dec6ee4"
     },
     {
       "wave": 5,
       "result": "won",
-      "start_tick": 11424,
-      "end_tick": 15734,
-      "prep_hash": "f990019b5f644071",
-      "end_hash": "cbdcfb63914dda9c"
+      "start_tick": 9577,
+      "end_tick": 10762,
+      "prep_hash": "963beafdd290d065",
+      "end_hash": "adf7cc316dec6ee4"
     },
     {
       "wave": 6,
       "result": "won",
-      "start_tick": 15734,
-      "end_tick": 16299,
-      "prep_hash": "119ac71b9fb6ef00",
-      "end_hash": "ac2e968e250c17e3"
+      "start_tick": 10762,
+      "end_tick": 11679,
+      "prep_hash": "7eb16431e102bc31",
+      "end_hash": "f71fd9479514ee09"
     },
     {
       "wave": 7,
       "result": "won",
-      "start_tick": 16299,
-      "end_tick": 22403,
-      "prep_hash": "41f23cf251f194e0",
-      "end_hash": "149e2140ca2db49a"
+      "start_tick": 11679,
+      "end_tick": 12600,
+      "prep_hash": "1c70030d4d5f54ad",
+      "end_hash": "d944a04fb9aae14c"
     },
     {
       "wave": 8,
       "result": "won",
-      "start_tick": 22403,
-      "end_tick": 25336,
-      "prep_hash": "7b69cf64779ca563",
-      "end_hash": "608c7390c51eed3d"
+      "start_tick": 12600,
+      "end_tick": 24080,
+      "prep_hash": "36fb3e4e10d7cae2",
+      "end_hash": "2fed445580cf816a"
     }
   ],
   "end": {
-    "tick": 25336,
+    "tick": 24080,
     "phase": "match_won",
     "wave": 8,
     "abandoned": false,
-    "hash": "f513fbec30081b95",
-    "prep_hash": "7b69cf64779ca563",
-    "attempt_start_tick": 22403,
+    "hash": "58f13618cb3491db",
+    "prep_hash": "36fb3e4e10d7cae2",
+    "attempt_start_tick": 12600,
     "waves_won": 8,
     "retries": 4,
     "restarts": 1,
@@ -5221,57 +4981,57 @@
         "wave": 1,
         "won": true,
         "start_civilians": 760,
-        "end_civilians": 616,
-        "saved": 0.8105263
+        "end_civilians": 597,
+        "saved": 0.78552634
       },
       {
         "wave": 2,
         "won": true,
-        "start_civilians": 974,
-        "end_civilians": 956,
-        "saved": 0.9815195
+        "start_civilians": 955,
+        "end_civilians": 945,
+        "saved": 0.9895288
       },
       {
         "wave": 3,
         "won": true,
-        "start_civilians": 1354,
-        "end_civilians": 1339,
-        "saved": 0.9889217
+        "start_civilians": 1343,
+        "end_civilians": 1329,
+        "saved": 0.98957556
       },
       {
         "wave": 4,
         "won": true,
-        "start_civilians": 1942,
-        "end_civilians": 1750,
-        "saved": 0.9011329
+        "start_civilians": 1932,
+        "end_civilians": 1889,
+        "saved": 0.97774327
       },
       {
         "wave": 5,
         "won": true,
-        "start_civilians": 2677,
-        "end_civilians": 2181,
-        "saved": 0.81471795
+        "start_civilians": 2816,
+        "end_civilians": 2693,
+        "saved": 0.956321
       },
       {
         "wave": 6,
         "won": true,
-        "start_civilians": 2992,
-        "end_civilians": 2962,
-        "saved": 0.98997325
+        "start_civilians": 3504,
+        "end_civilians": 3465,
+        "saved": 0.98886985
       },
       {
         "wave": 7,
         "won": true,
-        "start_civilians": 4391,
-        "end_civilians": 1824,
-        "saved": 0.41539514
+        "start_civilians": 4894,
+        "end_civilians": 4871,
+        "saved": 0.99530035
       },
       {
         "wave": 8,
         "won": true,
-        "start_civilians": 2795,
-        "end_civilians": 2516,
-        "saved": 0.9001789
+        "start_civilians": 5842,
+        "end_civilians": 2237,
+        "saved": 0.3829168
       }
     ]
   }

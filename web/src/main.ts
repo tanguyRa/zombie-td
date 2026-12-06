@@ -45,6 +45,7 @@ import {
   SLOTS,
   StaticLevel,
   Structure,
+  TOWER_STRIDE,
   Target,
   ToWorker,
   WaveAttempt,
@@ -172,6 +173,10 @@ function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const range = e?.type === "garrison" ? e.weapon.range_m : undefined;
   return `${BANDS[b.band]} building · ${range !== undefined ? `range ${(range * b.scale).toFixed(0)} m` : `garrison range ×${b.scale}`}`;
+}
+/** A held building's HP as the map shows it. */
+function hpText([hp, max]: [number, number]): string {
+  return hp > 0 ? `HP ${Math.ceil(hp)} / ${max}` : "overrun";
 }
 let fieldKind: "none" | "chase" | "flee" = "none";
 let fieldImage: HTMLCanvasElement | null = null;
@@ -355,7 +360,12 @@ const map = explore.map;
 const overlay = new MapboxOverlay({
   interleaved: false,
   layers: [],
-  getTooltip: ({ object, layer }) => (layer?.id === "buildings" && object ? bandText(object as Bld, sel?.card.target === "buildings" ? sel.card.card : undefined) : null),
+  getTooltip: ({ object, layer }) => {
+    if (layer?.id !== "buildings" || !object) return null;
+    const b = object as Bld;
+    const hp = placementData().hp.get(b.index);
+    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (hp ? ` · ${hpText(hp)}` : "");
+  },
 });
 map.addControl(overlay);
 
@@ -987,14 +997,16 @@ function updateInspect() {
   const { repairCost, refund } = inspected;
   $("inspect").dataset.structure = String(s.id);
   setText($("i-name"), `${name} (wave ${s.wave})`);
+  const hp = placementData().hp;
+  const garrisonHp = (bs: number[]) => bs.map((b) => (hp.has(b) ? hpText(hp.get(b)!) : "?")).join(", ");
   const what =
-    s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}`
+    s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}: ${garrisonHp(s.kind.buildings)}`
     : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
     : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
     : `${s.kind.length_m.toFixed(0)} m of fence`;
   setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
   const rep = $("i-repair") as HTMLButtonElement;
-  rep.hidden = s.kind.type !== "fence";
+  rep.hidden = s.kind.type === "quarantine";
   setText(rep, repairCost >= 0 ? `Repair (${repairCost} supply)` : "Repair (intact)");
   rep.disabled = !prep || repairCost < 0;
   const pull = $("i-pull") as HTMLButtonElement;
@@ -1107,6 +1119,12 @@ function gateColor(hp: number): [number, number, number, number] {
   return [Math.round(230 + 10 * t), Math.round(40 + 140 * t), 30, 255];
 }
 
+function garrisonColor([hp, max]: [number, number], alpha: number): [number, number, number, number] {
+  if (!(hp > 0)) return [110, 110, 110, alpha];
+  const t = Math.min(1, hp / max);
+  return [Math.round(220 - 190 * t), Math.round(60 + 110 * t), Math.round(50 + 40 * t), alpha];
+}
+
 function buildFieldImage(data: Int32Array, w: number, h: number): HTMLCanvasElement {
   const INF = Math.floor((2 ** 31 - 1) / 4); // sim-core field::INF = i32::MAX / 4
   const vals: number[] = [];
@@ -1207,6 +1225,8 @@ let pdCache: {
   f: F32 | null;
   s: Structure[] | null;
   garrisonData: Bld[];
+  /** Garrisoned buildings' [hp, max hp]. */
+  hp: Map<number, [number, number]>;
   towerData: (Pt & { r: number })[];
   unitData: Pt[];
   fenceData: FenceCell[];
@@ -1217,6 +1237,7 @@ let pdCache: {
   f: null,
   s: null,
   garrisonData: [],
+  hp: new Map(),
   towerData: [],
   unitData: [],
   fenceData: [],
@@ -1225,20 +1246,22 @@ let pdCache: {
 };
 function placementData() {
   if (pdCache.t !== towers || pdCache.s !== structures) {
-    const garrisoned = new Set<number>();
+    const hp = new Map<number, [number, number]>();
     const towerData: (Pt & { r: number })[] = [];
     const unitData: Pt[] = [];
-    for (let i = 0; i < towers.length; i += 5) {
+    for (let i = 0; i < towers.length; i += TOWER_STRIDE) {
       if (towers[i] >= 0) {
-        garrisoned.add(towers[i]);
-        towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
+        hp.set(towers[i], [towers[i + 5], towers[i + 6]]);
+        // An overrun garrison no longer fires: no range circle.
+        if (towers[i + 5] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
       } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers (-2) are agents
     }
     pdCache.t = towers;
     pdCache.s = structures;
+    pdCache.hp = hp;
     pdCache.towerData = towerData;
     pdCache.unitData = unitData;
-    pdCache.garrisonData = buildings.filter((b) => garrisoned.has(b.index));
+    pdCache.garrisonData = buildings.filter((b) => hp.has(b.index));
     // Quarantine zones: their junk cells (cell centres).
     const [w, c] = [level!.gridW, level!.cell];
     pdCache.junkData = structures.flatMap((s) =>
@@ -1261,7 +1284,7 @@ function placementData() {
 function garrisonable(): Bld[] {
   if (!status) return [];
   const taken = new Set<number>();
-  for (let i = 0; i < towers.length; i += 5) if (towers[i] >= 0) taken.add(towers[i]);
+  for (let i = 0; i < towers.length; i += TOWER_STRIDE) if (towers[i] >= 0) taken.add(towers[i]);
   return buildings.filter((b) => b.cells > 0 && b.wave <= status!.wave && !taken.has(b.index));
 }
 let validCache: { key: unknown[]; data: Bld[] } = { key: [], data: [] };
@@ -1329,7 +1352,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, towerData, unitData, fenceData, gateData, junkData } = placementData();
+  const { garrisonData, hp, towerData, unitData, fenceData, gateData, junkData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1387,9 +1410,11 @@ function renderLayers(pos: F32, col: U8) {
       getPolygon: (d: Bld) => d.polygon,
       filled: true,
       stroked: true,
-      getFillColor: [30, 170, 90, 110],
-      getLineColor: [20, 140, 70, 255],
+      // Green when intact, red as its HP drops, grey once overrun.
+      getFillColor: (d: Bld) => garrisonColor(hp.get(d.index)!, 110),
+      getLineColor: (d: Bld) => garrisonColor(hp.get(d.index)!, 255),
       lineWidthMinPixels: 2,
+      updateTriggers: { getFillColor: towers, getLineColor: towers },
     }),
     new ScatterplotLayer({
       ...g,
@@ -1703,7 +1728,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], hp: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

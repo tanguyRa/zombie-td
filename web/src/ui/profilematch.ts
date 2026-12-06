@@ -10,7 +10,7 @@
 // IndexedDB anyway), and a local replay costs what playing cost (seconds on
 // the Marais, minutes at 1.3 km). The server re-runs every record before it
 // pays (DECISIONS "Profile UI (T7b)").
-import type { MatchStatus, Structure, WaveResult } from "../protocol";
+import { TOWER_STRIDE, type MatchStatus, type Structure, type WaveResult } from "../protocol";
 import { placeFromGeocoder } from "../profile/place";
 import type { ProfileService } from "../profile/service";
 import type { LatLon, MatchClaim, MatchSummary, Tier } from "../profile/types";
@@ -102,7 +102,7 @@ export function mvpCard(towers: ArrayLike<number>, structures: Structure[]): str
   const cardOf = new Map<number, string>();
   for (const s of structures) if (s.kind.type === "garrison") for (const b of s.kind.buildings) cardOf.set(b, s.card);
   const kills = new Map<string, number>();
-  for (let i = 0; i + 4 < towers.length; i += 5) {
+  for (let i = 0; i + 4 < towers.length; i += TOWER_STRIDE) {
     const card = towers[i] >= 0 ? cardOf.get(towers[i]) : undefined;
     if (card) kills.set(card, (kills.get(card) ?? 0) + towers[i + 4]);
   }

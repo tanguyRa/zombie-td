@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { initSync, verify_level, WasmMatch } from "../src/wasm/pkg/sim_wasm.js";
 import { runScenario, type ScenarioApi } from "./scenario.ts";
 import type { Action, BotView } from "./bot.ts";
+import { TOWER_STRIDE } from "../src/protocol.ts";
 
 const root = new URL("../../", import.meta.url);
 const wasm = initSync({ module: readFileSync(new URL("web/src/wasm/pkg/sim_wasm_bg.wasm", root)) });
@@ -23,7 +24,7 @@ function api(m: WasmMatch): ScenarioApi {
       buildings.push({ index: i, x: info[8 * i], y: info[8 * i + 1], area: info[8 * i + 2], floors: info[8 * i + 3], cells: info[8 * i + 4], wave: info[8 * i + 5] });
     const t = m.towers();
     const towers = [];
-    for (let i = 0; i < t.length; i += 5) towers.push({ building: t[i], x: t[i + 1], y: t[i + 2] });
+    for (let i = 0; i < t.length; i += TOWER_STRIDE) towers.push({ building: t[i], x: t[i + 1], y: t[i + 2] });
     const rings = [];
     for (let w = 1; w <= st.waves; w++) rings.push(m.ring_radius_m(w));
     return { wave: st.wave, center: Array.from(m.center()) as [number, number], radius: st.radius_m, rings, hand: JSON.parse(m.hand_json()), buildings, towers, mulliganAvailable: st.mulligan_available };

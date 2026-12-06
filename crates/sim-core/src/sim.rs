@@ -144,6 +144,16 @@ pub struct Tower {
     pub speed_m_tick: f32,
     /// The soldier's agent slot. `NONE`: not a person (garrison, vehicle).
     pub agent: u32,
+    /// A match garrison's building HP: zombies at its doors break it down,
+    /// and at 0 the building is overrun (`Tower::overrun`). `max_hp` 0: the
+    /// tower can't be attacked (units, single-wave towers).
+    pub hp: f32,
+    pub max_hp: f32,
+    /// People inside (the garrison's crew); 0 once overrun.
+    pub crew: u32,
+    /// Cells next to the building (any kind): the open ones are where
+    /// zombies attack it and where its people come out.
+    pub doors: Vec<u32>,
 }
 
 /// A timed area attack (airstrike, napalm): `pulses_left` pulses of
@@ -206,14 +216,22 @@ impl Lure {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, agent: NONE }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, agent: NONE }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE }
     }
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
+    }
+    /// Its building was overrun: the card's effect has ended.
+    pub fn overrun(&self) -> bool {
+        self.max_hp > 0.0 && self.hp <= 0.0
+    }
+    /// Zombies attack it: a building with HP left and people inside.
+    pub fn attackable(&self) -> bool {
+        self.hp > 0.0
     }
 }
 
@@ -713,6 +731,35 @@ impl Sim {
             return Some(self.grid.building[c]);
         }
         self.grid.buildings.iter().position(|b| level::point_in_polygon(x, y, &b.polygon)).map(|b| b as u32)
+    }
+
+    /// Cells next to building `b` (8-neighbours of its cells) that are not
+    /// its own, in index order, whatever their kind now: `Tower::doors`.
+    pub fn building_doors(&self, b: u32) -> Vec<u32> {
+        let g = &self.grid;
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &[x, y] in &g.buildings[b as usize].polygon {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        // Two cells of slack: the polygon's cells and their neighbours.
+        let cx0 = ((x0 / g.cell).floor() - 2.0).max(1.0) as usize;
+        let cy0 = ((y0 / g.cell).floor() - 2.0).max(1.0) as usize;
+        let cx1 = (((x1 / g.cell).ceil() + 2.0).max(1.0) as usize).min(g.w - 2);
+        let cy1 = (((y1 / g.cell).ceil() + 2.0).max(1.0) as usize).min(g.h - 2);
+        let off = field::offsets(g.w);
+        let mut out = Vec::new();
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                let c = cy * g.w + cx;
+                if g.building[c] != b && off.iter().any(|&o| g.building[(c as isize + o) as usize] == b) {
+                    out.push(c as u32);
+                }
+            }
+        }
+        out
     }
 
     pub fn towers_left(&self) -> u32 {
@@ -1292,6 +1339,10 @@ impl Sim {
         let d = &mut self.chase_dial;
         d.seeds.clear();
         d.seeds.extend((0..self.n).filter(|&i| state[i] == CIVILIAN).map(|i| (grid.cell_of(x[i], y[i]) as u32, 0)));
+        // People inside a building draw zombies to its open doors too.
+        for t in self.towers.iter().filter(|t| t.attackable()) {
+            d.seeds.extend(t.doors.iter().filter(|&&c| grid.kind[c as usize] == WALK).map(|&c| (c, 0)));
+        }
         self.chase_src = JobGrid::Live;
         self.chase_version = self.grid.version;
         self.chase_breaks.clear();
@@ -1714,7 +1765,24 @@ impl Sim {
                             (DIR_UNIT[d][0] * speed, DIR_UNIT[d][1] * speed)
                         }
                     }
-                    None => (0.0, 0.0),
+                    None => {
+                        // At the bottom of the chase field: break down the
+                        // doors of a building with people inside next to it.
+                        let held = (0..8).find_map(|d| {
+                            let b = self.grid.building[(c as isize + off[d]) as usize];
+                            if b == NO_BUILDING {
+                                return None;
+                            }
+                            self.towers.iter().position(|t| t.building == b && t.attackable())
+                        });
+                        if let Some(t) = held {
+                            self.towers[t].hp -= dps_tick;
+                            if self.towers[t].hp <= 0.0 {
+                                self.overrun(t, c);
+                            }
+                        }
+                        (0.0, 0.0)
+                    }
                 },
             };
             let (vx, vy) = clamp_speed(keep * self.vx[i] + blend * dx, keep * self.vy[i] + blend * dy, speed);
@@ -1723,6 +1791,73 @@ impl Sim {
         }
         // A destroyed bait or a silent alarm leaves the map.
         self.lures.retain(|l| l.active(tick + 1));
+    }
+
+    /// Tower `t`'s building falls, breached from cell `breach`: the card's
+    /// effect ends (`Tower::overrun`), half of the people inside run out by
+    /// the open doors at least `overrun_breach_m` from the breach (any open
+    /// door if none is that far), and the other half come out infected,
+    /// turning after `overrun_turn_s`, spread evenly around the building.
+    /// Agents past the sim's capacity are not added.
+    fn overrun(&mut self, t: usize, breach: usize) {
+        let tw = &mut self.towers[t];
+        tw.hp = 0.0;
+        let crew = std::mem::take(&mut tw.crew);
+        let (cx, cy) = (tw.x, tw.y);
+        let g = &self.grid;
+        let mut doors: Vec<(f32, u32)> = tw
+            .doors
+            .iter()
+            .filter(|&&c| g.kind[c as usize] == WALK)
+            .map(|&c| {
+                // Order around the building: a pseudo-angle in [0, 4) (no trig).
+                let [x, y] = g.cell_center(c as usize);
+                let (dx, dy) = (x - cx, y - cy);
+                let p = dy / (dx.abs() + dy.abs()).max(1e-6);
+                (if dx < 0.0 { 2.0 - p } else if dy < 0.0 { 4.0 + p } else { p }, c)
+            })
+            .collect();
+        if doors.is_empty() {
+            return;
+        }
+        doors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        let [bx, by] = g.cell_center(breach);
+        let far2 = self.cfg.match_.overrun_breach_m * self.cfg.match_.overrun_breach_m;
+        let exits: Vec<u32> = doors
+            .iter()
+            .map(|d| d.1)
+            .filter(|&c| {
+                let [x, y] = g.cell_center(c as usize);
+                (x - bx) * (x - bx) + (y - by) * (y - by) >= far2
+            })
+            .collect();
+        let all: Vec<u32> = doors.iter().map(|d| d.1).collect();
+        let exits = if exits.is_empty() { all.clone() } else { exits };
+        let alive = crew / 2;
+        // +1: the Infected phase of this same tick decrements it once.
+        let turn = (self.cfg.ticks(self.cfg.match_.overrun_turn_s) + 1).min(u16::MAX as u32) as u16;
+        for (list, k, state) in [(&exits, alive, CIVILIAN), (&all, crew - alive, INFECTED)] {
+            for j in 0..k as usize {
+                let c = list[j * list.len() / k as usize] as usize;
+                if self.n == self.x.len() {
+                    return;
+                }
+                let a = self.n;
+                self.n += 1;
+                [self.x[a], self.y[a]] = self.grid.cell_center(c);
+                self.vx[a] = 0.0;
+                self.vy[a] = 0.0;
+                self.bite_cd[a] = 0;
+                self.state[a] = state;
+                if state == CIVILIAN {
+                    self.timer[a] = 0;
+                    self.stats.civilians += 1;
+                } else {
+                    self.timer[a] = turn;
+                    self.stats.infected += 1;
+                }
+            }
+        }
     }
 
     fn update_infected_and_dead(&mut self) {
@@ -1905,7 +2040,7 @@ impl Sim {
         let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
         let mut hits = Vec::new();
         for t in 0..self.towers.len() {
-            if self.tick < self.towers[t].active_from {
+            if self.tick < self.towers[t].active_from || self.towers[t].overrun() {
                 continue;
             }
             let a = self.towers[t].agent;

@@ -55,18 +55,17 @@ fn bot_clears_the_marais_on_seed_1() {
 #[test]
 fn bot_is_deterministic_and_its_record_verifies() {
     let level = marais();
-    // Seed 8 loses wave 2: retries exercise every building-choice variant.
-    // Its wave 2 outlasts 6,000 ticks since garrison ranges scale with the
-    // building's size band.
-    let (a, acts_a) = bot_match(&level, 8, 3, 12_000);
-    let (b, acts_b) = bot_match(&level, 8, 3, 12_000);
+    // Seed 7 loses wave 1, so the bot retries (seed 8 did until buildings
+    // had HP: its garrisons now draw the zombies in and it wins every wave).
+    let (a, acts_a) = bot_match(&level, 7, 3, 12_000);
+    let (b, acts_b) = bot_match(&level, 7, 3, 12_000);
     assert_eq!(acts_a, acts_b);
     assert_eq!(a.state_hash(), b.state_hash());
-    assert!(acts_a.iter().filter(|x| **x == Action::RetryWave).count() >= 1, "seed 8 needs retries");
+    assert!(acts_a.iter().filter(|x| **x == Action::RetryWave).count() >= 1, "seed 7 needs retries");
     let rec = RunRecord::from_match(&a);
     let logged: Vec<Action> = rec.actions.iter().map(|l| l.action.clone()).collect();
     assert_eq!(logged, acts_a);
-    let issued = ExpectedRun { seed: Some(8), deck: Some(CardDb::default_cards().starter_deck_ids()), population_multiplier: Some(a.setup().population_multiplier) };
+    let issued = ExpectedRun { seed: Some(7), deck: Some(CardDb::default_cards().starter_deck_ids()), population_multiplier: Some(a.setup().population_multiplier) };
     let sum = sim_core::record::replay_with(&rec, ReplayMap::Level(&level), Some(&issued), common::cfg(), CardDb::default_cards(), &sim_core::record::ReplayLimits::for_config(&common::cfg()), &mut |_| true).unwrap();
     assert_eq!(sum.final_hash, a.state_hash());
     replay(&rec, ReplayMap::Level(&level)).unwrap();

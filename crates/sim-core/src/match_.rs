@@ -123,8 +123,9 @@ pub enum Action {
     /// choice this wave, the first `hand_keep` cards of the hand stay; an
     /// empty list is a choice (keep nothing). The last choice counts.
     KeepCards { hand_indices: Vec<u32> },
-    /// Prep only: restore a fence structure to full hp (broken cells too)
-    /// for supply.
+    /// Prep only: restore a fence (broken cells too) or a garrison
+    /// (overrun buildings too, crew back inside) to full hp for supply.
+    /// `fence_id` is the structure's id (the name predates garrison repairs).
     Repair { fence_id: u32 },
     /// Prep only: remove a structure. One placed during this prep refunds
     /// its full cost and its card returns to the hand; older ones refund
@@ -192,9 +193,9 @@ pub enum ActionError {
     DuplicateIndex { hand_index: u32 },
     /// No structure with this id.
     NoSuchStructure { placement_id: u32 },
-    /// No fence structure with this id.
+    /// No fence or garrison structure with this id.
     NoSuchFence { fence_id: u32 },
-    /// The fence has no damage.
+    /// The structure has no damage.
     NothingToRepair { fence_id: u32 },
 }
 
@@ -226,7 +227,7 @@ impl std::fmt::Display for ActionError {
             ActionError::DuplicateIndex { .. } => write!(f, "the same card is listed twice"),
             ActionError::NoSuchStructure { .. } => write!(f, "that structure is gone"),
             ActionError::NoSuchFence { .. } => write!(f, "that fence is gone"),
-            ActionError::NothingToRepair { .. } => write!(f, "that fence is not damaged"),
+            ActionError::NothingToRepair { .. } => write!(f, "that structure is not damaged"),
         }
     }
 }
@@ -1333,8 +1334,12 @@ impl Match {
                 for &b in bs {
                     let info = &sim.grid.buildings[b as usize];
                     let [x, y] = info.centroid;
-                    let range_m = w.range_m * mc.building_band_scale[mc.building_band(info.area_m2)];
-                    sim.towers.push(Tower::garrison(b, x, y, Weapon { range_m, ..w }));
+                    let band = mc.building_band(info.area_m2);
+                    let range_m = w.range_m * mc.building_band_scale[band];
+                    let mut t = Tower::garrison(b, x, y, Weapon { range_m, ..w });
+                    (t.max_hp, t.hp, t.crew) = (mc.building_hp[band], mc.building_hp[band], mc.garrison_crew);
+                    t.doors = sim.building_doors(b);
+                    sim.towers.push(t);
                 }
                 structure = Some(StructureKind::Garrison { buildings: bs.clone() });
             }
@@ -1529,9 +1534,17 @@ impl Match {
         Ok(())
     }
 
-    /// (missing hp, total hp) of a fence structure's cells.
-    fn fence_damage(&self, st: &Structure) -> Option<(f32, f32)> {
-        let StructureKind::Fence { cells, cell_hp, .. } = &st.kind else { return None };
+    /// (missing hp, total hp) of a fence structure's cells or a garrison's
+    /// buildings.
+    fn structure_damage(&self, st: &Structure) -> Option<(f32, f32)> {
+        let (cells, cell_hp) = match &st.kind {
+            StructureKind::Fence { cells, cell_hp, .. } => (cells, cell_hp),
+            StructureKind::Garrison { buildings } => {
+                let ts = self.state.sim.towers.iter().filter(|t| !t.is_unit() && buildings.contains(&t.building));
+                return Some(ts.fold((0.0, 0.0), |(m, t0), t| (m + (t.max_hp - t.hp), t0 + t.max_hp)));
+            }
+            StructureKind::Quarantine { .. } => return None,
+        };
         let g = &self.state.sim.grid;
         let mut missing = 0.0f32;
         let mut total = 0.0f32;
@@ -1547,11 +1560,11 @@ impl Match {
         Some((missing, total))
     }
 
-    /// Supply cost of repairing fence `fence_id` now (`None`: not a fence or
-    /// not damaged).
+    /// Supply cost of repairing structure `fence_id` now (`None`: no such
+    /// fence or garrison, or not damaged).
     pub fn repair_cost(&self, fence_id: u32) -> Option<u32> {
         let st = self.state.cards.structures.iter().find(|s| s.id == fence_id)?;
-        let (missing, total) = self.fence_damage(st)?;
+        let (missing, total) = self.structure_damage(st)?;
         if missing <= 0.0 || total <= 0.0 {
             return None;
         }
@@ -1565,7 +1578,7 @@ impl Match {
         if st.wave == self.state.wave && self.state.phase == Phase::Prep {
             return Some(st.cost);
         }
-        let condition = match self.fence_damage(st) {
+        let condition = match self.structure_damage(st) {
             Some((missing, total)) if total > 0.0 => (total - missing) / total,
             Some(_) => 0.0,
             None => 1.0,
@@ -1574,7 +1587,7 @@ impl Match {
     }
 
     fn repair(&mut self, fence_id: u32) -> Result<(), ActionError> {
-        let Some(k) = self.state.cards.structures.iter().position(|s| s.id == fence_id && matches!(s.kind, StructureKind::Fence { .. })) else {
+        let Some(k) = self.state.cards.structures.iter().position(|s| s.id == fence_id) else {
             return Err(ActionError::NoSuchFence { fence_id });
         };
         let cost = self.repair_cost(fence_id).ok_or(ActionError::NothingToRepair { fence_id })?;
@@ -1582,19 +1595,29 @@ impl Match {
         if have < cost {
             return Err(ActionError::NotEnoughSupply { need: cost, have });
         }
-        let StructureKind::Fence { cells, cell_hp, gate, .. } = self.state.cards.structures[k].kind.clone() else { unreachable!() };
-        let kind = if gate { GATE } else { FENCE };
         let sim = &mut self.state.sim;
-        for &c in &cells {
-            let c = c as usize;
-            if sim.grid.kind[c] == WALK {
-                sim.grid.set_kind(c, kind);
+        match self.state.cards.structures[k].kind.clone() {
+            StructureKind::Fence { cells, cell_hp, gate, .. } => {
+                let kind = if gate { GATE } else { FENCE };
+                for &c in &cells {
+                    let c = c as usize;
+                    if sim.grid.kind[c] == WALK {
+                        sim.grid.set_kind(c, kind);
+                    }
+                    if sim.grid.kind[c] == kind {
+                        sim.grid.fence_hp[c] = cell_hp;
+                    }
+                }
+                sim.push_agents_off_blocked_cells();
             }
-            if sim.grid.kind[c] == kind {
-                sim.grid.fence_hp[c] = cell_hp;
+            StructureKind::Garrison { buildings } => {
+                for t in sim.towers.iter_mut().filter(|t| !t.is_unit() && buildings.contains(&t.building)) {
+                    t.hp = t.max_hp;
+                    t.crew = self.cfg.match_.garrison_crew;
+                }
             }
+            _ => unreachable!(),
         }
-        sim.push_agents_off_blocked_cells();
         self.state.cards.supply -= cost;
         Ok(())
     }
@@ -2299,6 +2322,13 @@ impl Match {
             if t.agent != NONE {
                 eat(&t.agent.to_le_bytes());
             }
+            eat(&t.hp.to_bits().to_le_bytes());
+            eat(&t.max_hp.to_bits().to_le_bytes());
+            eat(&t.crew.to_le_bytes());
+            eat(&(t.doors.len() as u32).to_le_bytes());
+            for c in &t.doors {
+                eat(&c.to_le_bytes());
+            }
             eat(&(t.path.len() as u32).to_le_bytes());
             for p in &t.path {
                 eat(&p[0].to_bits().to_le_bytes());
@@ -2512,6 +2542,10 @@ mod tests {
             ("spike strip", |m| m.state.sim.spikes.push(SpikeStrip { cells: vec![7], damage: 20, slow_ticks: 40 })),
             ("mine", |m| m.state.sim.mines.push(Mine { x: 1.0, y: 2.0, trigger_m: 1.5, radius_m: 8.0, damage: 150 })),
             ("lure", |m| m.state.sim.lures.push(Lure { x: 1.0, y: 2.0, radius_m: 80.0, hp: Some(300.0), until_tick: None })),
+            ("building hp", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().hp -= 0.5),
+            ("building max hp", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().max_hp += 1.0),
+            ("crew", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().crew += 1),
+            ("doors", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().doors.push(7)),
         ];
         for (name, edit) in edits {
             let mut m = running();

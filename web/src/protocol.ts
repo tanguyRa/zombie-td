@@ -122,13 +122,18 @@ export interface Pick {
   /** A structure at or within a few meters of the point (a fence cell, or
    *  a garrison on the clicked building), or -1. */
   structure: number;
-  /** Repair cost of that structure, or -1 if nothing to repair or not a fence. */
+  /** Repair cost of that structure, or -1 if nothing to repair. */
   repairCost: number;
   /** Pull-down refund of that structure, or -1. */
   refund: number;
   revealed: boolean;
   wave: number;
 }
+
+/** Numbers per shooter in `placements.towers` (`WasmMatch::towers`):
+ *  [building or -1 for a unit, x, y, range, kills, hp, max hp]. A garrison
+ *  whose max hp > 0 and hp is 0 was overrun. */
+export const TOWER_STRIDE = 7;
 
 export type Query =
   | { q: "pick"; x: number; y: number }
@@ -140,7 +145,7 @@ export type Query =
 export type QueryResult =
   | { q: "pick"; pick: Pick }
   | { q: "fence_length"; length: number | null; error: string | null }
-  /** -1: nothing to repair (or not a fence) / no refund. */
+  /** -1: nothing to repair / no refund. */
   | { q: "costs"; exists: boolean; repairCost: number; refund: number }
   | { q: "agents"; pts: number[]; states: number[] };
 
@@ -277,8 +282,8 @@ export type FromWorker =
   | { type: "status"; status: MatchStatus; perf: Perf }
   /** Hand, structures, results: after actions and phase changes. */
   | { type: "state"; hand: HandCard[]; structures: Structure[]; results: WaveResult[]; attempts: WaveAttempt[] }
-  /** Shooters [building or -1, x, y, range, kills], fence and gate cells [x,
-   *  y, hp share, gate 0/1], spike strip cells and mines not burst yet [x, y],
+  /** Shooters (`TOWER_STRIDE` numbers each), fence and gate cells [x, y, hp
+   *  share, gate 0/1], spike strip cells and mines not burst yet [x, y],
    *  lures [x, y, radius]. */
   | { type: "placements"; towers: Float32Array; fences: Float32Array; spikes: Float32Array; mines: Float32Array; lures: Float32Array }
   | { type: "action"; id: number; action: Action; error: ActionError | null }

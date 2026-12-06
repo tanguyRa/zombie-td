@@ -70,7 +70,11 @@
     "repair_cost_factor": 0.5,
     "pull_down_refund": 0.5,
     "building_band_area_m2": [100.0, 300.0, 1000.0],
-    "building_band_scale": [0.75, 1.0, 1.25, 1.5]
+    "building_band_scale": [0.75, 1.0, 1.25, 1.5],
+    "building_hp": [1500.0, 3000.0, 6000.0, 12000.0],
+    "garrison_crew": 4,
+    "overrun_turn_s": 3.0,
+    "overrun_breach_m": 6.0
   },
 
   "difficulty": {

@@ -124,10 +124,11 @@ pub struct MatchConfig {
     pub mulligan_cost: u32,
     /// Supply for each Surplus card discarded unplayed when a prep opens.
     pub surplus_supply: u32,
-    /// Repairing a fence costs `ceil(card cost × this × damaged share)`.
+    /// Repairing a fence or garrison costs `ceil(card cost × this × damaged
+    /// share)`.
     pub repair_cost_factor: f32,
     /// Pulling down a structure from an earlier wave refunds
-    /// `floor(card cost × this × condition)` (condition: fence hp left).
+    /// `floor(card cost × this × condition)` (condition: share of hp left).
     pub pull_down_refund: f32,
     /// Ground area (m²) where each size band after the first starts: a
     /// building is small below the first, then medium, large, landmark.
@@ -135,6 +136,18 @@ pub struct MatchConfig {
     /// What a building card on a building of each band (small, medium,
     /// large, landmark) scales its stat by (a garrison: its range).
     pub building_band_scale: Vec<f32>,
+    /// HP of a building holding a card, by size band (small, medium, large,
+    /// landmark). Zombies break its doors down at `zombie_fence_dps`; at 0
+    /// it is overrun.
+    pub building_hp: Vec<f32>,
+    /// People inside a garrisoned building (half run out alive when it is
+    /// overrun, the other half turn).
+    pub garrison_crew: u32,
+    /// Seconds between an overrun and its turned half coming out as zombies.
+    pub overrun_turn_s: f32,
+    /// The survivors of an overrun leave by doors at least this far from the
+    /// breach (meters), so not through the breached wall.
+    pub overrun_breach_m: f32,
 }
 
 impl MatchConfig {
@@ -176,6 +189,9 @@ impl MatchConfig {
         let (areas, scales) = (&self.building_band_area_m2, &self.building_band_scale);
         if areas.len() != 3 || scales.len() != 4 || areas.windows(2).any(|p| p[1] <= p[0]) || !(areas[0] > 0.0) || scales.iter().any(|s| !(*s > 0.0)) {
             return Err("match.building_band_area_m2 must be 3 increasing areas > 0 and building_band_scale 4 factors > 0".into());
+        }
+        if self.building_hp.len() != 4 || self.building_hp.iter().any(|h| !(*h > 0.0)) || !(self.overrun_turn_s >= 0.0) || !(self.overrun_breach_m >= 0.0) {
+            return Err("match.building_hp must be 4 values > 0, overrun_turn_s and overrun_breach_m >= 0".into());
         }
         if !self.runner_chance.iter().all(|p| (0.0..=1.0).contains(p)) {
             return Err("match.runner_chance must be in [0, 1]".into());

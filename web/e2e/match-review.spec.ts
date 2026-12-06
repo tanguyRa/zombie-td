@@ -3,6 +3,7 @@
 // pause carry-over, seed commits, unsettled requests, quick Keep clicks,
 // keyboard activation of hand cards and picks inside a garrisoned building.
 import type { Page } from "@playwright/test";
+import config from "../../config.default.json";
 import { expect, hook, hookWith, test } from "./offline";
 import { clickCard, clickSim, dragSim, openLevel, runTo, uiAction, openMenu, CORNERS, expectApart } from "./ui";
 
@@ -443,4 +444,21 @@ test("a click inside a garrisoned building inspects its garrison, not a fence ne
   const c = await cellPoint(page, fence.kind.cells[Math.floor(fence.kind.cells.length / 2)]);
   await clickSim(page, c[0], c[1]);
   await expect(page.locator("#inspect")).toHaveAttribute("data-structure", String(fence.id));
+});
+
+test("a garrisoned building shows its HP in the inspect panel, with a repair button", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  const b = await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 80)!);
+  expect(await hookWith(page, (h, k) => h.playCard(0, { buildings: [k] }), b.index)).toBeNull(); // Hunting rifles
+  // HP by size band, full at first.
+  const hp = config.match.building_hp[b.band];
+  expect(await hookWith(page, (h, k) => h.towers.find((t) => t.building === k), b.index)).toMatchObject({ hp, maxHp: hp });
+  const garrison = (await hook(page, (h) => h.structures)).find((s) => s.kind.type === "garrison")!;
+  const p = (await hookWith(page, (h, k) => h.buildingPoint(k), b.index))!;
+  await clickSim(page, p[0], p[1]);
+  await expect(page.locator("#inspect")).toHaveAttribute("data-structure", String(garrison.id));
+  await expect(page.locator("#i-info")).toHaveText(`1 building: HP ${hp} / ${hp}`);
+  await expect(page.locator("#i-repair")).toBeVisible();
+  await expect(page.locator("#i-repair")).toHaveText("Repair (intact)");
+  await expect(page.locator("#i-repair")).toBeDisabled();
 });

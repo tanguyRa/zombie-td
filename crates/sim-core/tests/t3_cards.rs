@@ -509,6 +509,149 @@ fn a_building_holds_one_card() {
     assert_eq!(m.sim().towers.len(), 1);
 }
 
+#[test]
+fn a_held_building_has_hp_by_band_and_a_crew() {
+    let mut m = mono("sniper_nest", 30);
+    let mc = m.config().match_.clone();
+    let mut by_band = [None; 4];
+    for b in free_buildings(&m, 10_000) {
+        by_band[m.building_band(b).unwrap()].get_or_insert(b);
+    }
+    for (band, b) in by_band.iter().enumerate() {
+        let b = b.unwrap();
+        let h = hand_index_of(&m, "sniper_nest");
+        m.apply(Action::PlayCard { hand_index: h, target: Target::Buildings(vec![b]) }).unwrap();
+        let t = m.sim().towers.iter().find(|t| t.building == b).unwrap();
+        assert_eq!((t.hp, t.max_hp, t.crew), (mc.building_hp[band], mc.building_hp[band], mc.garrison_crew), "band {band}");
+        // Its doors: every cell next to it that is not its own.
+        let g = &m.sim().grid;
+        let off = sim_core::field::offsets(g.w);
+        let mut want: Vec<u32> = (0..g.kind.len()).filter(|&c| g.building[c] != b && off.iter().any(|&o| g.building.get((c as isize + o) as usize) == Some(&b))).map(|c| c as u32).collect();
+        want.sort_unstable();
+        assert_eq!(t.doors, want);
+        assert!(t.doors.iter().any(|&c| g.kind[c as usize] == WALK));
+    }
+    assert_eq!(mc.building_hp, vec![1500.0, 3000.0, 6000.0, 12000.0]);
+    let mut bad = common::cfg();
+    bad.match_.building_hp = vec![1500.0, 3000.0, 6000.0];
+    assert!(bad.match_.validate(bad.wave8_radius_m).is_err());
+}
+
+/// A match where zombies stand still, never bite or seek, and take long to
+/// kill; buildings have 10 hp.
+fn siege_cfg() -> Config {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_seek_radius_m = 0.0;
+    cfg.zombie_hp = 60_000;
+    cfg.match_.building_hp = vec![10.0; 4];
+    cfg
+}
+
+#[test]
+fn zombies_overrun_a_garrisoned_building_and_repair_restores_it() {
+    let cfg = siege_cfg();
+    let mut m = match_with(cfg.clone(), vec!["machine_gun_nest".into(); 20], 31);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    let doors = m.sim().towers[0].doors.clone();
+    let open: Vec<usize> = doors.iter().map(|&c| c as usize).filter(|&c| m.sim().grid.kind[c] == WALK).collect();
+    let breach = open[0];
+    let at = m.sim().grid.cell_center(breach);
+    let z = one_frozen_zombie(&mut m, at);
+    // People inside draw zombies: every open door is a chase target.
+    assert!(open.iter().all(|&c| m.sim().chase[c] == 0));
+
+    // A zombie at a door breaks it down at its structure damage rate.
+    let per_tick = cfg.zombie_fence_dps / cfg.tick_hz as f32;
+    m.step();
+    assert_eq!(m.sim().towers[0].hp, 10.0 - per_tick);
+    assert!(m.sim().towers[0].shots > 0, "the garrison fires while it stands");
+    let n0 = m.sim().n;
+    let (civ0, inf0) = (m.sim().stats.civilians, m.sim().stats.infected);
+    let mut ticks = 1;
+    while !m.sim().towers[0].overrun() {
+        m.step();
+        ticks += 1;
+        assert!(ticks <= 20, "overrun after 10 hp at {per_tick} a tick");
+    }
+    assert_eq!(ticks, 20);
+    let t = &m.sim().towers[0];
+    assert_eq!((t.hp, t.crew), (0.0, 0));
+
+    // Half of the crew (4) runs out alive, away from the breach; the other
+    // half comes out infected, spread around the building.
+    let s = m.sim();
+    assert_eq!(s.n, n0 + 4);
+    assert_eq!((s.stats.civilians, s.stats.infected), (civ0 + 2, inf0 + 2));
+    let g = &s.grid;
+    let [bx, by] = g.cell_center(breach);
+    for a in n0..n0 + 4 {
+        let c = g.cell_of(s.x[a], s.y[a]);
+        assert!(doors.contains(&(c as u32)) && g.kind[c] == WALK, "agent {a} at a door");
+        let d2 = (s.x[a] - bx).powi(2) + (s.y[a] - by).powi(2);
+        if a < n0 + 2 {
+            assert_eq!(s.state[a], sim_core::sim::CIVILIAN);
+            assert!(d2 >= cfg.match_.overrun_breach_m.powi(2), "survivor {a} leaves away from the breach");
+        } else {
+            assert_eq!(s.state[a], INFECTED);
+        }
+    }
+    assert_ne!((s.x[n0 + 2], s.y[n0 + 2]), (s.x[n0 + 3], s.y[n0 + 3]), "spread, not stacked");
+
+    // The card's effect ends: no more shots, no more damage.
+    let shots = s.towers[0].shots;
+    let turn = cfg.ticks(cfg.match_.overrun_turn_s);
+    for _ in 0..turn - 1 {
+        m.step();
+    }
+    assert_eq!(m.sim().state[n0 + 2], INFECTED);
+    m.step();
+    assert_eq!((m.sim().state[n0 + 2], m.sim().state[n0 + 3]), (ZOMBIE, ZOMBIE), "turned after {turn} ticks");
+    assert_eq!(m.sim().towers[0].shots, shots);
+    assert_eq!(m.sim().towers[0].hp, 0.0);
+    assert_eq!(m.sim().state[z], ZOMBIE);
+    // Zombies no longer go for its doors.
+    for _ in 0..cfg.field_interval_ticks * 2 {
+        m.step();
+    }
+    assert!(open.iter().any(|&c| m.sim().chase[c] > 0));
+
+    // Next prep: the overrun building can be repaired like a fence.
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    let id = m.structures()[0].id;
+    let cost = (3.0 * cfg.match_.repair_cost_factor).ceil() as u32;
+    assert_eq!(m.repair_cost(id), Some(cost));
+    assert_eq!(m.pull_down_refund(id), Some(0), "nothing left standing");
+    let s0 = m.supply();
+    m.apply(Action::Repair { fence_id: id }).unwrap();
+    assert_eq!(m.supply(), s0 - cost);
+    let t = &m.sim().towers[0];
+    assert_eq!((t.hp, t.crew, t.overrun()), (10.0, cfg.match_.garrison_crew, false));
+    assert_eq!(m.repair_cost(id), None);
+    assert_eq!(m.apply(Action::Repair { fence_id: id }), Err(ActionError::NothingToRepair { fence_id: id }));
+}
+
+/// A lure outranks a held building: a zombie at its doors inside a lure's
+/// radius claws at the lure, not the building.
+#[test]
+fn a_lure_pulls_zombies_off_a_held_building() {
+    let mut m = match_with(siege_cfg(), vec!["machine_gun_nest".into(); 20], 31);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    let door = m.sim().towers[0].doors.iter().map(|&c| c as usize).find(|&c| m.sim().grid.kind[c] == WALK).unwrap();
+    let at = m.sim().grid.cell_center(door);
+    one_frozen_zombie(&mut m, at);
+    m.debug_sim_mut().lures.push(sim_core::sim::Lure { x: at[0], y: at[1], radius_m: 50.0, hp: Some(1e6), until_tick: None });
+    for _ in 0..10 {
+        m.step();
+    }
+    assert_eq!(m.sim().towers[0].hp, 10.0, "the building is untouched");
+    assert!(m.sim().lures[0].hp.unwrap() < 1e6, "the lure is clawed instead");
+}
+
 /// A single-wave sim with a few civilians and frozen, harmless zombies.
 fn frozen_sim() -> Sim {
     let mut cfg = common::cfg();
@@ -982,7 +1125,7 @@ fn repair_and_pull_down() {
     let garrison = m.structures()[1].clone();
     assert_eq!(m.repair_cost(fence.id), None, "intact");
     assert_eq!(m.apply(Action::Repair { fence_id: fence.id }), Err(ActionError::NothingToRepair { fence_id: fence.id }));
-    assert_eq!(m.apply(Action::Repair { fence_id: garrison.id }), Err(ActionError::NoSuchFence { fence_id: garrison.id }));
+    assert_eq!(m.apply(Action::Repair { fence_id: garrison.id }), Err(ActionError::NothingToRepair { fence_id: garrison.id }));
     assert_eq!(m.apply(Action::PullDown { placement_id: 999 }), Err(ActionError::NoSuchStructure { placement_id: 999 }));
 
     // Same prep: pulling down refunds everything and gives the card back.
@@ -1180,8 +1323,9 @@ fn scripted_match_with_the_starter_deck() {
     // sim coordinate, moved and the play diverges from wave 3. Was
     // [5, 5, 4, 3, 3, 3, 4, 3] before garrison ranges scaled with the
     // building's size band, then [5, 5, 5, 3, 4, 4, 3, 3] until runners
-    // (zombie types) from wave 3.
-    assert_eq!(played, vec![5, 5, 5, 3, 5, 3, 4, 3], "cards played per wave");
+    // (zombie types) from wave 3, then [5, 5, 5, 3, 5, 3, 4, 3] until
+    // buildings had HP and could be overrun.
+    assert_eq!(played, vec![5, 5, 5, 3, 4, 3, 3, 3], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }

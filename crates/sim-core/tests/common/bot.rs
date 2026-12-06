@@ -4,7 +4,7 @@
 //! actions. No trig (arcs rotate a unit vector by fixed 2° steps), so a
 //! regenerated record is bit-identical on every platform.
 use sim_core::cards::{CardKind, Effect, TargetKind};
-use sim_core::match_::{Action, Match, Phase, Target};
+use sim_core::match_::{Action, Match, Phase, StructureKind, Target};
 use sim_core::sim::ZOMBIE;
 
 pub fn steps(m: &mut Match, n: u32) {
@@ -147,10 +147,11 @@ pub fn run_wave(m: &mut Match, tactical: bool, cap: u32) -> Phase {
     m.phase()
 }
 
-/// Repair every damaged fence the supply allows.
+/// Repair every damaged fence the supply allows (not garrisons: the golden
+/// record's script then loses wave 7 for good).
 pub fn repair_fences(m: &mut Match) -> u32 {
     let mut n = 0;
-    let ids: Vec<u32> = m.structures().iter().map(|s| s.id).collect();
+    let ids: Vec<u32> = m.structures().iter().filter(|s| matches!(s.kind, StructureKind::Fence { .. })).map(|s| s.id).collect();
     for id in ids {
         if let Some(cost) = m.repair_cost(id) {
             if cost <= m.supply() && m.apply(Action::Repair { fence_id: id }).is_ok() {
