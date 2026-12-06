@@ -2035,3 +2035,190 @@ fn a_mine_blast_kills_a_soldier_without_counting_it_as_a_civilian() {
     m.step();
     assert_eq!(m.sim().towers.last().unwrap().shots, 0, "a dead soldier's unit never fires");
 }
+
+// ------------------------------------------------------------------ lures
+
+/// Seek and bite off: zombies never steer to or bite civilians, so only the
+/// chase field and lures move them.
+fn lure_cfg() -> Config {
+    let mut cfg = common::cfg();
+    cfg.zombie_seek_radius_m = 0.0;
+    cfg.bite_radius_m = 0.0;
+    cfg
+}
+
+/// Two open points `cells` cells apart on one straight run of open ground
+/// (same grid row) near the centre: (lure point, zombie start).
+fn open_run(m: &Match, cells: usize) -> ([f32; 2], [f32; 2]) {
+    let g = &m.sim().grid;
+    let [cx, cy] = m.center();
+    let c0 = g.cell_of(cx, cy);
+    let c = (0..g.kind.len())
+        .map(|k| if k % 2 == 0 { c0 + k / 2 } else { c0 - k / 2 - 1 })
+        .find(|&c| c % g.w + cells < g.w && (c..=c + cells).all(|k| g.kind[k] == WALK))
+        .expect("a straight run of open ground");
+    (g.cell_center(c), g.cell_center(c + cells))
+}
+
+fn dist(m: &Match, i: usize, p: [f32; 2]) -> f32 {
+    ((m.sim().x[i] - p[0]).powi(2) + (m.sim().y[i] - p[1]).powi(2)).sqrt()
+}
+
+/// One zombie at `p` once the wave runs (outbreak cleared).
+fn lone_zombie(m: &mut Match, p: [f32; 2]) -> usize {
+    m.apply(Action::StartWave).unwrap();
+    clear_outbreak(m);
+    let sim = m.debug_sim_mut();
+    let i = (0..sim.n).find(|&i| sim.state[i] == sim_core::sim::CIVILIAN).unwrap();
+    sim.force_zombie(i, p[0], p[1]);
+    i
+}
+
+#[test]
+fn cards_json_has_the_lures() {
+    let db = CardDb::default_cards();
+    let bait = db.get("bait").unwrap();
+    assert_eq!((bait.rarity, bait.kind, bait.cost), (Rarity::Common, CardKind::Lure, 1));
+    assert_eq!(bait.effect, Effect::Lure { radius_m: 80.0, hp: 300.0, duration_s: 0.0 });
+    assert_eq!(bait.effect.target_kind(), TargetKind::Point);
+    let alarm = db.get("car_alarm").unwrap();
+    assert_eq!((alarm.rarity, alarm.kind, alarm.cost), (Rarity::Common, CardKind::Tactical, 1));
+    assert_eq!(alarm.effect, Effect::Lure { radius_m: 100.0, hp: 0.0, duration_s: 10.0 });
+    // A lure with neither HP nor a duration would never stop: refused.
+    let bad = sim_core::cards::DEFAULT_CARDS_JSON.replace("\"radius_m\": 80.0, \"hp\": 300.0", "\"radius_m\": 80.0");
+    assert!(CardDb::from_json(&bad).unwrap_err().contains("bait"));
+}
+
+#[test]
+fn bait_pulls_zombies_until_they_destroy_it() {
+    let cfg = lure_cfg();
+    let mut m = match_with(cfg.clone(), vec!["bait".into(); 20], 60);
+    let (bait, start) = open_run(&m, 15);
+    // Bait is a prep card; car alarms are not in this deck.
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }).unwrap();
+    assert_eq!(m.sim().lures.len(), 1);
+    assert_eq!((m.sim().lures[0].x, m.sim().lures[0].y, m.sim().lures[0].radius_m, m.sim().lures[0].hp), (bait[0], bait[1], 80.0, Some(300.0)));
+    let z = lone_zombie(&mut m, start);
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }), Err(ActionError::CardWrongPhase { card: "bait".into(), kind: CardKind::Lure, phase: Phase::Running }));
+    // 30 m at 7.5 m/s: there in about 4 s, then it claws at the bait.
+    for _ in 0..120 {
+        m.step();
+    }
+    assert!(dist(&m, z, bait) <= cfg.lure_reach_m, "at the bait: {}", dist(&m, z, bait));
+    let hp = m.sim().lures[0].hp.unwrap();
+    assert!(hp < 300.0, "{hp}");
+    // 300 HP at 10 HP/s: gone within 30 s of arriving, and then no pull.
+    let mut ticks = 0;
+    while !m.sim().lures.is_empty() {
+        m.step();
+        ticks += 1;
+        assert!(ticks <= 600, "the bait outlives 30 s of clawing");
+    }
+    assert_eq!(m.phase(), Phase::Running);
+
+    // Without the bait the same zombie follows the chase route elsewhere.
+    let mut n = match_with(cfg, vec!["bait".into(); 20], 60);
+    let z = lone_zombie(&mut n, start);
+    for _ in 0..120 {
+        n.step();
+    }
+    assert!(dist(&n, z, bait) > 10.0, "no bait, no pull: {}", dist(&n, z, bait));
+}
+
+#[test]
+fn bait_only_pulls_zombies_within_its_radius_and_outlasts_the_wave() {
+    let mut m = match_with(lure_cfg(), vec!["bait".into(); 20], 61);
+    let (bait, _) = open_run(&m, 1);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }).unwrap();
+    // Point the zombie at the same place with and without the bait: beyond
+    // 80 m it moves the same way.
+    let g = &m.sim().grid;
+    let c = g.cell_of(bait[0] + 85.0, bait[1]);
+    let far = g.cell_center((c..).find(|&c| g.kind[c] == WALK).unwrap());
+    let z = lone_zombie(&mut m, far);
+    let mut n = match_with(lure_cfg(), vec!["bait".into(); 20], 61);
+    let zn = lone_zombie(&mut n, far);
+    assert_eq!(z, zn);
+    for _ in 0..3 {
+        m.step();
+        n.step();
+    }
+    assert_eq!((m.sim().x[z], m.sim().y[z]), (n.sim().x[z], n.sim().y[z]));
+    // An untouched bait stays for the next wave.
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.sim().lures.len(), 1);
+}
+
+#[test]
+fn car_alarm_pulls_for_ten_seconds() {
+    let cfg = lure_cfg();
+    let mut m = match_with(cfg.clone(), vec!["car_alarm".into(); 20], 62);
+    let (alarm, start) = open_run(&m, 15);
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(alarm) }), Err(ActionError::CardWrongPhase { card: "car_alarm".into(), kind: CardKind::Tactical, phase: Phase::Prep }));
+    let z = lone_zombie(&mut m, start);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(alarm) }).unwrap();
+    assert_eq!(m.sim().lures[0].hp, None);
+    for _ in 0..199 {
+        m.step();
+    }
+    assert_eq!(m.sim().lures.len(), 1, "still ringing after 199 ticks");
+    assert!(dist(&m, z, alarm) <= cfg.lure_reach_m, "at the alarm: {}", dist(&m, z, alarm));
+    m.step();
+    assert!(m.sim().lures.is_empty(), "silent after 10 s (200 ticks)");
+    // Outside the revealed area is refused; alarms end with the wave.
+    let far = m.radius_m() + 30.0;
+    let [cx, cy] = m.center();
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx + far, cy]) }), Err(ActionError::OutsideRevealed));
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(alarm) }).unwrap();
+    clear_outbreak(&mut m);
+    m.step();
+    m.apply(Action::NextWave).unwrap();
+    assert!(m.sim().lures.is_empty());
+}
+
+#[test]
+fn a_lured_zombie_still_bites_civilians_in_reach() {
+    let mut m = match_with(common::cfg(), vec!["bait".into(); 20], 63);
+    let (bait, _) = open_run(&m, 1);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }).unwrap();
+    m.apply(Action::StartWave).unwrap();
+    clear_outbreak(&mut m);
+    let sim = m.debug_sim_mut();
+    let civ: Vec<usize> = (0..sim.n).filter(|&i| sim.state[i] == sim_core::sim::CIVILIAN).take(2).collect();
+    let (z, c) = (civ[0], civ[1]);
+    sim.x[c] = bait[0] + 20.0;
+    sim.y[c] = bait[1];
+    sim.force_zombie(z, bait[0] + 20.0, bait[1]);
+    m.step();
+    assert_eq!(m.sim().state[c], INFECTED);
+}
+
+#[test]
+fn lures_are_in_the_state_hash() {
+    let with_bait = |dx: f32| {
+        let mut m = match_with(lure_cfg(), vec!["bait".into(); 20], 64);
+        let (bait, _) = open_run(&m, 2);
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([bait[0] + dx, bait[1]]) }).unwrap();
+        m.state_hash()
+    };
+    assert_eq!(with_bait(0.0), with_bait(0.0));
+    assert_ne!(with_bait(0.0), with_bait(2.0));
+}
+
+#[test]
+fn a_lure_played_on_water_or_a_gate_lands_on_open_ground() {
+    let mut m = match_with(lure_cfg(), vec!["bait".into(); 20], 65);
+    let (p, q) = open_run(&m, 4);
+    for (point, kind) in [(p, sim_core::grid::WATER), (q, GATE)] {
+        let c = m.sim().grid.cell_of(point[0], point[1]);
+        m.debug_sim_mut().grid.set_kind(c, kind);
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(point) }).unwrap();
+        let l = m.sim().lures.last().unwrap();
+        let lc = m.sim().grid.cell_of(l.x, l.y);
+        assert_ne!(lc, c);
+        assert_eq!(m.sim().grid.kind[lc], WALK, "zombies can reach it");
+    }
+}

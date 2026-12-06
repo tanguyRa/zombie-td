@@ -54,7 +54,7 @@ fn no_debug_names_or_hidden_indices() {
     all.push(twice);
     for p in phases {
         all.push(ActionError::WrongPhase { action: "start_wave".into(), phase: p });
-        for k in [CardKind::Fortification, CardKind::Armament, CardKind::Tactical, CardKind::Trap] {
+        for k in [CardKind::Fortification, CardKind::Armament, CardKind::Tactical, CardKind::Trap, CardKind::Lure] {
             all.push(ActionError::CardWrongPhase { card: "x".into(), kind: k, phase: p });
         }
     }

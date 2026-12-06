@@ -183,6 +183,26 @@ pub struct Mine {
     pub damage: u16,
 }
 
+/// A point zombies head for (bait, car alarm): every zombie within
+/// `radius_m` that has no civilian to steer to walks straight at it, and
+/// within `Config::lure_reach_m` claws at it. `hp`: HP left (None: can't be
+/// destroyed); `until_tick`: sim tick it stops at (None: no time limit).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lure {
+    pub x: f32,
+    pub y: f32,
+    pub radius_m: f32,
+    pub hp: Option<f32>,
+    pub until_tick: Option<u32>,
+}
+
+impl Lure {
+    /// Still pulling at sim tick `tick`.
+    pub fn active(&self, tick: u32) -> bool {
+        self.hp.is_none_or(|h| h > 0.0) && self.until_tick.is_none_or(|t| tick < t)
+    }
+}
+
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
@@ -378,6 +398,8 @@ pub struct Sim {
     /// Traps on the map (match trap cards); they last the whole match.
     pub spikes: Vec<SpikeStrip>,
     pub mines: Vec<Mine>,
+    /// Active lures (match lure cards), in play order.
+    pub lures: Vec<Lure>,
     pub placements: Vec<Placement>,
     pub fence_used_m: f32,
     /// Civilians spawned per building (index = building index).
@@ -529,6 +551,7 @@ impl Sim {
             effects: Vec::new(),
             spikes: Vec::new(),
             mines: Vec::new(),
+            lures: Vec::new(),
             placements: Vec::new(),
             fence_used_m: 0.0,
             spawn_counts: Vec::new(),
@@ -1601,6 +1624,8 @@ impl Sim {
         let bite_r = self.cfg.bite_radius_m;
         let seek_r = self.cfg.zombie_seek_radius_m.max(bite_r);
         let dps_tick = self.cfg.zombie_fence_dps * self.cfg.dt();
+        let tick = self.tick;
+        let reach2 = self.cfg.lure_reach_m * self.cfg.lure_reach_m;
         for i in 0..self.n {
             if self.state[i] != ZOMBIE {
                 continue;
@@ -1645,6 +1670,29 @@ impl Sim {
                     desired = Some(((self.x[j] - x) * inv, (self.y[j] - y) * inv));
                 }
             }
+            // Otherwise the nearest active lure that covers it pulls it in
+            // a straight line; within reach it stops and claws at it.
+            if desired.is_none() {
+                let mut best: Option<(usize, f32)> = None;
+                for (k, l) in self.lures.iter().enumerate() {
+                    let d2 = (l.x - x) * (l.x - x) + (l.y - y) * (l.y - y);
+                    if l.active(tick) && d2 <= l.radius_m * l.radius_m && best.is_none_or(|(_, b)| d2 < b) {
+                        best = Some((k, d2));
+                    }
+                }
+                if let Some((k, d2)) = best {
+                    let l = &mut self.lures[k];
+                    if d2 <= reach2 {
+                        if let Some(hp) = &mut l.hp {
+                            *hp -= dps_tick;
+                        }
+                        desired = Some((0.0, 0.0));
+                    } else {
+                        let inv = speed / d2.sqrt();
+                        desired = Some(((l.x - x) * inv, (l.y - y) * inv));
+                    }
+                }
+            }
             let (dx, dy) = match desired {
                 Some(v) => v,
                 None => match field::downhill_masked(self.grid.step_chase[c], &self.chase, c, &off) {
@@ -1667,6 +1715,8 @@ impl Sim {
             self.vx[i] = vx;
             self.vy[i] = vy;
         }
+        // A destroyed bait or a silent alarm leaves the map.
+        self.lures.retain(|l| l.active(tick + 1));
     }
 
     fn update_infected_and_dead(&mut self) {

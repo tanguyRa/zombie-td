@@ -2,7 +2,7 @@
 
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
 holds what is implemented today (fences, garrisons, strikes, units,
-traps). Match rules (deck size, hand, supply, phases) live in `docs/GAMEPLAY.md`.
+traps, lures). Match rules (deck size, hand, supply, phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
 

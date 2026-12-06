@@ -124,6 +124,16 @@
       "text": "During a wave: an armored car with a heavy machine gun drives along a route after 5 s.",
       "line": "Drives a route, firing as it goes.",
       "effect": { "type": "unit", "delay_s": 5.0, "scatter_m": 0.0, "follows_path": true, "speed_m_s": 5.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 8.0 } }
+    },
+    {
+      "id": "bait", "name": "Bait", "rarity": "common", "kind": "lure", "cost": 1,
+      "text": "A lure zombies within 80 m head for, until they destroy it (300 HP).",
+      "effect": { "type": "lure", "radius_m": 80.0, "hp": 300.0 }
+    },
+    {
+      "id": "car_alarm", "name": "Car alarm", "rarity": "common", "kind": "tactical", "cost": 1,
+      "text": "During a wave: zombies within 100 m head for a point for 10 s.",
+      "effect": { "type": "lure", "radius_m": 100.0, "duration_s": 10.0 }
     }
   ]
 }

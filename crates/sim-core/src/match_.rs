@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
-use crate::sim::{AreaEffect, Clock, GamePhase, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
+use crate::sim::{AreaEffect, Clock, GamePhase, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
 /// Waves in a match.
 pub const WAVES: u8 = 8;
@@ -1389,6 +1389,25 @@ impl Match {
                     self.state.sim.mines.push(Mine { x, y, trigger_m: *trigger_m, radius_m: *radius_m, damage: *damage });
                 }
             }
+            (Effect::Lure { radius_m, hp, duration_s }, Target::Point([x, y])) => {
+                if !self.point_revealed(*x, *y) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                // On open ground, where zombies can reach it.
+                let sim = &mut self.state.sim;
+                let c = sim.grid.cell_of(*x, *y);
+                let [x, y] = if sim.grid.kind[c] == WALK {
+                    [*x, *y]
+                } else {
+                    match sim.nearest_walkable(c) {
+                        Some(t) => sim.grid.cell_center(t),
+                        None => return Err(ActionError::Placement { reason: "no open ground near this point".into() }),
+                    }
+                };
+                let hp = (*hp > 0.0).then_some(*hp);
+                let until_tick = (*duration_s > 0.0).then(|| sim.tick + self.cfg.ticks(*duration_s));
+                sim.lures.push(Lure { x, y, radius_m: *radius_m, hp, until_tick });
+            }
             _ => return Err(ActionError::WrongTarget { card: def.id.clone(), expected }),
         }
         let cs = &mut self.state.cards;
@@ -1728,6 +1747,8 @@ impl Match {
         }
         sim.towers.retain(|t| !t.is_unit());
         sim.effects.clear();
+        // Car alarms too; a bait stays until zombies destroy it.
+        sim.lures.retain(|l| l.until_tick.is_none());
         sim.rng = Pcg32::new(self.setup.seed, streams::stream(streams::PREP_WANDER, k));
         sim.spawn_x.clone_from(&sim.x);
         sim.spawn_y.clone_from(&sim.y);
@@ -2302,6 +2323,17 @@ impl Match {
                     eat(&v.to_bits().to_le_bytes());
                 }
                 eat(&m.damage.to_le_bytes());
+            }
+        }
+        // Lures after a marker byte, only when there are some (runs
+        // without a lure keep their hashes).
+        if !sim.lures.is_empty() {
+            eat(&[7]);
+            for l in &sim.lures {
+                for v in [l.x, l.y, l.radius_m, l.hp.unwrap_or(-1.0)] {
+                    eat(&v.to_bits().to_le_bytes());
+                }
+                eat(&l.until_tick.unwrap_or(u32::MAX).to_le_bytes());
             }
         }
         // Cards: supply, hand, deck, discard, RNG positions, structures.

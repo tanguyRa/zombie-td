@@ -13,6 +13,7 @@ export const ICONS: Record<string, string> = {
   armament: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   tactical: '<path d="M12 21s-6-5.7-6-10.5a6 6 0 0 1 12 0C18 15.3 12 21 12 21z"/><path d="M12 7.5v6M9 10.5h6"/>',
   trap: '<path d="M3 20h18"/><path d="M5 20 8 13l3 7M10 20l3-7 3 7M15 20l3-7 3 7" opacity=".6"/><circle cx="12" cy="7" r="3"/><path d="M12 2v2M8 4l1.2 1.2M16 4l-1.2 1.2"/>',
+  lure: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4M12 2v2"/>',
   rarity: '<path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 4l3 16 3-16" opacity=".6"/>',
   // Stat keywords.
   length: '<path d="m3 15 12-12 6 6L9 21z"/><path d="m7 11 2 2M10 8l2 2M13 5l2 2M5.5 14.5l1 1"/>',
@@ -28,6 +29,8 @@ export const ICONS: Record<string, string> = {
   area: '<circle cx="12" cy="12" r="9" stroke-dasharray="3 2.4"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 12h9"/>',
   burn: '<path d="M12 22c4 0 7-2.8 7-6.8 0-4.2-3.3-6-4-10.2-2.2 1.5-3.4 3.6-3.3 6-1.4-1-2-2.4-2.2-3.8C7.2 9 5 11.7 5 15.2 5 19.2 8 22 12 22z"/><path d="M12 22c-1.7 0-3-1.2-3-3 0-2 2-3 2.5-5 1.5 1.3 3.5 2.6 3.5 5 0 1.8-1.3 3-3 3z"/>',
   scatter: '<circle cx="12" cy="12" r="2"/><circle cx="5" cy="6" r="1" fill="currentColor"/><circle cx="19" cy="7" r="1" fill="currentColor"/><circle cx="6" cy="18" r="1" fill="currentColor"/><circle cx="18" cy="18" r="1" fill="currentColor"/><path d="M12 3v3M12 18v3" stroke-dasharray="1.5 1.5"/>',
+  pull: '<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M3 3l5 5M21 3l-5 5M3 21l5-5M21 21l-5-5"/><path d="M8 4.5V8H4.5M16 4.5V8h3.5M8 19.5V16H4.5M16 19.5V16h3.5"/>',
+  duration: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M10 2h4"/>',
   route: '<circle cx="5" cy="19" r="2"/><path d="M7 19h6a3.5 3.5 0 0 0 0-7h-2a3.5 3.5 0 0 1 0-7h7"/><path d="m16 2 3 3-3 3"/>',
 };
 

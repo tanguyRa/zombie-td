@@ -97,6 +97,7 @@ export interface TestHookDeps {
   results(): WaveResult[];
   attempts(): WaveAttempt[];
   towers(): Float32Array<ArrayBufferLike>;
+  lures(): Float32Array<ArrayBufferLike>;
   level(): StaticLevel | null;
   placeName(): string | null;
   buildings(): (HookBuilding & { polygon: number[][] })[];
@@ -144,6 +145,8 @@ export interface TestHook {
   readonly attempts: WaveAttempt[];
   /** Shooters: building (or -1 for a vehicle, -2 for a soldier), position, range, kills. */
   readonly towers: { building: number; x: number; y: number; range: number; kills: number }[];
+  /** Active lures (bait, car alarms): position and pull radius. */
+  readonly lures: { x: number; y: number; radius: number }[];
   readonly buildings: HookBuilding[];
   readonly level: { place: string | null; buildings: number; center: [number, number]; rings: number[]; cell: number; gridW: number } | null;
   readonly presets: string[];
@@ -276,6 +279,12 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
       const t = d.towers();
       const out = [];
       for (let i = 0; i < t.length; i += 5) out.push({ building: t[i], x: t[i + 1], y: t[i + 2], range: t[i + 3], kills: t[i + 4] });
+      return out;
+    },
+    get lures() {
+      const l = d.lures();
+      const out = [];
+      for (let i = 0; i < l.length; i += 3) out.push({ x: l[i], y: l[i + 1], radius: l[i + 2] });
       return out;
     },
     get buildings() {

@@ -31,7 +31,7 @@ impl std::fmt::Display for Rarity {
     }
 }
 
-/// When a card can be played: fortifications, armaments and traps in prep,
+/// When a card can be played: fortifications, armaments, traps and lures in prep,
 /// tactical cards while the wave runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +40,7 @@ pub enum CardKind {
     Armament,
     Tactical,
     Trap,
+    Lure,
 }
 
 impl std::fmt::Display for CardKind {
@@ -49,6 +50,7 @@ impl std::fmt::Display for CardKind {
             CardKind::Armament => "armament",
             CardKind::Tactical => "tactical",
             CardKind::Trap => "trap",
+            CardKind::Lure => "lure",
         })
     }
 }
@@ -105,7 +107,7 @@ impl WeaponDef {
 }
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
-/// `garrison`, `unit`, `strike`, `spikes`, `mines`.
+/// `garrison`, `unit`, `strike`, `spikes`, `mines`, `lure`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -146,6 +148,16 @@ pub enum Effect {
     /// once, when a zombie comes within `trigger_m`: `damage` to every
     /// zombie within `radius_m`, and civilians there die.
     Mines { mines: u32, scatter_m: f32, trigger_m: f32, radius_m: f32, damage: u16 },
+    /// A point every zombie within `radius_m` heads for: until zombies
+    /// destroy its `hp` (bait), or for `duration_s` (car alarm). 0: no HP
+    /// (can't be destroyed) / no time limit. A timed lure is tactical.
+    Lure {
+        radius_m: f32,
+        #[serde(default)]
+        hp: f32,
+        #[serde(default)]
+        duration_s: f32,
+    },
 }
 
 impl Effect {
@@ -155,7 +167,7 @@ impl Effect {
             Effect::Gate { .. } => TargetKind::Points,
             Effect::Garrison { .. } => TargetKind::Buildings,
             Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } => TargetKind::Point,
+            Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
         }
     }
     /// The card kind this effect belongs to.
@@ -165,6 +177,8 @@ impl Effect {
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
             Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
+            Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
+            Effect::Lure { .. } => CardKind::Lure,
         }
     }
 }
@@ -303,6 +317,7 @@ impl CardDb {
                 Effect::Strike { delay_s, radius_m, pulses, interval_s, .. } => *delay_s >= 0.0 && *radius_m > 0.0 && *pulses > 0 && *interval_s > 0.0,
                 Effect::Spikes { length_m, slow_s, .. } => *length_m > 0.0 && *slow_s >= 0.0,
                 Effect::Mines { mines, scatter_m, trigger_m, radius_m, .. } => *mines > 0 && *scatter_m >= 0.0 && *trigger_m > 0.0 && *radius_m > 0.0,
+                Effect::Lure { radius_m, hp, duration_s } => *radius_m > 0.0 && *hp >= 0.0 && *duration_s >= 0.0 && (*hp > 0.0 || *duration_s > 0.0),
             };
             if !ok {
                 return Err(format!("cards: {} has invalid effect numbers", c.id));

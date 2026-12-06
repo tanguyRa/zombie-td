@@ -198,6 +198,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 .hcard.armament { --kc: #a9bb5c; }
 .hcard.tactical { --kc: #ea6a43; }
 .hcard.trap { --kc: #c9a04a; }
+.hcard.lure { --kc: #e0b23c; }
 .hcard.rarity-uncommon { --rc: #3cc8b4; }
 .hcard.rarity-rare { --rc: #4aa3ff; }
 .hcard.rarity-legendary { --rc: #f08a24; }

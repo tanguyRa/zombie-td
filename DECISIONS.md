@@ -3159,3 +3159,72 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `web/node_modules/.cache` once and sets that flag in Juggler; the shared
   Playwright cache stays untouched. A Juggler change after an upgrade fails
   loudly rather than silently testing slow again.
+
+## Lures (Bait, Car alarm)
+
+- **Cards** (`docs/CARDS.md`, "Lure zombies"): Bait (common, 1, prep,
+  80 m, 300 HP) and Car alarm (common, 1, wave, 100 m, 10 s). One effect,
+  `lure {radius_m, hp, duration_s}` (0 = no HP / no time limit; one of
+  them must be set, or the lure would never stop). Neither is in the
+  starter deck.
+- **A new card kind, `lure`**, played in prep, for Bait: it is neither a
+  fortification (drawn as a line) nor an armament (on a building). A lure
+  with a duration is tactical (Car alarm: "a short pull during the wave",
+  `docs/CARDS.md`), so `Effect::kind` gives `tactical` for a timed lure
+  and `lure` otherwise.
+- **The sim owns the lures** (`Sim::lures`, `sim::Lure`), not the card
+  structures: a lure is not a structure, so it can't be pulled down or
+  repaired. A point off open ground moves to the nearest open cell's
+  centre (like a paratrooper's landing), where zombies can reach it.
+- **Steering**: a zombie with no prey to steer to (the existing
+  seek-radius rule, so a lured zombie still bites civilians and soldiers
+  within its seek radius) walks straight at the nearest active lure whose radius
+  covers it, instead of following the chase field. Straight, not a flow
+  field of its own (first pass, KISS): `integrate` slides a zombie along
+  a wall, but one behind a building can stall against it until the lure
+  ends. A zombie pulled against a fence pushes on it without damaging it
+  (only the chase route claws at fences). A per-lure field is the fix if
+  play shows stalls.
+- **Bait HP**: a zombie within `lure_reach_m` (2 m, `config.default.json`)
+  stops and claws at the bait at `zombie_fence_dps` (10 HP/s, like a
+  fence): a lone zombie needs 30 s. At 0 HP it stops luring at once (later
+  zombies of the same tick skip it) and leaves `Sim::lures` at the end of
+  the tick. An untouched bait stays for the next waves.
+- **Car alarm**: lures for `duration_s` worth of ticks from the play
+  (`until_tick`, 200 ticks at 20 Hz), then leaves the map; a new prep
+  clears the alarms like strikes.
+- **Hash**: lures enter `Match::state_hash` after a marker byte, only when
+  there are some, so runs without one keep their hashes. The new cards
+  and `lure_reach_m` change the cards and config hashes, so
+  `SIM_RULES_VERSION` is 10, on top of the traps' 9 (`GOLDEN_HASHES` entry:
+  config `004cb08b1a278b88`, cards `f9d9fb0e6d964f7d`); the golden
+  record's final hash did not move (`f513fbec30081b95`, it plays no lure).
+  The marker byte is 7, after the traps' 5 and 6.
+- **On the map**: `WasmMatch::lures` ([x, y, radius] triples) goes out
+  with the placements; the browser draws the pull area as an amber ring
+  (`lures` layer) and the lure as an amber dot (`lure-points`). The test
+  hook's `lures` lists them. The `lure` kind is amber (`#e0b23c`) on the
+  card and the targeting ring; the card face shows Pull, plus Toughness
+  (bait HP) or Duration.
+- **Soldiers**: prey comes first, so a soldier within a lured zombie's
+  seek radius is chased and bitten like a civilian (the Pull tooltip says
+  "a civilian or soldier"). Soldiers are not lured and do not hunt lures:
+  they keep hunting zombies down the threat field, so a bait gathers
+  zombies where a paratrooper dropped next to it can shoot them.
+- **Water**: a lure point on water (or a building, fence or gate) moves to
+  the nearest open cell, which can be a bridge deck or the near bank. The
+  pull is a straight line that ignores water, like walls: a zombie across
+  a river from the lure presses on the bank until the lure ends, it does
+  not look for a bridge. Same per-lure-field caveat as above.
+- **Gates**: zombies treat a gate like a fence here too: pulled against
+  one, they push on it without breaking it (only the chase route claws at
+  fences and gates). A lure behind a fence line holds zombies at the
+  fence, which is the point of baiting them away from it.
+- **Quarantine zones**: the pull ignores the junk detour cost (it does not
+  use the chase field), so a lured zombie walks straight through junk, at
+  `quarantine_speed_factor` like everyone else on junk. A bait can sit on
+  junk cells (they stay `WALK`); zombies clawing at it there are slowed
+  only on the way in.
+- **Traps**: lured zombies cross spike strips and set off mines like any
+  other zombie; neither hurts the bait (a mine burst damages agents only).
+  Bait behind a minefield or a spike strip is the intended combo.

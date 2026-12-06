@@ -25,7 +25,8 @@ export type EffectDef =
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
   | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef }
   | { type: "spikes"; length_m: number; damage: number; slow_s: number }
-  | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number };
+  | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number }
+  | { type: "lure"; radius_m: number; hp?: number; duration_s?: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -44,7 +45,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -171,7 +172,13 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "tactical",
     short: "One-off strikes and units during a wave.",
     long: (c) =>
-      `A one-off call for help during a wave: a strike, a soldier or a vehicle. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+      `A one-off call for help during a wave: a strike, a soldier, a vehicle or a lure. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+  },
+  lure: {
+    name: "Lure",
+    icon: "lure",
+    short: "Pulls zombies toward a point.",
+    long: () => "Pick a point on the map. Zombies nearby head for it instead of following their route, until they destroy it.",
   },
   trap: {
     name: "Trap",
@@ -215,6 +222,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "toughness",
     short: "Hit points of each fence segment.",
     long: (c, n) => {
+      if (c.effect.type === "lure") {
+        const hp = c.effect.hp ?? 0;
+        return `The bait has ${fmt(hp)} HP. A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to destroy it.`;
+      }
       if (c.effect.type !== "fence" && c.effect.type !== "gate") return "";
       const hp = c.effect.cell_hp;
       return (
@@ -326,6 +337,19 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     short: "Moves along a route.",
     long: (c) => (c.effect.type === "unit" ? `Drives along a route at ${fmt(c.effect.speed_m_s ?? 0)} m/s, firing at zombies in range on the way.` : ""),
   },
+  pull: {
+    name: "Pull",
+    icon: "pull",
+    short: "How far it draws zombies from.",
+    long: (c) =>
+      c.effect.type === "lure" ? `Zombies within ${fmt(c.effect.radius_m)} m head for it instead of following their route. A civilian or soldier within their reach still comes first.` : "",
+  },
+  duration: {
+    name: "Duration",
+    icon: "duration",
+    short: "How long it lasts.",
+    long: (c) => (c.effect.type === "lure" ? `Rings for ${fmt(c.effect.duration_s ?? 0)} s, then the zombies go back to their route.` : ""),
+  },
 };
 
 /** When a card can be played: prep, or while a wave runs. */
@@ -339,8 +363,9 @@ export interface CardFace {
   stats: [Keyword, string][];
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
-   *  the strike's area or where mines land, and the weapon's dead zone (0
-   *  without one). Fences, gates, quarantine zones and spike strips have none. */
+   *  the strike's area, where mines land or the lure's pull, and the weapon's
+   *  dead zone (0 without one). Fences, gates, quarantine zones and spike
+   *  strips have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -384,10 +409,15 @@ export function cardFace(c: CardDef): CardFace {
     case "mines":
       s.push(["area", `${e.radius_m} m`], ["damage", String(e.damage)], ["scatter", `${e.scatter_m} m`]);
       break;
+    case "lure":
+      s.push(["pull", `${e.radius_m} m`]);
+      if (e.hp) s.push(["toughness", String(e.hp)]);
+      if (e.duration_s) s.push(["duration", `${e.duration_s} s`]);
+      break;
   }
   const reach =
     e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" ? null
-    : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
+    : e.type === "strike" || e.type === "lure" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

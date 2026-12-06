@@ -701,6 +701,11 @@ impl WasmMatch {
         self.m.sim().towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32]).collect()
     }
 
+    /// Active lures (bait, car alarms) as [x, y, radius_m] triples.
+    pub fn lures(&self) -> Vec<f32> {
+        self.m.sim().lures.iter().flat_map(|l| [l.x, l.y, l.radius_m]).collect()
+    }
+
     // --------------------------------------------------------- record
 
     /// The run record of the match so far (`RunRecord` JSON); abandoned

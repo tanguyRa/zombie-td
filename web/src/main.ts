@@ -144,6 +144,8 @@ let attempts: WaveAttempt[] = [];
 type F32 = Float32Array<ArrayBufferLike>;
 type U8 = Uint8Array<ArrayBufferLike>;
 let towers: F32 = new Float32Array(0);
+/** Active lures (bait, car alarms) as [x, y, radius] triples. */
+let lures: F32 = new Float32Array(0);
 let fences: F32 = new Float32Array(0);
 // Traps on the map: spike strip cells and mines not burst yet.
 let spikeData: Pt[] = [];
@@ -463,6 +465,7 @@ if (TEST_MODE) {
       results: () => results,
       attempts: () => attempts,
       towers: () => towers,
+      lures: () => lures,
       level: () => level,
       placeName: () => currentPlace?.name ?? null,
       buildings: () => buildings,
@@ -1263,6 +1266,17 @@ function validBuildings(): Bld[] {
   return validCache.data;
 }
 
+/** The lures as points with their pull radius, rebuilt when the worker sends new ones. */
+let lureCache: { l: F32 | null; data: (Pt & { r: number })[] } = { l: null, data: [] };
+function lureData() {
+  if (lureCache.l !== lures) {
+    const data: (Pt & { r: number })[] = [];
+    for (let i = 0; i < lures.length; i += 3) data.push({ x: lures[i], y: lures[i + 1], r: lures[i + 2] });
+    lureCache = { l: lures, data };
+  }
+  return lureCache.data;
+}
+
 // One stable data object for the agent layer: replacing `data` every frame
 // would make deck.gl rebuild every attribute (including 100k picking colours).
 let agentDataObj: { length: number; attributes: Record<string, unknown> } | null = null;
@@ -1477,6 +1491,33 @@ function renderLayers(pos: F32, col: U8) {
       getLineWidth: 0.6,
       parameters: { depthCompare: "always" },
     }),
+    lures.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "lures",
+        data: lureData(),
+        getPosition: (d: Pt) => [d.x, d.y],
+        getRadius: (d: { r: number }) => d.r,
+        radiusUnits: "meters",
+        stroked: true,
+        getFillColor: [224, 178, 60, 18],
+        getLineColor: [224, 178, 60, 170],
+        lineWidthMinPixels: 1.2,
+      }),
+    lures.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "lure-points",
+        data: lureData(),
+        getPosition: (d: Pt) => [d.x, d.y],
+        radiusUnits: "meters",
+        getRadius: 2.5,
+        radiusMinPixels: 4,
+        stroked: true,
+        getFillColor: [240, 190, 60, 255],
+        getLineColor: [90, 60, 10, 255],
+        lineWidthMinPixels: 1.5,
+      }),
     unitData.length > 0 &&
       new ScatterplotLayer({
         ...g,
@@ -1564,6 +1605,7 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
   armament: [0xa9, 0xbb, 0x5c],
   tactical: [0xea, 0x6a, 0x43],
   trap: [0xc9, 0xa0, 0x4a],
+  lure: [0xe0, 0xb2, 0x3c],
 };
 /** The selected card's reach around the pointer (a preview: nothing is sent),
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
@@ -1712,6 +1754,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fences = m.fences;
       spikeData = points(m.spikes);
       mineData = points(m.mines);
+      lures = m.lures;
       // Fence damage changes the inspected fence's repair cost and refund.
       void refreshInspect();
       break;
@@ -1819,6 +1862,7 @@ async function newMatch() {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   spikeData = mineData = [];
+  lures = new Float32Array(0);
   buildings = [];
   waterImage = null;
   inspected = null;
@@ -1946,6 +1990,7 @@ function enterReplay(src: ReplaySource) {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   spikeData = mineData = [];
+  lures = new Float32Array(0);
   buildings = [];
   waterImage = null;
   inspected = null;
