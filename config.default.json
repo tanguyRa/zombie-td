@@ -29,6 +29,7 @@
   "tower_damage": 34,
 
   "grid_margin_m": 20.0,
+  "bridge_half_width_m": 4.0,
   "spawn_radius_m": 6.0,
   "hash_bucket_m": 4.0,
   "dormant_period_ticks": 4,

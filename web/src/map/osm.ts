@@ -19,11 +19,19 @@ export const MIN_AREA_M2 = 15;
 
 export type BuildingKind = "residential" | "commercial" | "other";
 
+export interface LatLonPt {
+  lat: number;
+  lon: number;
+}
+
+/// An Overpass element (`out tags geom`): a way with its geometry, or a
+/// relation with its member ways' geometry.
 export interface OsmWay {
   type: string;
   id: number;
   tags?: Record<string, string>;
-  geometry?: { lat: number; lon: number }[];
+  geometry?: LatLonPt[];
+  members?: { type: string; ref: number; role: string; geometry?: LatLonPt[] }[];
 }
 
 export type Pt = [number, number];

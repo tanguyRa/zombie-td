@@ -3,7 +3,7 @@
 
 use crate::config::Config;
 use crate::field::{self, Dial, FieldGrid, Mode, DIR_UNIT, INF};
-use crate::grid::{Grid, BUILDING, FENCE, NO_BUILDING, WALK};
+use crate::grid::{Grid, BUILDING, FENCE, NO_BUILDING, WALK, WATER};
 use crate::level::{self, BuildingKind, LevelPack};
 use crate::rng::Pcg32;
 
@@ -674,8 +674,8 @@ impl Sim {
 
     /// The placed length (meters) and open cells of a fence polyline (sim
     /// coordinates, every point on the map, at most `MAX_FENCE_DRAWN_M` as
-    /// drawn), without placing it. Cells on buildings or the map edge
-    /// are clipped away: a fence drawn from wall to wall seals the street,
+    /// drawn), without placing it. A line crossing water is refused. Cells
+    /// on buildings or the map edge are clipped away: a fence drawn from wall to wall seals the street,
     /// and only the share of the line actually placed counts.
     pub fn fence_preview(&self, pts: &[[f32; 2]]) -> Result<(f32, Vec<usize>), String> {
         if pts.len() < 2 {
@@ -701,6 +701,9 @@ impl Sim {
             return Err(format!("a fence line can be at most {MAX_FENCE_DRAWN_M:.0} m long as drawn"));
         }
         let cells = self.grid.rasterize_polyline(pts);
+        if cells.iter().any(|&c| self.grid.kind[c] == WATER) {
+            return Err("fences cannot cross water".into());
+        }
         let open: Vec<usize> = cells.iter().copied().filter(|&c| self.grid.kind[c] == WALK || self.grid.kind[c] == FENCE).collect();
         if open.is_empty() {
             return Err("fences cannot be placed on buildings or the map edge".into());

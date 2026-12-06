@@ -78,7 +78,8 @@ let lastPlacementsSend = 0;
 let generation = 0;
 let lastPhase: MatchPhase | null = null;
 let lastPausedSent = false;
-let buildingCount = -1;
+/** Applied buildings and water cells last sent (`sendGeometryIfChanged`). */
+let geometryKey = "";
 let gridW = 0;
 let cell = 2;
 const queue: { id: number; action: Action }[] = [];
@@ -216,11 +217,13 @@ function sendPlacements() {
 function sendGeometryIfChanged() {
   if (!m) return;
   const offsets = new Uint32Array(m.building_offsets());
-  if (offsets.length - 1 === buildingCount) return;
-  buildingCount = offsets.length - 1;
+  const water = new Uint32Array(m.water_cells());
+  const key = `${offsets.length - 1}:${water.length}`;
+  if (key === geometryKey) return;
+  geometryKey = key;
   const coords = new Float32Array(m.building_coords());
   const info = new Float32Array(m.building_info());
-  post({ type: "geometry", geometry: { buildingCoords: coords, buildingOffsets: offsets, buildingInfo: info } }, [coords.buffer, offsets.buffer, info.buffer]);
+  post({ type: "geometry", geometry: { buildingCoords: coords, buildingOffsets: offsets, buildingInfo: info, waterCells: water } }, [coords.buffer, offsets.buffer, info.buffer, water.buffer]);
 }
 
 /** Everything the main thread shows after the phase may have changed. */
@@ -536,7 +539,7 @@ async function initMatch(msg: Extract<ToWorker, { type: "init" }>, jump: number 
   speed = msg.replay ? replaySpeed : playSpeed;
   pauseAt = null;
   lastPhase = null;
-  buildingCount = -1;
+  geometryKey = "";
   structures = [];
   const st = status();
   const rings: number[] = [];

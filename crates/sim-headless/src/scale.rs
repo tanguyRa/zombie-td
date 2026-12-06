@@ -152,6 +152,8 @@ pub fn marais_tiled(radius_m: f32) -> LevelPack {
         buildings,
         fences: vec![],
         bounds: None,
+        water: Vec::new(),
+        bridges: Vec::new(),
     }
 }
 

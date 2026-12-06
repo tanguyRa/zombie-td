@@ -616,6 +616,11 @@ impl WasmMatch {
     pub fn ring_radius_m(&self, wave: u8) -> f32 {
         self.m.ring_radius_m(wave)
     }
+    /// Indices of the water cells of the revealed map (rivers, canals, lakes).
+    pub fn water_cells(&self) -> Vec<u32> {
+        let g = &self.m.sim().grid;
+        (0..g.kind.len()).filter(|&i| g.kind[i] == sim_core::grid::WATER).map(|i| i as u32).collect()
+    }
     /// Applied building polygons (grows as rings are revealed), flat x, y.
     pub fn building_coords(&self) -> Vec<f32> {
         self.m.sim().grid.buildings.iter().flat_map(|b| b.polygon.iter().flat_map(|p| [p[0], p[1]])).collect()

@@ -1,7 +1,7 @@
 //! Flow fields (Dijkstra maps) on the cell grid, computed with a bucket queue
 //! (Dial's algorithm). 8-connected, straight step 10, diagonal 14.
 
-use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL};
+use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL, WATER};
 
 pub const INF: i32 = i32::MAX / 4;
 pub const STRAIGHT: i32 = 10;
@@ -33,7 +33,7 @@ fn enter_cost(kind: u8, mode: Mode, fence_cost: i32) -> i32 {
 
 #[inline]
 fn blocks_corner(kind: u8, mode: Mode) -> bool {
-    kind == BUILDING || kind == WALL || (kind == FENCE && mode == Mode::Flee)
+    kind == BUILDING || kind == WALL || kind == WATER || (kind == FENCE && mode == Mode::Flee)
 }
 
 /// Offsets of the 8 neighbours for a grid of width `w`.

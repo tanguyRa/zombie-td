@@ -2,12 +2,14 @@
 
 use crate::config::Config;
 use crate::field::{self, Mode};
-use crate::level::{self, BuildingKind, LevelPack};
+use crate::level::{self, BuildingKind, LevelPack, WaterArea};
 
 pub const WALK: u8 = 0;
 pub const BUILDING: u8 = 1;
 pub const WALL: u8 = 2;
 pub const FENCE: u8 = 3;
+/// A river, canal or lake: impassable to everyone, no fence on it.
+pub const WATER: u8 = 4;
 
 pub const NO_BUILDING: u32 = u32::MAX;
 
@@ -112,6 +114,15 @@ impl Grid {
             }
         }
 
+        // Water first: buildings overwrite it (as in a match, where a
+        // building of any block wins over water).
+        let all = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+        for c in g.water_cells(&level.water, &level.bridges, all, cfg.bridge_half_width_m) {
+            if g.kind[c] == WALK {
+                g.kind[c] = WATER;
+            }
+        }
+
         // Buildings: a cell belongs to a building if its centre is inside the polygon.
         for (bi, b) in level.buildings.iter().enumerate() {
             let (info, cells) = g.rasterize_building(b, &g.kind);
@@ -180,6 +191,79 @@ impl Grid {
             cell_count: cells.len() as u32,
         };
         (info, cells)
+    }
+
+    /// The cells whose centre is inside `bounds` (level-local, half-open:
+    /// `min <= centre < max`), clamped to the grid, as inclusive column and
+    /// row ranges; `None` when no grid cell is inside. Blocks that tile the
+    /// plane cover each cell once, even when an edge runs through cell
+    /// centres.
+    pub fn cells_in_bounds(&self, bounds: [f32; 4]) -> Option<(usize, usize, usize, usize)> {
+        let [bx0, by0, bx1, by1] = bounds;
+        let (o, cell) = (self.origin, self.cell);
+        let cx0 = (((bx0 - o[0]) / cell - 0.5).ceil().max(0.0) as usize).min(self.w);
+        let cy0 = (((by0 - o[1]) / cell - 0.5).ceil().max(0.0) as usize).min(self.h);
+        let cx1 = (((bx1 - o[0]) / cell - 0.5).ceil() - 1.0).min(self.w as f32 - 1.0);
+        let cy1 = (((by1 - o[1]) / cell - 0.5).ceil() - 1.0).min(self.h as f32 - 1.0);
+        if cx1 < 0.0 || cy1 < 0.0 || cx0 > cx1 as usize || cy0 > cy1 as usize {
+            return None;
+        }
+        Some((cx0, cy0, cx1 as usize, cy1 as usize))
+    }
+
+    /// The cells (centre inside `bounds`, see `cells_in_bounds`) whose centre
+    /// is inside one of the water areas (an odd number of its rings) and not
+    /// within `half_w` of a bridge line. Level-local coordinates in; does
+    /// not modify the grid. A cell in two areas is listed twice.
+    pub fn water_cells(&self, water: &[WaterArea], bridges: &[Vec<[f32; 2]>], bounds: [f32; 4], half_w: f32) -> Vec<usize> {
+        let mut out = Vec::new();
+        let Some((bx0, by0, bx1, by1)) = self.cells_in_bounds(bounds) else { return out };
+        let [ox, oy] = self.origin;
+        let cell = self.cell;
+        let lines: Vec<Vec<[f32; 2]>> = bridges.iter().map(|l| l.iter().map(|&[x, y]| [x - ox, y - oy]).collect()).collect();
+        let on_bridge = |x: f32, y: f32| {
+            lines.iter().any(|l| {
+                (0..l.len()).any(|i| {
+                    let [ax, ay] = l[i];
+                    let [bx, by] = l[(i + 1).min(l.len() - 1)];
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let l2 = dx * dx + dy * dy;
+                    let t = if l2 > 0.0 { (((x - ax) * dx + (y - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    let (px, py) = (ax + t * dx - x, ay + t * dy - y);
+                    px * px + py * py <= half_w * half_w
+                })
+            })
+        };
+        for area in water {
+            let rings: Vec<Vec<[f32; 2]>> = area.iter().filter(|r| r.len() >= 3).map(|r| r.iter().map(|&[x, y]| [x - ox, y - oy]).collect()).collect();
+            let (mut px0, mut py0, mut px1, mut py1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for &[x, y] in rings.iter().flatten() {
+                px0 = px0.min(x);
+                py0 = py0.min(y);
+                px1 = px1.max(x);
+                py1 = py1.max(y);
+            }
+            if rings.is_empty() || px1 < 0.0 || py1 < 0.0 {
+                continue;
+            }
+            let cx0 = ((px0 / cell).floor().max(0.0) as usize).max(bx0);
+            let cy0 = ((py0 / cell).floor().max(0.0) as usize).max(by0);
+            let cx1 = ((px1 / cell).ceil() as usize).min(bx1);
+            let cy1 = ((py1 / cell).ceil() as usize).min(by1);
+            if cx0 > cx1 || cy0 > cy1 {
+                continue;
+            }
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    let (x, y) = ((cx as f32 + 0.5) * cell, (cy as f32 + 0.5) * cell);
+                    let inside = rings.iter().filter(|r| level::point_in_polygon(x, y, r)).count() % 2 == 1;
+                    if inside && !on_bridge(x, y) {
+                        out.push(cy * self.w + cx);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Keep every 4-connected region of cells passing `open` that contains a

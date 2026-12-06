@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind};
 use crate::config::Config;
-use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL};
-use crate::level::{Building, LevelPack};
+use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL, WATER};
+use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, CIVILIAN, DEAD};
 
@@ -230,7 +230,8 @@ pub enum MatchError {
     InvalidConfig(String),
     /// The level has neither `radius_m` nor `bounds`.
     NoPlayArea,
-    /// `new_streaming` needs a level without buildings (they come in chunks).
+    /// `new_streaming` needs a level without buildings, water or bridges
+    /// (they come in chunks).
     LevelHasBuildings,
     DuplicateBlock(u64),
     /// The chunk's bounds are not finite, inverted or narrower than one cell
@@ -259,7 +260,7 @@ impl std::fmt::Display for MatchError {
         match self {
             MatchError::InvalidConfig(reason) => write!(f, "invalid config: {reason}"),
             MatchError::NoPlayArea => write!(f, "the level has no play area (neither a radius nor bounds)"),
-            MatchError::LevelHasBuildings => write!(f, "a streamed match starts from a level without buildings (they come in chunks)"),
+            MatchError::LevelHasBuildings => write!(f, "a streamed match starts from a level without buildings or water (they come in chunks)"),
             MatchError::DuplicateBlock(id) => write!(f, "map block {id} was added twice"),
             MatchError::BadChunk(id) => write!(f, "map block {id} has invalid bounds or building data"),
             MatchError::AreaRevealed(id) => write!(f, "map block {id} arrived after its area was revealed"),
@@ -292,6 +293,12 @@ pub struct BuildingChunk {
     /// stick out by up to `match.block_margin_m`.
     pub bounds: [f32; 4],
     pub buildings: Vec<Building>,
+    /// Water areas and bridges (see `LevelPack`), applied to the cells whose
+    /// centre is inside `bounds` only. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub water: Vec<WaterArea>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridges: Vec<Vec<[f32; 2]>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -774,7 +781,15 @@ impl Match {
     pub fn new_with_cards(level: &LevelPack, cfg: Config, cards: CardDb, setup: MatchSetup) -> Result<Match, MatchError> {
         let mut shell = level.clone();
         shell.buildings = Vec::new();
-        let all = BuildingChunk { block_id: 0, bounds: [f32::MIN, f32::MIN, f32::MAX, f32::MAX], buildings: level.buildings.clone() };
+        shell.water = Vec::new();
+        shell.bridges = Vec::new();
+        let all = BuildingChunk {
+            block_id: 0,
+            bounds: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
+            buildings: level.buildings.clone(),
+            water: level.water.clone(),
+            bridges: level.bridges.clone(),
+        };
         let mut m = Match::new_streaming_with_cards(&shell, cfg, cards, setup, vec![all])?;
         m.whole_level = true;
         Ok(m)
@@ -797,7 +812,7 @@ impl Match {
         }
         ShellLimits::for_config(&cfg).check(shell).map_err(MatchError::BadShell)?;
         let deck_list: Vec<u16> = setup.deck.iter().map(|id| cards.index(id).expect("validated") as u16).collect();
-        if !shell.buildings.is_empty() {
+        if !shell.buildings.is_empty() || !shell.water.is_empty() || !shell.bridges.is_empty() {
             return Err(MatchError::LevelHasBuildings);
         }
         let (center, level_r) = match (shell.radius_m, shell.bounds) {
@@ -994,17 +1009,11 @@ impl Match {
             return Err(MatchError::AreaRevealed(id));
         }
         let g = &self.state.sim.grid;
-        // Cells whose centre is inside the bounds, half-open (`min <= centre
-        // < max`, clamped to the grid): blocks that tile the plane cover each
-        // cell once, even when an edge runs through cell centres. Closed
-        // intervals let a neighbour cover a block's only cells, so the block
-        // was not awaited (T2 review).
-        let cx0 = (((bx0 - g.origin[0]) / g.cell - 0.5).ceil().max(0.0) as usize).min(g.w);
-        let cy0 = (((by0 - g.origin[1]) / g.cell - 0.5).ceil().max(0.0) as usize).min(g.h);
-        let cx1 = (((bx1 - g.origin[0]) / g.cell - 0.5).ceil() - 1.0).min(g.w as f32 - 1.0);
-        let cy1 = (((by1 - g.origin[1]) / g.cell - 0.5).ceil() - 1.0).min(g.h as f32 - 1.0);
-        if cx1 >= 0.0 && cy1 >= 0.0 {
-            let (w, cx1, cy1) = (g.w, cx1 as usize, cy1 as usize);
+        // Cells whose centre is inside the bounds, half-open
+        // (`Grid::cells_in_bounds`). Closed intervals let a neighbour cover a
+        // block's only cells, so the block was not awaited (T2 review).
+        if let Some((cx0, cy0, cx1, cy1)) = g.cells_in_bounds(chunk.bounds) {
+            let w = g.w;
             for cy in cy0..=cy1 {
                 for cx in cx0..=cx1 {
                     let c = cy * w + cx;
@@ -1049,7 +1058,11 @@ impl Match {
         if !finite || !(x1 - x0 >= cell) || !(y1 - y0 >= cell) {
             return Err(MatchError::BadChunk(chunk.block_id));
         }
-        if chunk.buildings.iter().any(|b| !b.floors.is_finite() || b.polygon.iter().any(|p| !p[0].is_finite() || !p[1].is_finite())) {
+        let finite = |p: &[f32; 2]| p[0].is_finite() && p[1].is_finite();
+        if chunk.buildings.iter().any(|b| !b.floors.is_finite() || !b.polygon.iter().all(finite))
+            || !chunk.water.iter().flatten().flatten().all(finite)
+            || !chunk.bridges.iter().flatten().all(finite)
+        {
             return Err(MatchError::BadChunk(chunk.block_id));
         }
         Ok(())
@@ -1667,6 +1680,16 @@ impl Match {
                     g.building[c] = bi;
                 }
                 g.buildings.push(info);
+            }
+            // Water: open ground of this block's cells only, not revealed
+            // yet. Buildings win over water whatever the block order (a
+            // building rasterizes over water, water only takes open ground).
+            let g = &st.sim.grid;
+            for c in g.water_cells(&sc.chunk.water, &sc.chunk.bridges, sc.chunk.bounds, self.cfg.bridge_half_width_m) {
+                let cr = self.cell_ring[c];
+                if st.base[c] == WALK && (cr == 0 || cr >= k) {
+                    st.base[c] = WATER;
+                }
             }
             st.applied.push(*id);
         }

@@ -4,18 +4,19 @@
 
 import type { BlockId } from "./blocks";
 import { fnv1a64Hex } from "./hash";
-import type { RawBuilding } from "./overpass";
+import type { BlockWater, RawBuilding } from "./overpass";
 
 /// Bump when the cached format or its derivation (kind/floors mapping,
 /// block assignment, grid) changes. Every block is then fetched again.
 /// 2: buildings assigned by their smallest (lat, lon) vertex, not their
 ///    vertex mean; Overpass error remarks no longer cached as empty blocks;
 ///    floors rounded half up.
-export const SCHEMA_VERSION = 2;
+/// 3: water areas and bridges.
+export const SCHEMA_VERSION = 3;
 export const DB_NAME = "zt-map-blocks";
 const STORE = "blocks";
 
-export interface CachedBlock {
+export interface CachedBlock extends BlockWater {
   id: BlockId;
   schema: number;
   /// When the block was downloaded (ISO 8601).
@@ -26,17 +27,23 @@ export interface CachedBlock {
   buildings: RawBuilding[];
 }
 
+const NO_WATER: BlockWater = { water: [], bridges: [] };
+
 /// FNV-1a 64 (hex) of `JSON.stringify([id, [[bid, kind, floors, ring], ...]])`
-/// over the raw lat/lon data, buildings in id order. Identifies the OSM
+/// over the raw lat/lon data, buildings in id order, with `water, bridges`
+/// appended to the array when either is not empty. Identifies the OSM
 /// snapshot of a block independently of any match centre.
-export function blockContentHash(id: BlockId, buildings: RawBuilding[]): string {
+export function blockContentHash(id: BlockId, buildings: RawBuilding[], { water, bridges }: BlockWater = NO_WATER): string {
   const sorted = [...buildings].sort((a, b) => a.id - b.id);
-  return fnv1a64Hex(JSON.stringify([id, sorted.map((b) => [b.id, b.kind, b.floors, b.ring])]));
+  const content: unknown[] = [id, sorted.map((b) => [b.id, b.kind, b.floors, b.ring])];
+  if (water.length || bridges.length) content.push(water, bridges);
+  return fnv1a64Hex(JSON.stringify(content));
 }
 
-export function makeCachedBlock(id: BlockId, buildings: RawBuilding[], fetchedAt: Date = new Date(), schema = SCHEMA_VERSION): CachedBlock {
+export function makeCachedBlock(id: BlockId, buildings: RawBuilding[], fetchedAt: Date = new Date(), schema = SCHEMA_VERSION, w: BlockWater = NO_WATER): CachedBlock {
   const sorted = [...buildings].sort((a, b) => a.id - b.id);
-  return { id, schema, fetchedAt: fetchedAt.toISOString(), hash: blockContentHash(id, sorted), buildings: sorted };
+  const { water, bridges } = w;
+  return { id, schema, fetchedAt: fetchedAt.toISOString(), hash: blockContentHash(id, sorted, w), buildings: sorted, water, bridges };
 }
 
 export interface BlockStore {

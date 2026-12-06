@@ -5,7 +5,7 @@ import { blockBoundsLocal, type BlockId, type LatLon } from "./blocks";
 import { fnv1a64Hex } from "./hash";
 import config from "../../../config.default.json";
 import { MIN_AREA_M2, area, clipConvex, project, roundCm, roundHalfUp, type BuildingKind, type Pt } from "./osm";
-import type { RawBuilding } from "./overpass";
+import type { RawBlock } from "./overpass";
 
 /// Mirrors sim-core `level::Building` (level-local meters).
 export interface ChunkBuilding {
@@ -15,11 +15,14 @@ export interface ChunkBuilding {
   polygon: [number, number][];
 }
 
-/// Mirrors sim-core `match_::BuildingChunk`.
+/// Mirrors sim-core `match_::BuildingChunk`. `water` (each area's rings)
+/// and `bridges` (lines) are left out when empty, as sim-core does.
 export interface BuildingChunk {
   block_id: BlockId;
   bounds: [number, number, number, number];
   buildings: ChunkBuilding[];
+  water?: [number, number][][][];
+  bridges?: [number, number][][];
 }
 
 /// `match.block_margin_m` in config.default.json (50 m): how far a building
@@ -41,8 +44,10 @@ export const CLIP_MARGIN_M = BLOCK_MARGIN_M - 0.1;
 /// - a building whose (clipped, unrounded) area is below 15 m² is dropped,
 ///   like the committed levels (`tools/levelgen/levelgen.py`);
 /// - coordinates are rounded to cm, half up (`floor(v * 100 + 0.5) / 100`);
-/// - buildings are sorted by OSM id.
-export function projectBlock(block: { id: BlockId; buildings: RawBuilding[] }, center: LatLon): BuildingChunk {
+/// - buildings are sorted by OSM id;
+/// - water rings and bridge lines (already clipped to the block, see
+///   `overpass.ts`) are projected and rounded the same way, in cached order.
+export function projectBlock(block: { id: BlockId } & RawBlock, center: LatLon): BuildingChunk {
   const bounds = blockBoundsLocal(block.id, center);
   const m = CLIP_MARGIN_M;
   const [x0, y0, x1, y1] = [bounds[0] - m, bounds[1] - m, bounds[2] + m, bounds[3] + m];
@@ -59,7 +64,18 @@ export function projectBlock(block: { id: BlockId; buildings: RawBuilding[] }, c
     if (area(ring) < MIN_AREA_M2) continue;
     out.push({ id: b.id, kind: b.kind, floors: b.floors, polygon: ring.map(([x, y]) => [roundCm(x), roundCm(y)]) });
   }
-  return { block_id: block.id, bounds, buildings: out };
+  const local = (flat: number[]): [number, number][] => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      const [x, y] = project(flat[i], flat[i + 1], center.lat, center.lon);
+      pts.push([roundCm(x), roundCm(y)]);
+    }
+    return pts;
+  };
+  const chunk: BuildingChunk = { block_id: block.id, bounds, buildings: out };
+  if (block.water.length) chunk.water = block.water.map((rings) => rings.map(local));
+  if (block.bridges.length) chunk.bridges = block.bridges.map(local);
+  return chunk;
 }
 
 /// Prefix of the snapshot hash input; bump the version if the format changes.
@@ -71,13 +87,20 @@ const cm = (v: number) => roundHalfUp(v * 100);
 /// `[block_id,[x0,y0,x1,y1],[[id,"kind",floors_dm,[x,y,x,y,...]],...]]`
 /// where coordinates are integer centimetres (`floor(v × 100 + 0.5)`), floors
 /// are integer tenths (`floor(floors × 10 + 0.5)`), and buildings are in id order.
+/// A chunk with water or bridges appends `[[[x,y,...],...],...]` (each
+/// area's rings) and `[[x,y,...],...]` (bridge lines), in the chunk's order.
 export function canonicalChunk(c: BuildingChunk): string {
   const bs = [...c.buildings].sort((a, b) => a.id - b.id);
-  return JSON.stringify([
+  const line = (l: [number, number][]) => l.flatMap(([x, y]) => [cm(x), cm(y)]);
+  const out: unknown[] = [
     c.block_id,
     c.bounds.map(cm),
-    bs.map((b) => [b.id, b.kind, roundHalfUp(b.floors * 10), b.polygon.flatMap(([x, y]) => [cm(x), cm(y)])]),
-  ]);
+    bs.map((b) => [b.id, b.kind, roundHalfUp(b.floors * 10), line(b.polygon)]),
+  ];
+  const water = c.water ?? [];
+  const bridges = c.bridges ?? [];
+  if (water.length || bridges.length) out.push(water.map((rings) => rings.map(line)), bridges.map(line));
+  return JSON.stringify(out);
 }
 
 /// The map snapshot hash of a set of chunks: FNV-1a 64 over the UTF-8 bytes

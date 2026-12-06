@@ -154,6 +154,8 @@ function bandText(b: Bld, card?: string): string {
 }
 let fieldKind: "none" | "chase" | "flee" = "none";
 let fieldImage: HTMLCanvasElement | null = null;
+/** The revealed water cells, one pixel per cell (null: no water). */
+let waterImage: HTMLCanvasElement | null = null;
 let showHash = false;
 let fitted = false;
 let lastToast = "";
@@ -1245,6 +1247,14 @@ function renderLayers(pos: F32, col: U8) {
   const layers: unknown[] = [
     new SolidPolygonLayer({ ...g, id: "outside", data: [fog.outside], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 160] }),
     fog.ring && new SolidPolygonLayer({ ...g, id: "fog", data: [fog.ring], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 95] }),
+    waterImage &&
+      new BitmapLayer({
+        ...g,
+        id: "water",
+        image: waterImage,
+        bounds: [0, 0, level.gridW * level.cell, level.gridH * level.cell],
+        textureParameters: { minFilter: "linear", magFilter: "linear" },
+      }),
     fieldImage &&
       new BitmapLayer({
         ...g,
@@ -1499,6 +1509,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fbPrev = fbCur = null;
       hashLines = [];
       fieldImage = null;
+      waterImage = null;
       fogCache = null;
       pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [] };
       $("fallback").hidden = !!shared;
@@ -1575,7 +1586,24 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
   }
 };
 
+/** One pixel per grid cell, water cells blue, the rest transparent. */
+function buildWaterImage(cells: Uint32Array, w: number, h: number): HTMLCanvasElement | null {
+  if (!cells.length) return null;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  const img = ctx.createImageData(w, h);
+  for (const i of cells) {
+    const o = ((h - 1 - Math.floor(i / w)) * w + (i % w)) * 4; // canvas row 0 = top = highest y
+    img.data.set([58, 110, 165, 200], o);
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
 function setGeometry(g: Geometry) {
+  waterImage = level ? buildWaterImage(g.waterCells, level.gridW, level.gridH) : null;
   buildings = [];
   const o = g.buildingOffsets;
   const c = g.buildingCoords;
@@ -1645,6 +1673,7 @@ async function newMatch() {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   buildings = [];
+  waterImage = null;
   inspected = null;
   keepPending = null;
   clearSelection();
@@ -1770,6 +1799,7 @@ function enterReplay(src: ReplaySource) {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   buildings = [];
+  waterImage = null;
   inspected = null;
   clearSelection();
   fitted = false;

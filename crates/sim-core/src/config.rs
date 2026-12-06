@@ -36,6 +36,9 @@ pub struct Config {
     pub tower_damage: u16,
 
     pub grid_margin_m: f32,
+    /// A cell whose centre is within this distance of a bridge line is never
+    /// water (bridges stay walkable; 4 m gives a 4-cell-wide deck).
+    pub bridge_half_width_m: f32,
     pub spawn_radius_m: f32,
     pub hash_bucket_m: f32,
     pub dormant_period_ticks: u32,

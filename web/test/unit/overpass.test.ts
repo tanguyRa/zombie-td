@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blockAt, blockBoundsLocal, blockLatLonBounds, blockRowCol, blockId, blocksForDisc, type BlockId } from "../../src/map/blocks";
-import { assignToBlocks, blocksQuery, fetchBlocks, rawBuildingOf } from "../../src/map/overpass";
+import { assignToBlocks, blocksQuery, clipPolyline, fetchBlocks, rawBuildingOf, stitchRings, waterOfBlocks } from "../../src/map/overpass";
 import { overpassBodyError, overpassQuery, project, type FetchFn, type OsmWay } from "../../src/map/osm";
 import { fakeOverpass, loadLevel, parseBboxes, timeoutBody, wayInBbox, waysFromLevel, wayFromPolygon } from "./fixtures";
 
@@ -46,8 +46,8 @@ describe("overpass block queries", () => {
     const a = await fetchBlocks([home], { fetch: fake.fetch, urls: ["x"] });
     const e = await fetchBlocks([east], { fetch: fake.fetch, urls: ["x"] });
     const both = await fetchBlocks([east, home], { fetch: fake.fetch, urls: ["x"] });
-    expect(a.get(home)!.map((x) => x.id)).toEqual([1, 3]);
-    expect(e.get(east)!.map((x) => x.id)).toEqual([2]);
+    expect(a.get(home)!.buildings.map((x) => x.id)).toEqual([1, 3]);
+    expect(e.get(east)!.buildings.map((x) => x.id)).toEqual([2]);
     expect(both.get(home)).toEqual(a.get(home));
     expect(both.get(east)).toEqual(e.get(east));
     expect(fake.calls).toHaveLength(3);
@@ -86,7 +86,7 @@ describe("overpass block queries", () => {
     const fake = fakeOverpass([rect(1, 0, 0)]);
     fake.failNext(1, 429);
     const got = await fetchBlocks([blockAt(PARIS.lat, PARIS.lon)], { fetch: fake.fetch, urls: ["a", "b"] });
-    expect([...got.values()][0]).toHaveLength(1);
+    expect([...got.values()][0].buildings).toHaveLength(1);
     expect(fake.calls.map((c) => c.url)).toEqual(["a", "b"]);
     fake.failNext(2, 504);
     await expect(fetchBlocks([blockAt(PARIS.lat, PARIS.lon)], { fetch: fake.fetch, urls: ["a", "b"] })).rejects.toThrow(/busy/);
@@ -99,7 +99,7 @@ describe("overpass block queries", () => {
     const fake = fakeOverpass([rect(1, cx, cy), rect(2, cx, cy + 40)]);
     fake.bodyNext(1, timeoutBody([rect(1, cx, cy)])); // partial elements, as Overpass does
     const got = await fetchBlocks([home], { fetch: fake.fetch, urls: ["a", "b"] });
-    expect(got.get(home)!.map((b) => b.id)).toEqual([1, 2]);
+    expect(got.get(home)!.buildings.map((b) => b.id)).toEqual([1, 2]);
     expect(fake.calls.map((c) => c.url)).toEqual(["a", "b"]);
     fake.bodyNext(2, { elements: [], remark: "runtime error: Query run out of memory using about 2048 MB of RAM." });
     await expect(fetchBlocks([home], { fetch: fake.fetch, urls: ["a", "b"] })).rejects.toThrow(/out of memory/);
@@ -161,7 +161,7 @@ describe("overpass block queries", () => {
 
     const content = async (batches: BlockId[][]) => {
       const out = new Map<BlockId, number[]>();
-      for (const ids of batches) for (const [id, list] of await fetchBlocks(ids, { fetch: fake.fetch, urls: ["x"] })) out.set(id, list.map((b) => b.id));
+      for (const ids of batches) for (const [id, list] of await fetchBlocks(ids, { fetch: fake.fetch, urls: ["x"] })) out.set(id, list.buildings.map((b) => b.id));
       return [...out.entries()].sort((a, b) => a[0] - b[0]);
     };
     const one = await content(around.map((id) => [id]));
@@ -209,5 +209,91 @@ describe("overpassQuery time limit", () => {
     ctl.abort();
     await expect(p).rejects.toThrow(/aborted/);
     expect(h.seen).toEqual(["https://slow.test"]);
+  });
+});
+
+describe("water and bridges", () => {
+  const home = blockAt(PARIS.lat, PARIS.lon);
+  const b = blockLatLonBounds(home);
+  const midLat = (b.south + b.north) / 2;
+  const midLon = (b.west + b.east) / 2;
+  const dLat = b.north - b.south;
+  const pt = (lat: number, lon: number) => ({ lat, lon });
+  /// A closed way from lat/lon pairs.
+  const way = (id: number, tags: Record<string, string>, pts: [number, number][]): OsmWay => ({ type: "way", id, tags, geometry: [...pts, pts[0]].map(([la, lo]) => pt(la, lo)) });
+  const flatInBox = (flat: number[]) => {
+    for (let i = 0; i < flat.length; i += 2) {
+      expect(flat[i]).toBeGreaterThanOrEqual(b.south - 1e-6);
+      expect(flat[i]).toBeLessThanOrEqual(b.north + 1e-6);
+      expect(flat[i + 1]).toBeGreaterThanOrEqual(b.west - 1e-6);
+      expect(flat[i + 1]).toBeLessThanOrEqual(b.east + 1e-6);
+    }
+  };
+
+  it("asks Overpass for water areas and road bridges in every box", () => {
+    const q = blocksQuery([home]);
+    for (const f of ['way["natural"="water"]', 'rel["natural"="water"]', 'way["waterway"="riverbank"]', 'rel["waterway"="riverbank"]', 'way["highway"]["bridge"]']) expect(q).toContain(f);
+    expect(parseBboxes(q)).toHaveLength(1);
+  });
+
+  it("stitches a multipolygon's member ways into rings, in any direction", () => {
+    const [a, c, d, e] = [pt(0, 0), pt(0, 1), pt(1, 1), pt(1, 0)];
+    const rings = stitchRings([[a, c], [e, d], [d, c], [a, e]]);
+    expect(rings).toHaveLength(1);
+    expect(rings[0]).toHaveLength(4);
+    expect(stitchRings([[a, c, d]])).toEqual([]); // never closes
+  });
+
+  it("clips a river crossing the block to the block, and keeps its island as a ring", () => {
+    // A river running north-south through the whole block (and far beyond),
+    // as a relation: two outer halves and an island inside the block.
+    const w0 = midLon - 0.0005;
+    const w1 = midLon + 0.0005;
+    const far = 5 * dLat;
+    const island = [pt(midLat - 0.0001, midLon - 0.0001), pt(midLat - 0.0001, midLon + 0.0001), pt(midLat + 0.0001, midLon + 0.0001), pt(midLat + 0.0001, midLon - 0.0001)];
+    const river: OsmWay = {
+      type: "relation",
+      id: 9,
+      tags: { natural: "water", water: "river", type: "multipolygon" },
+      members: [
+        { type: "way", ref: 1, role: "outer", geometry: [pt(midLat - far, w0), pt(midLat + far, w0), pt(midLat + far, w1)] },
+        { type: "way", ref: 2, role: "outer", geometry: [pt(midLat + far, w1), pt(midLat - far, w1), pt(midLat - far, w0)] },
+        { type: "way", ref: 3, role: "inner", geometry: [...island, island[0]] },
+      ],
+    };
+    const bridge: OsmWay = { type: "way", id: 4, tags: { highway: "primary", bridge: "yes" }, geometry: [pt(midLat, midLon - 0.001), pt(midLat, midLon + 0.001)] };
+    const footway: OsmWay = { type: "way", id: 5, tags: { highway: "footway", bridge: "no" }, geometry: [pt(midLat, midLon), pt(midLat + 0.001, midLon)] };
+    const got = waterOfBlocks([river, bridge, footway, rect(6, 0, 0)], [home]).get(home)!;
+    expect(got.water).toHaveLength(1);
+    expect(got.water[0]).toHaveLength(2); // the clipped outer ring and the island
+    for (const r of got.water[0]) flatInBox(r);
+    const lats = got.water[0][0].filter((_, i) => i % 2 === 0);
+    expect(Math.min(...lats)).toBeCloseTo(b.south, 5);
+    expect(Math.max(...lats)).toBeCloseTo(b.north, 5);
+    expect(got.bridges).toEqual([[midLat, midLon - 0.001, midLat, midLon + 0.001]]); // inside: unchanged
+    // A neighbour the river does not reach gets nothing.
+    const [r, c] = blockRowCol(home);
+    const far2 = blockId(r, c + 3);
+    expect(waterOfBlocks([river], [far2]).get(far2)).toEqual({ water: [], bridges: [] });
+  });
+
+  it("clips a bridge line to the box, in pieces", () => {
+    const box = [0, 0, 1, 1];
+    expect(clipPolyline([[-1, 0.5], [2, 0.5]], box)).toEqual([[0, 0.5, 1, 0.5]]);
+    expect(clipPolyline([[0.5, 0.5], [0.5, 2], [0.6, 2], [0.6, 0.5]], box)).toEqual([[0.5, 0.5, 0.5, 1], [0.6, 1, 0.6, 0.5]]);
+    expect(clipPolyline([[2, 2], [3, 3]], box)).toEqual([]);
+  });
+
+  it("gives the same water whatever the batch", async () => {
+    const lake = way(11, { natural: "water" }, [[b.south + 0.0002, b.east - 0.0005], [b.south + 0.0002, b.east + 0.0005], [b.south + 0.0008, b.east + 0.0005], [b.south + 0.0008, b.east - 0.0005]]);
+    const [r, c] = blockRowCol(home);
+    const east = blockId(r, c + 1);
+    const fake = fakeOverpass([lake]);
+    const one = await fetchBlocks([home], { fetch: fake.fetch, urls: ["x"] });
+    const two = await fetchBlocks([home, east], { fetch: fake.fetch, urls: ["x"] });
+    expect(two.get(home)).toEqual(one.get(home));
+    expect(one.get(home)!.water).toHaveLength(1);
+    expect(two.get(east)!.water).toHaveLength(1);
+    expect(one.get(home)!.buildings).toEqual([]);
   });
 });

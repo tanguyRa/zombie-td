@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Generate a Zombie TD level pack from OpenStreetMap buildings.
+"""Generate a Zombie TD level pack from OpenStreetMap buildings, water and bridges.
 
     python3 tools/levelgen/levelgen.py --name paris-marais --lat 48.8580 --lon 2.3580
 
-Queries the Overpass API once (building ways around the centre, at the largest
-radius that could be needed), then grows the radius locally in 50 m steps until
-the building count is inside the target range. Writes levels/<name>.json.
+Queries the Overpass API once (building ways, water areas and road bridges
+around the centre, at the largest radius that could be needed), then grows the
+radius locally in 50 m steps until the building count is inside the target
+range. Water areas and bridges are cut to the chosen disc, with the same tags
+as the browser's block loader (web/src/map/overpass.ts). Writes
+levels/<name>.json.
 
 Only this tool touches the network. Tests and the web app read the committed
 JSON.
@@ -18,7 +21,8 @@ import sys
 import time
 
 import requests
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import polygonize, unary_union
 from shapely.validation import make_valid
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
@@ -68,7 +72,9 @@ def kind_of(tags):
 
 
 def query(lat, lon, radius):
-    q = f"[out:json][timeout:120];way[\"building\"](around:{radius:.0f},{lat},{lon});out tags geom;"
+    around = f"(around:{radius:.0f},{lat},{lon});"
+    filters = ['way["building"]', 'nwr["natural"="water"]', 'nwr["waterway"="riverbank"]', 'way["highway"]["bridge"]']
+    q = "[out:json][timeout:120];(" + "".join(f + around for f in filters) + ");out tags geom;"
     for attempt in range(4):
         r = requests.post(OVERPASS_URL, data={"data": q}, headers={"User-Agent": USER_AGENT}, timeout=180)
         if r.status_code == 200:
@@ -82,12 +88,59 @@ def query(lat, lon, radius):
     raise SystemExit("Overpass did not answer")
 
 
+def is_water(tags):
+    return tags.get("natural") == "water" or tags.get("waterway") == "riverbank"
+
+
+def is_bridge(tags):
+    return "highway" in tags and tags.get("bridge", "no") != "no"
+
+
+def rnd(coords):
+    return [[round(x, 2), round(y, 2)] for x, y in coords]
+
+
+def water_within(elements, lat0, lon0, radius):
+    """Water areas (lists of rings, even-odd) and bridge lines cut to the disc."""
+    circle = Point(0, 0).buffer(radius, resolution=64)
+    water, bridges = [], []
+    for el in sorted(elements, key=lambda e: (e.get("type") == "relation", e["id"])):
+        tags = el.get("tags", {})
+        if is_water(tags):
+            if el.get("type") == "way":
+                parts = [el.get("geometry") or []]
+            else:
+                parts = [m.get("geometry") or [] for m in el.get("members", []) if m.get("type") == "way"]
+            lines = [LineString([project(p["lat"], p["lon"], lat0, lon0) for p in g]) for g in parts if len(g) >= 2]
+            polys = list(polygonize(unary_union(lines))) if lines else []
+            if not polys:
+                continue
+            # Even-odd over the faces: a face inside an odd number of rings is water.
+            area = None
+            for f in polys:
+                ring = Polygon(f.exterior)
+                area = ring if area is None else area.symmetric_difference(ring)
+            clipped = make_valid(area).intersection(circle)
+            rings = []
+            for g in [clipped] if clipped.geom_type == "Polygon" else getattr(clipped, "geoms", []):
+                if g.geom_type == "Polygon" and g.area > 0:
+                    rings += [rnd(list(r.coords)[:-1]) for r in [g.exterior, *g.interiors]]
+            if rings:
+                water.append(rings)
+        elif el.get("type") == "way" and is_bridge(tags) and len(el.get("geometry") or []) >= 2:
+            line = LineString([project(p["lat"], p["lon"], lat0, lon0) for p in el["geometry"]]).intersection(circle)
+            for g in [line] if isinstance(line, LineString) else getattr(line, "geoms", []):
+                if isinstance(g, LineString) and not g.is_empty:
+                    bridges.append(rnd(g.coords))
+    return water, bridges
+
+
 def buildings_within(elements, lat0, lon0, radius):
     circle = Point(0, 0).buffer(radius, resolution=64)
     out = []
     for el in elements:
         geom = el.get("geometry")
-        if el.get("type") != "way" or not geom or len(geom) < 4:
+        if el.get("type") != "way" or "building" not in el.get("tags", {}) or not geom or len(geom) < 4:
             continue
         pts = [project(p["lat"], p["lon"], lat0, lon0) for p in geom]
         poly = Polygon(pts)
@@ -145,6 +198,7 @@ def main():
         raise SystemExit(f"no radius up to {a.query_radius:.0f} m gives {a.min_buildings}-{a.max_buildings} buildings; "
                          "adjust --query-radius or the range")
     radius, buildings = best
+    water, bridges = water_within(elements, a.lat, a.lon, radius)
     pack = {
         "name": a.name,
         "center_lat": a.lat,
@@ -154,10 +208,15 @@ def main():
         "generated_at": time.strftime("%Y-%m-%d"),
         "buildings": buildings,
     }
+    # Omitted when empty, like sim-core does.
+    if water:
+        pack["water"] = water
+    if bridges:
+        pack["bridges"] = bridges
     out = a.out or f"levels/{a.name}.json"
     with open(out, "w") as f:
         json.dump(pack, f, separators=(",", ":"))
-    print(f"wrote {out}: {len(buildings)} buildings, radius {radius:.0f} m", file=sys.stderr)
+    print(f"wrote {out}: {len(buildings)} buildings, {len(water)} water areas, {len(bridges)} bridges, radius {radius:.0f} m", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,11 @@ pub struct Building {
     pub polygon: Vec<[f32; 2]>,
 }
 
+/// A water area (river, canal, lake): rings in local meters, not closed. A
+/// point is water when it lies inside an odd number of the area's rings, so
+/// islands are simply more rings.
+pub type WaterArea = Vec<Vec<[f32; 2]>>;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LevelPack {
     pub name: String,
@@ -35,6 +40,14 @@ pub struct LevelPack {
     /// Fences placed by the level itself (polylines, local meters).
     #[serde(default)]
     pub fences: Vec<Vec<[f32; 2]>>,
+    /// Water areas: nobody walks on them, fences can't cross them. Omitted
+    /// when empty, so a level without water serialises as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub water: Vec<WaterArea>,
+    /// Bridges (polylines, local meters): the cells within
+    /// `bridge_half_width_m` of one are never water.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bridges: Vec<Vec<[f32; 2]>>,
     /// Extra playable bounds for synthetic levels: [min_x, min_y, max_x, max_y].
     #[serde(default)]
     pub bounds: Option<[f32; 4]>,
@@ -142,6 +155,8 @@ pub fn grid_city(n_blocks: u32, block_m: f32, street_m: f32, seed: u64) -> Level
         buildings,
         fences: vec![],
         bounds: Some([0.0, 0.0, size, size]),
+        water: Vec::new(),
+        bridges: Vec::new(),
     }
 }
 
@@ -155,6 +170,8 @@ pub fn open_field(size_m: f32) -> LevelPack {
         buildings: vec![],
         fences: vec![],
         bounds: Some([0.0, 0.0, size_m, size_m]),
+        water: Vec::new(),
+        bridges: Vec::new(),
     }
 }
 
@@ -197,6 +214,8 @@ pub fn walled_compound() -> LevelPack {
         buildings,
         fences: vec![ring],
         bounds: Some([0.0, 0.0, 200.0, 200.0]),
+        water: Vec::new(),
+        bridges: Vec::new(),
     }
 }
 

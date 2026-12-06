@@ -2816,6 +2816,7 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Anti-cheat coverage** is a `t4_records` test (a run exiling an
   Airstrike and paying a Barbed wire's surplus verifies), not a golden
   game: the game-script language has no point targets yet.
+
 ## Zombie types
 
 - **Walker and runner** (`docs/CARDS.md`, "Zombie types"): `Sim::zombie_type`
@@ -2856,3 +2857,50 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   indexed by it. A new state takes the next free number there; zombie
   types took 6, so the soldiers' render state (#24) takes another number
   when it rebases.
+
+## Water
+
+- **Data:** a level pack and a map block (`BuildingChunk`) may carry
+  `water` (areas, each a list of rings in local meters) and `bridges`
+  (polylines). A point is water when it is inside an odd number of an
+  area's rings, so a multipolygon's islands are just more rings and no
+  outer/inner roles are needed. Both fields are omitted when empty, so a
+  level, a chunk and a record without water serialise as before.
+- **Source:** OSM `natural=water` and `waterway=riverbank`, ways and
+  multipolygon relations (rivers, canals, lakes, ponds), and road bridges
+  (`highway` with `bridge` other than `no`). The browser's block query
+  asks for them in every block box; `tools/levelgen/levelgen.py` asks for
+  them around the centre (committed levels were not regenerated: no water).
+- **Per block, clipped:** a river crosses many blocks, so unlike a building
+  (one block, by its anchor vertex) every block keeps its own part: water
+  rings (Sutherland–Hodgman) and bridge lines (Liang–Barsky) are clipped to
+  the block's padded query box, in lat/lon, when fetched. A way touching
+  the box is in that box's query whatever the batch, so the cached block
+  does not depend on the batching. Relations' member ways are stitched end
+  to end into rings; pieces that never close are dropped. Elements are
+  taken ways first, then relations, by id. Block cache schema 3; the
+  content hash appends `water, bridges` only when either is not empty.
+- **Cells:** a cell is water (`grid::WATER`) when its centre is in a water
+  area, not within `bridge_half_width_m` (4 m, `config.default.json`) of a
+  bridge line, and on open ground: buildings win over water. A block's
+  water is applied at the reveal with its buildings, to the block's own
+  cells only (centre in its bounds, half-open, like `ring_ready`) and to
+  cells not yet revealed, so the result does not depend on block order or
+  arrival. A whole level's water goes in its one chunk (block 0); a
+  streamed shell may not carry water (`LevelHasBuildings`).
+- **Rules:** water is impassable in every mode and blocks diagonal corner
+  cuts, like a building, so chase and flee fields route around it or over
+  a bridge deck; a pocket cut off by water is walled like any other. A
+  fence whose line crosses a water cell is refused ("fences cannot cross
+  water"), not clipped like a line over a building: a fence across a river
+  would be a fence nobody needs. Swimmers (docs/CARDS.md) are not in yet.
+- **Hash:** the map snapshot's canonical chunk line appends the water
+  rings and bridge lines (integer centimetres, chunk order) only when
+  either is present, so maps without water keep their snapshot hashes. The
+  new `bridge_half_width_m` changed the config hash: `SIM_RULES_VERSION` 5
+  (on top of zombie types' 4); the golden record's final and map hashes
+  did not move.
+- **Drawing:** the worker sends the water cells with the building geometry
+  (again when either count changes); the map draws them as a one pixel per
+  cell bitmap layer (`water`) under the buildings, so what is drawn is
+  exactly what the sim blocks, bridge decks included.

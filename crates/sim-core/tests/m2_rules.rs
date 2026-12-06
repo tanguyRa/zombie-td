@@ -116,7 +116,7 @@ fn random_blocks_level(seed: u64) -> LevelPack {
     }
     // Some fences for the chase mode.
     let fences = vec![vec![[5.0, 25.0], [45.0, 30.0]], vec![[25.0, 3.0], [27.0, 47.0]]];
-    LevelPack { name: "random".into(), center_lat: 0.0, center_lon: 0.0, radius_m: None, buildings, fences, bounds: Some([0.0, 0.0, 60.0, 60.0]) }
+    LevelPack { name: "random".into(), center_lat: 0.0, center_lon: 0.0, radius_m: None, buildings, fences, bounds: Some([0.0, 0.0, 60.0, 60.0]), water: Vec::new(), bridges: Vec::new() }
 }
 
 #[test]

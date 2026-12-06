@@ -3,7 +3,7 @@ import { blockAt, blockBoundsLocal, blockId, blockRowCol, blocksForDisc } from "
 import { BLOCK_MARGIN_M, canonicalChunk, projectBlock, snapshotHash, type BuildingChunk } from "../../src/map/chunks";
 import { fnv1a64Hex, fnv1a64HexBigInt } from "../../src/map/hash";
 import { assignToBlocks } from "../../src/map/overpass";
-import { roundCm, roundHalfUp } from "../../src/map/osm";
+import { metersPerDegLon, roundCm, roundHalfUp } from "../../src/map/osm";
 import { loadLevel, waysFromLevel, wayFromPolygon } from "./fixtures";
 
 const level = loadLevel("paris-marais");
@@ -11,7 +11,7 @@ const CENTER = { lat: level.center_lat, lon: level.center_lon };
 const ways = waysFromLevel(level);
 const ids = blocksForDisc(CENTER.lat, CENTER.lon, 450);
 const raw = assignToBlocks(ways, ids);
-const chunksAt = (c = CENTER) => ids.map((id) => projectBlock({ id, buildings: raw.get(id)! }, c));
+const chunksAt = (c = CENTER) => ids.map((id) => projectBlock({ id, buildings: raw.get(id)!, water: [], bridges: [] }, c));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -33,9 +33,9 @@ describe("projection", () => {
     const id = blockAt(CENTER.lat, CENTER.lon);
     const list = raw.get(id)!;
     expect(list.length).toBeGreaterThan(20);
-    const a = projectBlock({ id, buildings: list }, CENTER);
+    const a = projectBlock({ id, buildings: list, water: [], bridges: [] }, CENTER);
     const shuffled = [...list].reverse();
-    const b = projectBlock({ id, buildings: shuffled }, CENTER);
+    const b = projectBlock({ id, buildings: shuffled, water: [], bridges: [] }, CENTER);
     expect(b).toEqual(a);
     expect(JSON.stringify(b)).toBe(JSON.stringify(a));
     const order = a.buildings.map((x) => x.id);
@@ -67,7 +67,7 @@ describe("projection", () => {
     const big = wayFromPolygon(1, [[cx, cy - 5], [cx + 300, cy], [cx, cy + 5], [cx - 300, cy]], CENTER.lat, CENTER.lon);
     const tiny = wayFromPolygon(2, [[cx, cy], [cx + 3, cy], [cx + 3, cy + 3], [cx, cy + 3]], CENTER.lat, CENTER.lon);
     const got = assignToBlocks([big, tiny], [id]).get(id)!;
-    const chunk = projectBlock({ id, buildings: got }, CENTER);
+    const chunk = projectBlock({ id, buildings: got, water: [], bridges: [] }, CENTER);
     expect(chunk.buildings.map((b) => b.id)).toEqual([1]); // tiny (9 m²) dropped
     const xs = chunk.buildings[0].polygon.map((p) => p[0]);
     expect(Math.min(...xs)).toBeCloseTo(x0 - 49.9, 1);
@@ -159,5 +159,25 @@ describe("snapshot hash", () => {
 
   it("differs between match centres (it hashes the projected chunks)", () => {
     expect(snapshotHash(chunksAt({ lat: CENTER.lat + 0.001, lon: CENTER.lon }))).not.toBe(snapshotHash(chunksAt()));
+  });
+});
+
+describe("water in chunks", () => {
+  it("projects water rings and bridges, and leaves them out when empty", () => {
+    const id = blockAt(CENTER.lat, CENTER.lon);
+    const dry = projectBlock({ id, buildings: [], water: [], bridges: [] }, CENTER);
+    expect("water" in dry || "bridges" in dry).toBe(false);
+    const ring = [CENTER.lat, CENTER.lon, CENTER.lat + 0.0001, CENTER.lon, CENTER.lat + 0.0001, CENTER.lon + 0.0001];
+    const wet = projectBlock({ id, buildings: [], water: [[ring]], bridges: [[CENTER.lat, CENTER.lon, CENTER.lat, CENTER.lon + 0.0001]] }, CENTER);
+    expect(wet.water).toEqual([[[[0, 0], [0, roundCm(0.0001 * 110540)], [roundCm(0.0001 * metersPerDegLon(CENTER.lat)), roundCm(0.0001 * 110540)]]]]);
+    expect(wet.bridges![0][0]).toEqual([0, 0]);
+  });
+
+  it("writes the canonical line sim-core writes (crates/sim-core/tests/water.rs)", () => {
+    const dry: BuildingChunk = { block_id: 5, bounds: [0, 0, 10, 10], buildings: [] };
+    expect(canonicalChunk(dry)).toBe("[5,[0,0,1000,1000],[]]");
+    const wet: BuildingChunk = { ...dry, water: [[[[1, 1], [2, 1], [2, 2], [1, 2]]]], bridges: [[[1, 1.5], [2, 1.5]]] };
+    expect(canonicalChunk(wet)).toBe("[5,[0,0,1000,1000],[],[[[100,100,200,100,200,200,100,200]]],[[100,150,200,150]]]");
+    expect(canonicalChunk({ ...dry, bridges: wet.bridges })).toBe("[5,[0,0,1000,1000],[],[],[[100,150,200,150]]]");
   });
 });

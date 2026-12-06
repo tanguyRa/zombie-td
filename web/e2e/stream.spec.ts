@@ -10,7 +10,7 @@ import { writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import cardsJson from "../../cards.json" with { type: "json" };
 import { blocksForDisc } from "../src/map/blocks";
-import { loadConfig, loadLevel } from "../test/unit/fixtures";
+import { loadConfig, loadLevel, wayFromPolygon, waysFromLevel } from "../test/unit/fixtures";
 import { playPrep, type CardInfo } from "./bot";
 import { expect, hook, test } from "./offline";
 import { fixtureOverpass, verifyChunks } from "./streamfixture";
@@ -72,6 +72,16 @@ async function runWave(page: Page) {
 }
 
 const mapInfo = (page: Page) => hook(page, (h) => h.map!);
+
+test("water areas of the map data are drawn on the map", async ({ page, routeExternal }) => {
+  // A 20 m wide canal running north-south 40 m east of the centre.
+  const canal = { ...wayFromPolygon(1, [[30, -120], [50, -120], [50, 120], [30, 120]], PLACE.lat, PLACE.lon), tags: { natural: "water", water: "canal" } };
+  const ov = fixtureOverpass([...waysFromLevel(level), canal]);
+  await ov.install(routeExternal);
+  await openPicked(page);
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("water");
+  // Without water in the map data there is no water layer (the other tests).
+});
 
 test("a picked place streams its map: first blocks, background rings, a slow then failing block, Retry loading, no re-fetch, headless verify, cached revisit", async ({ page, routeExternal }, info) => {
   // Alone: about 1 min in Chromium and WebKit, Firefox's WASM about 3x

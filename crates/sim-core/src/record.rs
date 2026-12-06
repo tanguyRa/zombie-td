@@ -23,7 +23,7 @@ pub const RECORD_FORMAT: u32 = 1;
 /// fixtures, the golden run record), then regenerate the golden record. A
 /// replay always runs on the version it was recorded with, so a verifier
 /// refuses records of another version.
-pub const SIM_RULES_VERSION: u32 = 4;
+pub const SIM_RULES_VERSION: u32 = 5;
 
 /// A `u64` as 16 lowercase hex digits (hashes: JS numbers can't hold them).
 pub mod hex64 {
@@ -208,7 +208,7 @@ pub struct RunRecord {
 
 /// The snapshot hash of a whole level's buildings (see `mapsnap`).
 fn whole_level_hash(buildings: &[Building]) -> u64 {
-    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: buildings.to_vec() };
+    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: buildings.to_vec(), water: Vec::new(), bridges: Vec::new() };
     snapshot_hash(std::slice::from_ref(&c)).expect("one chunk")
 }
 

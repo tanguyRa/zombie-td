@@ -46,6 +46,9 @@ fn kind_name(k: BuildingKind) -> &'static str {
 
 /// `[block_id,[x0,y0,x1,y1],[[id,"kind",floors_dm,[x,y,...]],...]]`, compact
 /// JSON, integer centimetres and tenths of floors, buildings in id order.
+/// A chunk with water or bridges appends `,[[[x,y,...],...],...]` (each
+/// area's rings) and `,[[x,y,...],...]` (bridge lines), in the chunk's
+/// order; without either the line is unchanged.
 pub fn canonical_chunk(c: &BuildingChunk) -> String {
     let mut bs: Vec<_> = c.buildings.iter().collect();
     bs.sort_by_key(|b| b.id);
@@ -57,7 +60,13 @@ pub fn canonical_chunk(c: &BuildingChunk) -> String {
         })
         .collect();
     let bounds = [cm(c.bounds[0]), cm(c.bounds[1]), cm(c.bounds[2]), cm(c.bounds[3])];
-    serde_json::to_string(&(c.block_id, bounds, buildings)).expect("canonical chunk serialises")
+    if c.water.is_empty() && c.bridges.is_empty() {
+        return serde_json::to_string(&(c.block_id, bounds, buildings)).expect("canonical chunk serialises");
+    }
+    let line = |l: &Vec<[f32; 2]>| l.iter().flat_map(|&[x, y]| [cm(x), cm(y)]).collect::<Vec<i64>>();
+    let water: Vec<Vec<Vec<i64>>> = c.water.iter().map(|a| a.iter().map(line).collect()).collect();
+    let bridges: Vec<Vec<i64>> = c.bridges.iter().map(line).collect();
+    serde_json::to_string(&(c.block_id, bounds, buildings, water, bridges)).expect("canonical chunk serialises")
 }
 
 /// `"zt-map-v1\n"` then each chunk's canonical line + `"\n"` in ascending
@@ -78,11 +87,11 @@ pub fn snapshot_hash(chunks: &[BuildingChunk]) -> Result<u64, u64> {
 }
 
 /// The snapshot of a whole level: `snapshot_hash` of one chunk, block id 0,
-/// bounds `[0, 0, 0, 0]`, holding every building of the level. (`Match::new`
+/// bounds `[0, 0, 0, 0]`, holding every building, water area and bridge of the level. (`Match::new`
 /// wraps the level as block 0 with unbounded bounds, which have no
 /// centimetre form; the zeros stand for "no block grid".)
 pub fn level_snapshot_hash(level: &LevelPack) -> u64 {
-    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone() };
+    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone(), water: level.water.clone(), bridges: level.bridges.clone() };
     snapshot_hash(std::slice::from_ref(&c)).expect("one chunk")
 }
 
@@ -132,7 +141,7 @@ mod tests {
 
     #[test]
     fn duplicate_block_is_refused() {
-        let c = BuildingChunk { block_id: 4, bounds: [0.0, 0.0, 10.0, 10.0], buildings: Vec::new() };
+        let c = BuildingChunk { block_id: 4, bounds: [0.0, 0.0, 10.0, 10.0], buildings: Vec::new(), water: Vec::new(), bridges: Vec::new() };
         assert_eq!(snapshot_hash(&[c.clone(), c]), Err(4));
     }
 }

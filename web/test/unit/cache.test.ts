@@ -1,5 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fnv1a64Hex } from "../../src/map/hash";
 import { IdbBlockCache, MemoryBlockCache, SCHEMA_VERSION, blockContentHash, makeCachedBlock, openBlockCache, type BlockStore } from "../../src/map/cache";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -62,7 +63,17 @@ describe("block content hash", () => {
     expect(blockContentHash(7, [B1, { ...B2, floors: 2.1 }])).not.toBe(h);
     expect(blockContentHash(7, [B1, { ...B2, ring: [...B2.ring.slice(0, 5), 2.3603] }])).not.toBe(h);
     const c = makeCachedBlock(7, [B1, B2], new Date("2026-11-22T10:00:00Z"));
-    expect(c).toEqual({ id: 7, schema: SCHEMA_VERSION, fetchedAt: "2026-11-22T10:00:00.000Z", hash: h, buildings: [B2, B1] });
+    expect(c).toEqual({ id: 7, schema: SCHEMA_VERSION, fetchedAt: "2026-11-22T10:00:00.000Z", hash: h, buildings: [B2, B1], water: [], bridges: [] });
+  });
+
+  it("covers water and bridges, and is unchanged for a block without them", () => {
+    const h = blockContentHash(7, [B1]);
+    expect(h).toBe(fnv1a64Hex(JSON.stringify([7, [[B1.id, B1.kind, B1.floors, B1.ring]]])));
+    const water = [[[48.85, 2.35, 48.86, 2.35, 48.86, 2.36]]];
+    const wet = makeCachedBlock(7, [B1], new Date(), SCHEMA_VERSION, { water, bridges: [] });
+    expect(wet.hash).not.toBe(h);
+    expect(wet.water).toEqual(water);
+    expect(blockContentHash(7, [B1], { water: [], bridges: [[48.85, 2.35, 48.86, 2.35]] })).not.toBe(h);
   });
 });
 

@@ -254,6 +254,8 @@ export interface Geometry {
   /** 8 per building: centroid x, y, area m², floors, cells, wave, size band,
    *  band scale (WasmMatch.building_info). */
   buildingInfo: Float32Array;
+  /** Water cell indices (row-major on the grid, WasmMatch.water_cells). */
+  waterCells: Uint32Array;
 }
 
 export interface Perf {

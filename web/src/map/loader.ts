@@ -21,7 +21,7 @@
 // as an uncaught error in the console.
 
 import { blocksForDisc, blocksForRing, type BlockId, type LatLon } from "./blocks";
-import { MemoryBlockCache, makeCachedBlock, type BlockStore, type CachedBlock } from "./cache";
+import { MemoryBlockCache, SCHEMA_VERSION, makeCachedBlock, type BlockStore, type CachedBlock } from "./cache";
 import { BLOCK_MARGIN_M, CELL_SIZE_M, projectBlock, snapshotHash, type BuildingChunk } from "./chunks";
 import type { FetchFn } from "./osm";
 import { fetchBlocks } from "./overpass";
@@ -504,7 +504,8 @@ export class MapLoader {
           if (signal.aborted) throw abortError();
           const now = this.opts.now();
           for (const id of batch) {
-            const block = makeCachedBlock(id, got.get(id) ?? [], now);
+            const raw = got.get(id)!;
+            const block = makeCachedBlock(id, raw.buildings, now, SCHEMA_VERSION, raw);
             try {
               await this.opts.cache.put(block);
             } catch {
