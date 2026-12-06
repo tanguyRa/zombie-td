@@ -219,11 +219,11 @@ const TIPS: Record<string, Record<string, string>> = {
     scatter: "The 3 mines land somewhere within 10 m of the point you pick.",
   },
   bait: {
-    pull: "Zombies within 80 m head for it instead of following their route. A civilian or soldier within their reach still comes first.",
+    pull: "Zombies within 80 m with a clear line to it (no building, water or fence in between) head for it instead of following their route. A civilian or soldier within their reach still comes first.",
     toughness: "The bait has 300 HP. A zombie claws at 10 HP per second, so a lone zombie needs ~30 s to destroy it.",
   },
   car_alarm: {
-    pull: "Zombies within 100 m head for it instead of following their route. A civilian or soldier within their reach still comes first.",
+    pull: "Zombies within 100 m with a clear line to it (no building, water or fence in between) head for it instead of following their route. A civilian or soldier within their reach still comes first.",
     duration: "Rings for 10 s, then the zombies go back to their route.",
   },
 };

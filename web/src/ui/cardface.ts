@@ -178,7 +178,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Lure",
     icon: "lure",
     short: "Pulls zombies toward a point.",
-    long: () => "Pick a point on the map. Zombies nearby head for it instead of following their route, until they destroy it.",
+    long: () => "Pick a point on the map. Zombies nearby with a clear line to it head for it instead of following their route, until they destroy it.",
   },
   trap: {
     name: "Trap",
@@ -342,7 +342,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "pull",
     short: "How far it draws zombies from.",
     long: (c) =>
-      c.effect.type === "lure" ? `Zombies within ${fmt(c.effect.radius_m)} m head for it instead of following their route. A civilian or soldier within their reach still comes first.` : "",
+      c.effect.type === "lure" ? `Zombies within ${fmt(c.effect.radius_m)} m with a clear line to it (no building, water or fence in between) head for it instead of following their route. A civilian or soldier within their reach still comes first.` : "",
   },
   duration: {
     name: "Duration",

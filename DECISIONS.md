@@ -3218,14 +3218,15 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   they keep hunting zombies down the threat field, so a bait gathers
   zombies where a paratrooper dropped next to it can shoot them.
 - **Water**: a lure point on water (or a building, fence or gate) moves to
-  the nearest open cell, which can be a bridge deck or the near bank. The
-  pull is a straight line that ignores water, like walls: a zombie across
-  a river from the lure presses on the bank until the lure ends, it does
-  not look for a bridge. Same per-lure-field caveat as above.
-- **Gates**: zombies treat a gate like a fence here too: pulled against
-  one, they push on it without breaking it (only the chase route claws at
-  fences and gates). A lure behind a fence line holds zombies at the
-  fence, which is the point of baiting them away from it.
+  the nearest open cell, which can be a bridge deck or the near bank.
+  Water blocks the line of sight like a wall, so a zombie across a river
+  from the lure is not pulled: it keeps to the chase route (it does not
+  look for a bridge to the lure). Same per-lure-field caveat as above.
+- **Gates and fences**: a gate blocks the pull like a fence. A zombie
+  with a fence or gate between it and the lure is not pulled, so it keeps
+  to the chase route and claws at fences and gates there as usual; a lure
+  never holds zombies pressed against a fence. A bait outside the fences
+  draws zombies away from them only while nothing stands in between.
 - **Quarantine zones**: the pull ignores the junk detour cost (it does not
   use the chase field), so a lured zombie walks straight through junk, at
   `quarantine_speed_factor` like everyone else on junk. A bait can sit on
