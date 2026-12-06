@@ -437,12 +437,14 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   expect(await reach()).toEqual({ on: false, reach: null });
   await page.keyboard.press("Escape");
 
-  // Hunting rifles: a 55 m ring, gone once the card is placed.
-  const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50)?.index))!;
+  // Hunting rifles over a building: its 55 m × that building's band scale
+  // (the range the garrison will have), gone once the card is placed.
+  const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50 && x.scale !== 1)?.index))!;
+  const scale = (await hookWith(page, (h, i) => h.buildings[i].scale, b))!;
   await clickCard(page, 0);
   const p = (await hookWith(page, (h, i) => h.buildingPoint(i), b))!;
   await clickSim(page, p[0], p[1]);
-  await expect.poll(reach).toEqual({ on: true, reach: { radius: 55, deadZone: 0 } });
+  await expect.poll(reach).toEqual({ on: true, reach: { radius: 55 * scale, deadZone: 0 } });
   expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
   await expect.poll(reach).toEqual({ on: false, reach: null });
 });
@@ -546,6 +548,8 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
       await page.mouse.move(s.x + 1, s.y);
       await page.mouse.move(s.x, s.y);
       await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[b.band]} building · range ${(40 * b.scale).toFixed(0)} m`);
+      // The targeting ring around the pointer: that same range.
+      await expect.poll(() => hook(page, (h) => h.drawn.reach?.radius)).toBeCloseTo(40 * b.scale, 4);
       await clickSim(page, p[0], p[1]);
       picked.push(bands[b.band]);
       // Selected buildings: their bands in the hint.

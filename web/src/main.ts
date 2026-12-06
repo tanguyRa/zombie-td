@@ -321,10 +321,13 @@ async function waveAct(action: Action): Promise<void> {
 // footprints land on the map's buildings.
 const explore = createExplore({ presets: PRESETS, onStart: enterGame });
 const map = explore.map;
-// Hovering a building shows its size band (the `buildings` layer is pickable).
+// Hovering a building shows its size band (the `buildings` layer is pickable),
+// and a building card's targeting ring takes that building's range.
+let hoveredBuilding: Bld | null = null;
 const overlay = new MapboxOverlay({
   interleaved: false,
   layers: [],
+  onHover: ({ object, layer }) => void (hoveredBuilding = layer?.id === "buildings" && object ? (object as Bld) : null),
   getTooltip: ({ object, layer }) => (layer?.id === "buildings" && object ? bandText(object as Bld, sel?.card.target === "buildings" ? sel.card.card : undefined) : null),
 });
 map.addControl(overlay);
@@ -549,7 +552,7 @@ async function onMapClick(x: number, y: number) {
  *  highlighted `validBuildings`). */
 function unavailable(b: number): string | null {
   if (validBuildings().some((v) => v.index === b)) return null;
-  for (let i = 0; i < towers.length; i += 5) if (towers[i] === b) return "already holds a card";
+  if (structures.some((s) => s.kind.type === "garrison" && s.kind.buildings.includes(b))) return "already holds a card";
   const bld = buildings[b];
   if (bld && bld.cells === 0) return "too small to garrison";
   return "outside the revealed area";
@@ -1395,12 +1398,15 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
 };
 /** The selected card's reach around the pointer (a preview: nothing is sent),
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
- *  or a replay (read-only: nothing is targeted). */
+ *  or a replay (read-only: nothing is targeted). A building card over a
+ *  building: the range that building's band gives it (the core's rule). */
 function targetingRing(): { at: number[]; radius: number; deadZone: number; rgb: [number, number, number] } | null {
   if (!sel?.hover || isFence(sel) || !inGame() || replay) return null;
   const def = CARDS.get(sel.card.card);
   const r = def && cardFace(def).reach;
-  return r ? { at: sel.hover, ...r, rgb: KIND_RGB[def.kind] } : null;
+  if (!r) return null;
+  const scale = sel.card.target === "buildings" && hoveredBuilding ? hoveredBuilding.scale : 1;
+  return { at: sel.hover, radius: r.radius * scale, deadZone: r.deadZone, rgb: KIND_RGB[def.kind] };
 }
 
 function draftOver(): boolean {
@@ -1566,6 +1572,7 @@ function setGeometry(g: Geometry) {
     buildings.push({ polygon: poly, index: b, x: info[j], y: info[j + 1], area: info[j + 2], floors: info[j + 3], cells: info[j + 4], wave: info[j + 5], band: info[j + 6], scale: info[j + 7] });
   }
   pdCache.t = null;
+  hoveredBuilding = null;
 }
 
 // ---------------------------------------------------------------- UI
