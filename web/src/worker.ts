@@ -340,14 +340,16 @@ function loop(gen: number) {
       }
     }
   } else acc = 0;
-  if (stepped || paused !== lastPausedSent) {
+  const pauseChanged = paused !== lastPausedSent;
+  if (stepped || pauseChanged) {
     lastPausedSent = paused;
     publish();
     const st = status();
     if (st.phase !== lastPhase) afterChange();
     else {
       sendStatus(st);
-      if (now - lastPlacementsSend > 250) sendPlacements();
+      // A pause always sends placements, so the paused frame is current.
+      if (pauseChanged || now - lastPlacementsSend > 250) sendPlacements();
     }
   }
   const fast = !paused && speed === 0 && m.phase() === "running";
