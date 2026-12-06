@@ -9,7 +9,7 @@ import type { BuildingChunk } from "./map/chunks";
 // meters (grid origin at a corner).
 
 export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_won";
-export type CardKind = "fortification" | "armament" | "tactical";
+export type CardKind = "fortification" | "armament" | "tactical" | "trap";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
 export type TargetKind = "buildings" | "polyline" | "point" | "points";
@@ -277,8 +277,9 @@ export type FromWorker =
   | { type: "status"; status: MatchStatus; perf: Perf }
   /** Hand, structures, results: after actions and phase changes. */
   | { type: "state"; hand: HandCard[]; structures: Structure[]; results: WaveResult[]; attempts: WaveAttempt[] }
-  /** Shooters [building or -1, x, y, range, kills] and fence and gate cells [x, y, hp share, gate 0/1]. */
-  | { type: "placements"; towers: Float32Array; fences: Float32Array }
+  /** Shooters [building or -1, x, y, range, kills], fence and gate cells [x,
+   *  y, hp share, gate 0/1], spike strip cells and mines not burst yet [x, y]. */
+  | { type: "placements"; towers: Float32Array; fences: Float32Array; spikes: Float32Array; mines: Float32Array }
   | { type: "action"; id: number; action: Action; error: ActionError | null }
   /** `aborted` instead of a result when there is no match to ask (stopped,
    *  re-initialised) or the query is not allowed: the request settles. */

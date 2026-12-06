@@ -258,6 +258,10 @@ with its hash checks. Step by step:
      fence, **Cancel** (or Esc) puts the
      card back in the hand and gives the supply back. Convoy routes are
      still dragged.
+   - **traps**: drag a Spike strip across a street (up to 30 m; it hurts
+     and slows every zombie crossing it, all match), or click a point for
+     Landmines (3 mines scattered near it; each bursts on the first zombie
+     to reach it, hurting everyone around, and is gone).
    A refused play says why (for example "fence is 512 m, Light fence allows
    400 m"). **Mulligan** (1 supply, once per wave, before playing a card)
    draws a new hand. **Keep** on a card keeps it for the next wave (up to

@@ -3,7 +3,7 @@
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
 import type { Locator, Page } from "@playwright/test";
-import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, LOAD_WAIT_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
+import { centreOn, clickCard, clickKeep, clickSim, CORNERS, dragSim, expectApart, LOAD_WAIT_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -715,6 +715,53 @@ test("tactical cards: refused in prep with a message, played mid-wave with a cli
   expect(e!.message).toMatch(/^[a-z_]+ is a fortification card: it can only be played during prep, not during a wave in progress$/);
   // Repair and pull-down are prep only.
   expect(await hook(page, (h) => h.pullDown(0))).toMatchObject({ error: "wrong_phase", message: "pull down is not allowed during a wave in progress" });
+});
+
+test("trap cards: a spike strip dragged and landmines clicked in prep are drawn on the map", async ({ page }) => {
+  // A profile deck with 3 Spike strips and 3 Landmines in place of the
+  // starter's Rifles and Hunting rifles; seed 1's first hand holds both.
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const model = x.state.instances.find((c) => c.instanceId === starter.instanceIds[0])!;
+    const traps = ["spike_strip", "spike_strip", "spike_strip", "landmines", "landmines", "landmines"].map((cardId, i) => ({ ...model, cardId, instanceId: `${model.instanceId}-trap${i}` }));
+    x.state.instances.push(...traps);
+    x.state.decks.push({ id: "deck-traps", name: "Traps", instanceIds: [...traps.map((c) => c.instanceId), ...starter.instanceIds.slice(6)], updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-traps");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const hand = await hook(page, (h) => h.hand);
+  const si = hand.findIndex((c) => c.card === "spike_strip");
+  const mi = hand.findIndex((c) => c.card === "landmines");
+  expect(si >= 0 && mi >= 0, JSON.stringify(hand.map((c) => c.card))).toBe(true);
+  expect(hand[si].kind).toBe("trap");
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  const layers = () => hook(page, (h) => h.drawn.layers.filter((l) => l === "spikes" || l === "mines"));
+  expect(await layers()).toEqual([]);
+
+  // The spike strip is dragged like a route, up to its 30 m.
+  const err = await uiAction(page, async () => {
+    await clickCard(page, si);
+    await expect(page.locator("#hint")).toHaveText("Drag a line on open ground (up to 30 m)");
+    await dragSim(page, [cx - 10, cy - 50], [cx + 10, cy - 50]);
+  });
+  expect(err).toBeNull();
+  await expect.poll(layers).toEqual(["spikes"]);
+
+  // Landmines: one click on a point.
+  const left = await hook(page, (h) => h.hand.findIndex((c) => c.card === "landmines"));
+  const err2 = await uiAction(page, async () => {
+    await clickCard(page, left);
+    await clickSim(page, cx, cy - 50);
+  });
+  expect(err2).toBeNull();
+  await expect.poll(layers).toEqual(["spikes", "mines"]);
 });
 
 test("fog: the next ring is darkened and holds no agents", async ({ page }) => {

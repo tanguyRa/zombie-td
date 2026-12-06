@@ -31,7 +31,7 @@ impl std::fmt::Display for Rarity {
     }
 }
 
-/// When a card can be played: fortifications and armaments in prep,
+/// When a card can be played: fortifications, armaments and traps in prep,
 /// tactical cards while the wave runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +39,7 @@ pub enum CardKind {
     Fortification,
     Armament,
     Tactical,
+    Trap,
 }
 
 impl std::fmt::Display for CardKind {
@@ -47,6 +48,7 @@ impl std::fmt::Display for CardKind {
             CardKind::Fortification => "fortification",
             CardKind::Armament => "armament",
             CardKind::Tactical => "tactical",
+            CardKind::Trap => "trap",
         })
     }
 }
@@ -103,7 +105,7 @@ impl WeaponDef {
 }
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
-/// `garrison`, `unit`, `strike`.
+/// `garrison`, `unit`, `strike`, `spikes`, `mines`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -136,16 +138,24 @@ pub enum Effect {
     /// `pulses` pulses of `damage` to every zombie within `radius_m` of a
     /// point, the first `delay_s` after the play, then every `interval_s`.
     Strike { delay_s: f32, radius_m: f32, damage: u16, pulses: u32, interval_s: f32 },
+    /// A spike strip along a line of at most `length_m` placed meters, for
+    /// the rest of the match: `damage` to each zombie crossing it, which is
+    /// then slowed for `slow_s` (`Config::slow_factor`).
+    Spikes { length_m: f32, damage: u16, slow_s: f32 },
+    /// `mines` mines scattered within `scatter_m` of a point. Each bursts
+    /// once, when a zombie comes within `trigger_m`: `damage` to every
+    /// zombie within `radius_m`, and civilians there die.
+    Mines { mines: u32, scatter_m: f32, trigger_m: f32, radius_m: f32, damage: u16 },
 }
 
 impl Effect {
     pub fn target_kind(&self) -> TargetKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } => TargetKind::Polyline,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
             Effect::Garrison { .. } => TargetKind::Buildings,
             Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Strike { .. } => TargetKind::Point,
+            Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } => TargetKind::Point,
         }
     }
     /// The card kind this effect belongs to.
@@ -154,6 +164,7 @@ impl Effect {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
+            Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
         }
     }
 }
@@ -290,6 +301,8 @@ impl CardDb {
                     *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && *speed_m_s > 0.0
                 }
                 Effect::Strike { delay_s, radius_m, pulses, interval_s, .. } => *delay_s >= 0.0 && *radius_m > 0.0 && *pulses > 0 && *interval_s > 0.0,
+                Effect::Spikes { length_m, slow_s, .. } => *length_m > 0.0 && *slow_s >= 0.0,
+                Effect::Mines { mines, scatter_m, trigger_m, radius_m, .. } => *mines > 0 && *scatter_m >= 0.0 && *trigger_m > 0.0 && *radius_m > 0.0,
             };
             if !ok {
                 return Err(format!("cards: {} has invalid effect numbers", c.id));

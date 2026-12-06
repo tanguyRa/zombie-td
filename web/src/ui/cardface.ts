@@ -23,7 +23,9 @@ export type EffectDef =
   | { type: "gate"; gates: number; width_m: number; cell_hp: number }
   | { type: "garrison"; buildings: number; weapon: WeaponDef }
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
-  | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef };
+  | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef }
+  | { type: "spikes"; length_m: number; damage: number; slow_s: number }
+  | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -171,6 +173,12 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     long: (c) =>
       `A one-off call for help during a wave: a strike, a soldier or a vehicle. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
   },
+  trap: {
+    name: "Trap",
+    icon: "trap",
+    short: "Spikes and mines laid on the map.",
+    long: () => "Lay it on the map during prep. It waits there for the zombies that cross it, for the rest of the match or until it goes off.",
+  },
   common: rarity("Common", "common"),
   uncommon: rarity("Uncommon", "uncommon"),
   rare: rarity("Rare", "rare"),
@@ -194,6 +202,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     long: (c, n) => {
       const e = c.effect;
       if (e.type === "fence") return `Up to ${fmt(e.length_m)} m of fence, placed corner by corner.`;
+      if (e.type === "spikes") return `A strip up to ${fmt(e.length_m)} m long, dragged across a street.`;
       if (e.type !== "quarantine") return "";
       return (
         `Up to ${fmt(e.length_m)} m of junk ${fmt(e.width_m)} m wide, placed corner by corner. Everyone inside moves at ×${n.quarantineSpeedFactor}; ` +
@@ -240,7 +249,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "damage",
     short: "Damage per hit.",
     long: (c, n) => {
-      const d = weaponOf(c)?.damage ?? (c.effect.type === "strike" ? c.effect.damage : 0);
+      const e = c.effect;
+      const d = weaponOf(c)?.damage ?? (e.type === "strike" || e.type === "spikes" || e.type === "mines" ? e.damage : 0);
       if (d >= 1000) return "Kills every zombie it hits.";
       return `${fmt(d)} damage per hit. Zombies have ${fmt(n.zombieHp)} HP, so one needs ${plural(hits(d, n), "hit")}.`;
     },
@@ -285,7 +295,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Area",
     icon: "area",
     short: "Size of the area hit.",
-    long: (c) => (c.effect.type === "strike" ? `Hits everything within ${fmt(c.effect.radius_m)} m of the point.` : ""),
+    long: (c) =>
+      c.effect.type === "strike" ? `Hits everything within ${fmt(c.effect.radius_m)} m of the point.`
+      : c.effect.type === "mines" ? `Each mine that bursts hits everyone within ${fmt(c.effect.radius_m)} m of it, people included.`
+      : "",
   },
   burn: {
     name: "Burn",
@@ -302,7 +315,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Scatter",
     icon: "scatter",
     short: "Lands near, not on, the point.",
-    long: (c) => (c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then hunts the nearest zombie at ${fmt(c.effect.speed_m_s ?? 0)} m/s. Zombies can bite it.` : ""),
+    long: (c) =>
+      c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then hunts the nearest zombie at ${fmt(c.effect.speed_m_s ?? 0)} m/s. Zombies can bite it.`
+      : c.effect.type === "mines" ? `The ${fmt(c.effect.mines)} mines land somewhere within ${fmt(c.effect.scatter_m)} m of the point you pick.`
+      : "",
   },
   route: {
     name: "Route",
@@ -322,9 +338,9 @@ export interface CardFace {
   cost: number;
   stats: [Keyword, string][];
   line: string | null;
-  /** The targeting ring, in meters: the weapon's range (garrison, unit) or
-   *  the strike's area, and the weapon's dead zone (0 without one). Fences
-   *  and gates have none. */
+  /** The targeting ring, in meters: the weapon's range (garrison, unit),
+   *  the strike's area or where mines land, and the weapon's dead zone (0
+   *  without one). Fences, gates, quarantine zones and spike strips have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -362,10 +378,17 @@ export function cardFace(c: CardDef): CardFace {
       s.push(["delay", `${e.delay_s} s`], e.follows_path ? ["route", `${e.speed_m_s} m/s`] : ["scatter", `${e.scatter_m ?? 0} m`]);
       weapon(e.weapon, false);
       break;
+    case "spikes":
+      s.push(["length", `${e.length_m} m`], ["damage", String(e.damage)]);
+      break;
+    case "mines":
+      s.push(["area", `${e.radius_m} m`], ["damage", String(e.damage)], ["scatter", `${e.scatter_m} m`]);
+      break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" ? null
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" ? null
     : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
+    : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,
     keywords: (c.keywords ?? []).map((k) => CARD_KEYWORDS[k]) };

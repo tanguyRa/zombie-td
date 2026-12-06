@@ -12,6 +12,7 @@ export const ICONS: Record<string, string> = {
   fortification: '<path d="M3 7h18v13H3z"/><path d="M3 11.5h18M3 16h18M8 7v4.5M15 7v4.5M11.5 11.5V16M5 16v4M18 16v4"/>',
   armament: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
   tactical: '<path d="M12 21s-6-5.7-6-10.5a6 6 0 0 1 12 0C18 15.3 12 21 12 21z"/><path d="M12 7.5v6M9 10.5h6"/>',
+  trap: '<path d="M3 20h18"/><path d="M5 20 8 13l3 7M10 20l3-7 3 7M15 20l3-7 3 7" opacity=".6"/><circle cx="12" cy="7" r="3"/><path d="M12 2v2M8 4l1.2 1.2M16 4l-1.2 1.2"/>',
   rarity: '<path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18M9 4l3 16 3-16" opacity=".6"/>',
   // Stat keywords.
   length: '<path d="m3 15 12-12 6 6L9 21z"/><path d="m7 11 2 2M10 8l2 2M13 5l2 2M5.5 14.5l1 1"/>',

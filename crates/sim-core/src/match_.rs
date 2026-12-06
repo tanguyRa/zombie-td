@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
-use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
+use crate::sim::{AreaEffect, Clock, GamePhase, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
 /// Waves in a match.
 pub const WAVES: u8 = 8;
@@ -1344,31 +1344,7 @@ impl Match {
                 if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
                     return Err(ActionError::OutsideRevealed);
                 }
-                let [mut x, mut y] = pts[0];
-                if !*follows_path && *scatter_m > 0.0 {
-                    // Landing spot: uniform in the scatter disc (rejection, no trig).
-                    let rng = &mut self.state.cards.effects_rng;
-                    let s = *scatter_m;
-                    for _ in 0..16 {
-                        let dx = (rng.f32() * 2.0 - 1.0) * s;
-                        let dy = (rng.f32() * 2.0 - 1.0) * s;
-                        if dx * dx + dy * dy <= s * s {
-                            if self.point_revealed(x + dx, y + dy) {
-                                x += dx;
-                                y += dy;
-                            }
-                            break;
-                        }
-                    }
-                    let sim = &self.state.sim;
-                    let c = sim.grid.cell_of(x, y);
-                    if sim.grid.kind[c] != WALK {
-                        match sim.nearest_walkable(c) {
-                            Some(t) => [x, y] = sim.grid.cell_center(t),
-                            None => return Err(ActionError::Placement { reason: "no open ground near this point".into() }),
-                        }
-                    }
-                }
+                let [x, y] = if !*follows_path && *scatter_m > 0.0 { self.scatter(pts[0], *scatter_m)? } else { pts[0] };
                 let sim = &mut self.state.sim;
                 let from = sim.tick + self.cfg.ticks(*delay_s);
                 let speed = speed_m_s * self.cfg.dt();
@@ -1387,6 +1363,31 @@ impl Match {
                 let next_tick = sim.tick + self.cfg.ticks(*delay_s);
                 let interval_ticks = self.cfg.ticks(*interval_s).max(1);
                 sim.effects.push(AreaEffect { x: *x, y: *y, radius_m: *radius_m, damage: *damage, next_tick, interval_ticks, pulses_left: *pulses, kills: 0 });
+            }
+            (Effect::Spikes { length_m, damage, slow_s }, Target::Polyline(pts)) => {
+                let sim = &mut self.state.sim;
+                let (len, open) = sim.fence_preview(pts).map_err(|reason| ActionError::Placement { reason })?;
+                if len > length_m + 1e-3 {
+                    return Err(ActionError::Placement { reason: format!("spike strip is {len:.0} m, {} allows {length_m:.0} m", def.name) });
+                }
+                let mut cells: Vec<u32> = open.iter().filter(|&&c| sim.grid.kind[c] == WALK).map(|&c| c as u32).collect();
+                if cells.is_empty() {
+                    return Err(ActionError::Placement { reason: "spikes go on open ground".into() });
+                }
+                cells.sort_unstable();
+                cells.dedup();
+                let slow_ticks = self.cfg.ticks(*slow_s).min(u16::MAX as u32) as u16;
+                sim.spikes.push(SpikeStrip { cells, damage: *damage, slow_ticks });
+            }
+            (Effect::Mines { mines, scatter_m, trigger_m, radius_m, damage }, Target::Point(p)) => {
+                if !self.point_revealed(p[0], p[1]) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                // All spots first: a refusal leaves no mine behind.
+                let spots = (0..*mines).map(|_| self.scatter(*p, *scatter_m)).collect::<Result<Vec<_>, _>>()?;
+                for [x, y] in spots {
+                    self.state.sim.mines.push(Mine { x, y, trigger_m: *trigger_m, radius_m: *radius_m, damage: *damage });
+                }
             }
             _ => return Err(ActionError::WrongTarget { card: def.id.clone(), expected }),
         }
@@ -1408,6 +1409,34 @@ impl Match {
             cs.played_this_prep += 1;
         }
         Ok(())
+    }
+
+    /// A spot uniform in the disc of radius `s` around `p` (rejection, no
+    /// trig; `p` itself if the spot drawn is not revealed), moved to the
+    /// nearest open cell. Draws from the card effects stream.
+    fn scatter(&mut self, p: [f32; 2], s: f32) -> Result<[f32; 2], ActionError> {
+        let [mut x, mut y] = p;
+        let rng = &mut self.state.cards.effects_rng;
+        for _ in 0..16 {
+            let dx = (rng.f32() * 2.0 - 1.0) * s;
+            let dy = (rng.f32() * 2.0 - 1.0) * s;
+            if dx * dx + dy * dy <= s * s {
+                if self.point_revealed(x + dx, y + dy) {
+                    x += dx;
+                    y += dy;
+                }
+                break;
+            }
+        }
+        let sim = &self.state.sim;
+        let c = sim.grid.cell_of(x, y);
+        if sim.grid.kind[c] != WALK {
+            match sim.nearest_walkable(c) {
+                Some(t) => [x, y] = sim.grid.cell_center(t),
+                None => return Err(ActionError::Placement { reason: "no open ground near this point".into() }),
+            }
+        }
+        Ok([x, y])
     }
 
     fn mulligan(&mut self) -> Result<(), ActionError> {
@@ -2189,7 +2218,7 @@ impl Match {
     /// fatigue, spawn positions, stats and, while a wave runs, the published
     /// fields and the pending field jobs), the wave, phase, agents in play,
     /// applied blocks, the wave's starting civilians, newcomers and counters,
-    /// the results so far (without their hashes), shooters and strikes, and
+    /// the results so far (without their hashes), shooters, strikes, traps and
     /// the card state. Two matches with the same hash play on identically,
     /// so T4 can find the first tick where two runs diverge. Excludes inputs
     /// and what a retry must not reset (retries, the log, the match tick)
@@ -2248,6 +2277,31 @@ impl Match {
             }
             for v in [e.damage as u32, e.next_tick, e.interval_ticks, e.pulses_left, e.kills] {
                 eat(&v.to_le_bytes());
+            }
+        }
+        // Traps and the zombies they slowed, only when some are on the map
+        // (older hashes hold).
+        if !sim.spikes.is_empty() {
+            eat(&[5]);
+            for s in &sim.spikes {
+                eat(&(s.cells.len() as u32).to_le_bytes());
+                for c in &s.cells {
+                    eat(&c.to_le_bytes());
+                }
+                eat(&s.damage.to_le_bytes());
+                eat(&s.slow_ticks.to_le_bytes());
+            }
+            for v in &sim.slow[..sim.n] {
+                eat(&v.to_le_bytes());
+            }
+        }
+        if !sim.mines.is_empty() {
+            eat(&[6]);
+            for m in &sim.mines {
+                for v in [m.x, m.y, m.trigger_m, m.radius_m] {
+                    eat(&v.to_bits().to_le_bytes());
+                }
+                eat(&m.damage.to_le_bytes());
             }
         }
         // Cards: supply, hand, deck, discard, RNG positions, structures.
@@ -2410,12 +2464,23 @@ mod tests {
             ("chase job pending", |m| m.state.sim.chase_job = false),
             ("cells broken under the chase job", |m| m.state.sim.chase_breaks.push(7)),
             ("cells broken under the threat job", |m| m.state.sim.threat_breaks.push(7)),
+            ("spike strip", |m| m.state.sim.spikes.push(SpikeStrip { cells: vec![7], damage: 20, slow_ticks: 40 })),
+            ("mine", |m| m.state.sim.mines.push(Mine { x: 1.0, y: 2.0, trigger_m: 1.5, radius_m: 8.0, damage: 150 })),
         ];
         for (name, edit) in edits {
             let mut m = running();
             edit(&mut m);
             assert_ne!(m.state_hash(), base, "{name} is not in the hash");
         }
+        // A slowed zombie, with a spike strip on the map.
+        let with_strip = || {
+            let mut m = running();
+            m.state.sim.spikes.push(SpikeStrip { cells: vec![7], damage: 20, slow_ticks: 40 });
+            m
+        };
+        let mut slowed = with_strip();
+        slowed.state.sim.slow[3] = 1;
+        assert_ne!(slowed.state_hash(), with_strip().state_hash(), "slow is not in the hash");
         // Threat values above `threat_limit` are never read exactly (the lazy
         // job leaves them unfinished): they don't count.
         let mut m = running();

@@ -161,6 +161,28 @@ pub struct AreaEffect {
     pub kills: u32,
 }
 
+/// A spike strip (trap card): the open cells it lies on, sorted. A zombie
+/// on one of them takes `damage` and is slowed for `slow_ticks`; it is hit
+/// again only once the slow has worn off.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpikeStrip {
+    pub cells: Vec<u32>,
+    pub damage: u16,
+    pub slow_ticks: u16,
+}
+
+/// A mine (trap card), gone once burst: the first zombie within
+/// `trigger_m` sets it off, `damage` to every zombie within `radius_m`, and
+/// civilians, soldiers and infected there die.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mine {
+    pub x: f32,
+    pub y: f32,
+    pub trigger_m: f32,
+    pub radius_m: f32,
+    pub damage: u16,
+}
+
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
@@ -263,6 +285,8 @@ pub struct Sim {
     /// `WALKER` or `RUNNER`, rolled when the agent became a zombie.
     pub zombie_type: Vec<u8>,
     pub bite_cd: Vec<u8>,
+    /// Ticks a zombie stays slowed (spike strips), 0: not slowed.
+    pub slow: Vec<u16>,
     /// Movement multiplier this tick: 0 = not updated, 1 = awake, P = dormant update.
     pub(crate) step_mul: Vec<u8>,
     pub sep_x: Vec<f32>,
@@ -351,6 +375,9 @@ pub struct Sim {
     pub towers: Vec<Tower>,
     /// Area attacks in progress (match tactical cards).
     pub effects: Vec<AreaEffect>,
+    /// Traps on the map (match trap cards); they last the whole match.
+    pub spikes: Vec<SpikeStrip>,
+    pub mines: Vec<Mine>,
     pub placements: Vec<Placement>,
     pub fence_used_m: f32,
     /// Civilians spawned per building (index = building index).
@@ -449,6 +476,7 @@ impl Sim {
             hp: vec![0; n],
             zombie_type: vec![WALKER; n],
             bite_cd: vec![0; n],
+            slow: vec![0; n],
             step_mul: vec![0; n],
             sep_x: vec![0.0; n],
             sep_y: vec![0.0; n],
@@ -499,6 +527,8 @@ impl Sim {
             fence_touched: Vec::with_capacity(cells),
             towers: Vec::new(),
             effects: Vec::new(),
+            spikes: Vec::new(),
+            mines: Vec::new(),
             placements: Vec::new(),
             fence_used_m: 0.0,
             spawn_counts: Vec::new(),
@@ -1018,6 +1048,7 @@ impl Sim {
         mark(6, clock, &mut ms);
         if running {
             self.fire_towers();
+            self.trigger_traps();
         }
         mark(7, clock, &mut ms);
         if running {
@@ -1575,7 +1606,10 @@ impl Sim {
                 continue;
             }
             self.step_mul[i] = 1;
-            let base_speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
+            let mut base_speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
+            if self.slow[i] > 0 {
+                base_speed *= self.cfg.slow_factor;
+            }
             if self.bite_cd[i] > 0 {
                 self.bite_cd[i] -= 1;
             }
@@ -1884,6 +1918,63 @@ impl Sim {
         }
     }
 
+    /// Spike strips hit the zombies on them, then mines burst. Zombies in
+    /// index order, mines in placement order.
+    fn trigger_traps(&mut self) {
+        let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
+        if !self.spikes.is_empty() {
+            for i in 0..self.n {
+                if self.state[i] != ZOMBIE {
+                    continue;
+                }
+                if self.slow[i] > 0 {
+                    self.slow[i] -= 1;
+                    continue;
+                }
+                let c = self.grid.cell_of(self.x[i], self.y[i]) as u32;
+                if let Some(s) = self.spikes.iter().find(|s| s.cells.binary_search(&c).is_ok()) {
+                    self.slow[i] = s.slow_ticks;
+                    let damage = s.damage;
+                    self.hit_zombie(i, damage, dead_ticks);
+                }
+            }
+        }
+        let mut near = Vec::new();
+        let mut k = 0;
+        while k < self.mines.len() {
+            let m = self.mines[k];
+            self.zombies_within(m.x, m.y, m.trigger_m, &mut near);
+            if near.is_empty() {
+                k += 1;
+                continue;
+            }
+            self.mines.remove(k);
+            let r2 = m.radius_m * m.radius_m;
+            for i in 0..self.n {
+                let (dx, dy) = (self.x[i] - m.x, self.y[i] - m.y);
+                if dx * dx + dy * dy > r2 {
+                    continue;
+                }
+                // People (soldiers too) have no HP: any hit kills.
+                match self.state[i] {
+                    ZOMBIE => {
+                        self.hit_zombie(i, m.damage, dead_ticks);
+                        continue;
+                    }
+                    CIVILIAN => self.stats.civilians -= 1,
+                    INFECTED => self.stats.infected -= 1,
+                    SOLDIER => {}
+                    _ => continue,
+                }
+                self.state[i] = DEAD;
+                self.timer[i] = dead_ticks;
+                self.vx[i] = 0.0;
+                self.vy[i] = 0.0;
+                self.stats.dead += 1;
+            }
+        }
+    }
+
     /// Break fence cell `c` (open ground, 0 hp). The one way the grid
     /// changes during a wave: jobs in flight first get a frozen copy of the
     /// grid of their start tick, and the cell is recorded in their breaks.
@@ -2036,7 +2127,7 @@ impl Sim {
         fn b<T>(v: &Vec<T>) -> usize {
             v.capacity() * std::mem::size_of::<T>()
         }
-        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.zombie_type) + b(&self.bite_cd) + b(&self.step_mul);
+        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.zombie_type) + b(&self.bite_cd) + b(&self.slow) + b(&self.step_mul);
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();

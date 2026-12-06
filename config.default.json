@@ -13,6 +13,7 @@
   "zombie_hp": 100,
   "runner_speed": 11.0,
   "runner_hp": 60,
+  "slow_factor": 0.5,
   "bite_radius_m": 0.8,
   "bite_cooldown_ticks": 20,
   "wake_radius_m": 60.0,

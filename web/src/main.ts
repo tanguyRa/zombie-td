@@ -85,11 +85,11 @@ function gateOnFence(card: string, x: number, y: number): boolean {
   const r = e?.type === "gate" ? e.width_m / 2 : 0;
   return placementData().fenceData.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= r * r);
 }
-/** A fence or quarantine zone card's length limit in meters (undefined
- *  otherwise). */
+/** A fence, quarantine zone or spike strip card's length limit in meters
+ *  (undefined otherwise). */
 function fenceLengthOf(card: string): number | undefined {
   const e = CARDS.get(card)?.effect;
-  return e?.type === "fence" || e?.type === "quarantine" ? e.length_m : undefined;
+  return e?.type === "fence" || e?.type === "quarantine" || e?.type === "spikes" ? e.length_m : undefined;
 }
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
@@ -145,6 +145,11 @@ type F32 = Float32Array<ArrayBufferLike>;
 type U8 = Uint8Array<ArrayBufferLike>;
 let towers: F32 = new Float32Array(0);
 let fences: F32 = new Float32Array(0);
+// Traps on the map: spike strip cells and mines not burst yet.
+let spikeData: Pt[] = [];
+let mineData: Pt[] = [];
+/** [x, y, x, y, …] as points. */
+const points = (a: F32): Pt[] => Array.from({ length: a.length / 2 }, (_, i) => ({ x: a[2 * i], y: a[2 * i + 1] }));
 interface Bld {
   polygon: number[][];
   index: number;
@@ -631,9 +636,9 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
 // Corners not added because the fence would be too long (the test hook reads it).
 let fenceCornersRefused = 0;
 /** A fence or quarantine zone card: placed corner by corner (clicks), not
- *  dragged. */
+ *  dragged like a spike strip or a route. */
 function isFence(s: Selection | null): boolean {
-  return !!s && fenceLengthOf(s.card.card) !== undefined;
+  return !!s && fenceLengthOf(s.card.card) !== undefined && CARDS.get(s.card.card)?.effect.type !== "spikes";
 }
 /** The fence line through `corners`: from 3 corners it closes back to the
  *  first one (a fenced-off area); 2 corners are a single stretch. */
@@ -1419,6 +1424,34 @@ function renderLayers(pos: F32, col: U8) {
         ],
         getFillColor: (d: { hp: number }) => gateColor(d.hp),
       }),
+    spikeData.length > 0 &&
+      new SolidPolygonLayer({
+        ...g,
+        id: "spikes",
+        data: spikeData,
+        // A lighter, narrower square than a fence cell: zombies walk over it.
+        getPolygon: (d: Pt) => [
+          [d.x - half * 0.6, d.y - half * 0.6],
+          [d.x + half * 0.6, d.y - half * 0.6],
+          [d.x + half * 0.6, d.y + half * 0.6],
+          [d.x - half * 0.6, d.y + half * 0.6],
+        ],
+        getFillColor: [150, 100, 30, 230],
+      }),
+    mineData.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "mines",
+        data: mineData,
+        getPosition: (d: Pt) => [d.x, d.y],
+        radiusUnits: "meters",
+        getRadius: 1.2,
+        radiusMinPixels: 3,
+        stroked: true,
+        getFillColor: [200, 160, 40, 255],
+        getLineColor: [40, 30, 10, 255],
+        lineWidthMinPixels: 1,
+      }),
     inspectedCells.length > 0 &&
       new ScatterplotLayer({
         ...g,
@@ -1530,6 +1563,7 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
   fortification: [0x86, 0xa3, 0xbb],
   armament: [0xa9, 0xbb, 0x5c],
   tactical: [0xea, 0x6a, 0x43],
+  trap: [0xc9, 0xa0, 0x4a],
 };
 /** The selected card's reach around the pointer (a preview: nothing is sent),
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
@@ -1676,6 +1710,8 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
     case "placements":
       towers = m.towers;
       fences = m.fences;
+      spikeData = points(m.spikes);
+      mineData = points(m.mines);
       // Fence damage changes the inspected fence's repair cost and refund.
       void refreshInspect();
       break;
@@ -1782,6 +1818,7 @@ async function newMatch() {
   attempts = [];
   towers = new Float32Array(0);
   fences = new Float32Array(0);
+  spikeData = mineData = [];
   buildings = [];
   waterImage = null;
   inspected = null;
@@ -1908,6 +1945,7 @@ function enterReplay(src: ReplaySource) {
   attempts = [];
   towers = new Float32Array(0);
   fences = new Float32Array(0);
+  spikeData = mineData = [];
   buildings = [];
   waterImage = null;
   inspected = null;

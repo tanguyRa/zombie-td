@@ -211,7 +211,9 @@ function sendPlacements() {
   if (!m) return;
   const towers = new Float32Array(m.towers());
   const fences = fenceShares();
-  post({ type: "placements", towers, fences }, [towers.buffer, fences.buffer]);
+  const spikes = new Float32Array(m.spikes());
+  const mines = new Float32Array(m.mines());
+  post({ type: "placements", towers, fences, spikes, mines }, [towers.buffer, fences.buffer, spikes.buffer, mines.buffer]);
   lastPlacementsSend = performance.now();
 }
 

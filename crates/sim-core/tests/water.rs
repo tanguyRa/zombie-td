@@ -234,3 +234,39 @@ fn a_gate_goes_on_a_fence_never_on_water() {
     let g = &m.sim().grid;
     assert!(!cells.is_empty() && cells.iter().all(|&c| g.kind[c as usize] == sim_core::grid::GATE));
 }
+
+/// A match on the bridged river city whose deck is 20 copies of `card`.
+fn trap_match(card: &str) -> Match {
+    let cfg = common::cfg();
+    let mut db = sim_core::cards::CardDb::default_cards();
+    (db.deck_rules.max_copies.common, db.deck_rules.max_copies.uncommon) = (20, 20);
+    Match::new_with_cards(&river_city(true), cfg.clone(), db, MatchSetup::new(1, &cfg).with_deck(vec![card.into(); 20])).unwrap()
+}
+
+#[test]
+fn a_spike_strip_crossing_water_is_refused_and_lies_on_land_only() {
+    let mut m = trap_match("spike_strip");
+    let play = |m: &mut Match, a: [f32; 2], b: [f32; 2]| {
+        let (a, b) = (m.sim().to_sim(a[0], a[1]), m.sim().to_sim(b[0], b[1]));
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![a, b]) })
+    };
+    let err = play(&mut m, [120.0, 132.0], [144.0, 132.0]).unwrap_err();
+    assert!(err.to_string().contains("water"), "{err}");
+    assert!(m.sim().spikes.is_empty());
+    // Up to the bank: spikes on the open ground only.
+    play(&mut m, [112.0, 132.0], [123.0, 132.0]).unwrap();
+    let g = &m.sim().grid;
+    assert!(m.sim().spikes[0].cells.iter().all(|&c| g.kind[c as usize] == WALK));
+}
+
+#[test]
+fn mines_aimed_at_water_land_on_open_ground() {
+    let mut m = trap_match("landmines");
+    // The river's middle, inside wave 1's revealed disc (15 m around 132, 132).
+    assert_eq!(kind_at(&m.sim().grid, 131.0, 132.0), WATER);
+    let p = m.sim().to_sim(131.0, 132.0);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(p) }).unwrap();
+    let sim = m.sim();
+    assert_eq!(sim.mines.len(), 3);
+    assert!(sim.mines.iter().all(|k| sim.grid.kind[sim.grid.cell_of(k.x, k.y)] == WALK), "a mine in the water");
+}

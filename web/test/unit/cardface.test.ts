@@ -33,6 +33,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   napalm: [["delay", "3 s"], ["area", "20 m"], ["damage", "25"], ["burn", "12 s"]],
   airstrike: [["delay", "5 s"], ["area", "40 m"], ["damage", "∞"]],
   armored_convoy: [["delay", "5 s"], ["route", "5 m/s"], ["range", "40 m"], ["fire_rate", "8/s"]],
+  spike_strip: [["length", "30 m"], ["damage", "20"]],
+  landmines: [["area", "8 m"], ["damage", "150"], ["scatter", "10 m"]],
 };
 
 const LINES: Record<string, string> = {
@@ -41,10 +43,13 @@ const LINES: Record<string, string> = {
   paratrooper: "Lands near the point and hunts.",
   airstrike: "Every undead in the area dies.",
   armored_convoy: "Drives a route, firing as it goes.",
+  spike_strip: "Slows each zombie crossing it for 2 s.",
+  landmines: "3 mines. Each bursts once, hurting people too.",
 };
 
-// The targeting ring: weapon range (garrison, unit) or strike area, and the
-// weapon's dead zone (0 without one); fences and quarantine zones have none.
+// The targeting ring: weapon range (garrison, unit), strike area or where
+// mines land, and the weapon's dead zone (0 without one); fences, quarantine
+// zones and spike strips have none.
 const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   light_fence: null,
   barbed_wire: null,
@@ -63,6 +68,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   napalm: { radius: 20, deadZone: 0 },
   airstrike: { radius: 40, deadZone: 0 },
   armored_convoy: { radius: 40, deadZone: 0 },
+  spike_strip: null,
+  landmines: { radius: 10, deadZone: 0 },
 };
 
 // Card keywords, by name, from cards.json.
@@ -101,7 +108,7 @@ describe("card face", () => {
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {
     for (const k of KEYWORDS) expect(ICONS, k).toHaveProperty(k);
-    for (const k of ["fortification", "armament", "tactical", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
+    for (const k of ["fortification", "armament", "tactical", "trap", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
   });
 });
 
@@ -198,6 +205,15 @@ const TIPS: Record<string, Record<string, string>> = {
     range: "Fires at zombies up to 40 m away.",
     fire_rate: "8 shots per second: 272 damage per second, about one zombie every 0.4 s.",
   },
+  spike_strip: {
+    length: "A strip up to 30 m long, dragged across a street.",
+    damage: "20 damage per hit. Zombies have 100 HP, so one needs 5 hits.",
+  },
+  landmines: {
+    area: "Each mine that bursts hits everyone within 8 m of it, people included.",
+    damage: "150 damage per hit. Zombies have 100 HP, so one needs 1 hit.",
+    scatter: "The 3 mines land somewhere within 10 m of the point you pick.",
+  },
 };
 
 describe("keyword tooltips", () => {
@@ -214,7 +230,7 @@ describe("keyword tooltips", () => {
     );
     expect(tip("prep", rifles)).toMatch(/^Play it during prep/);
     expect(tip("wave", rifles)).toMatch(/can't be played in prep/);
-    for (const k of ["fortification", "armament", "tactical"] as const) expect(tip(k, rifles)).not.toBe("");
+    for (const k of ["fortification", "armament", "tactical", "trap"] as const) expect(tip(k, rifles)).not.toBe("");
     expect(tip("common", rifles)).toBe("Common: up to 3 copies in a 20-card deck.");
     expect(tip("uncommon", rifles)).toBe("Uncommon: up to 2 copies in a 20-card deck.");
     expect(tip("rare", rifles)).toBe("Rare: up to 1 copy in a 20-card deck.");
@@ -246,7 +262,7 @@ describe("keyword tooltips", () => {
   });
 
   it("every glossary id has a name, an icon in the sprite, and short and long texts", () => {
-    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
+    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "trap", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
     expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
     for (const id of ids) {
       const g = GLOSSARY[id];

@@ -3081,3 +3081,73 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   pulled down like a fence (no repair). The card face shows its length and
   a one-line `line`; the length tooltip gives the width and the config's
   factor.
+
+## Traps (Spike strip, Landmines)
+
+- **A new card kind, `trap`** (`CardKind::Trap`), played in prep like
+  fortifications and armaments. Not a fortification: the fortification
+  glossary ("draw it on the map corner by corner") does not fit a trap,
+  and the bots' prep stops at the first fortification that is not a fence.
+  The hand colours traps ochre (`#c9a04a`) and the glossary explains the
+  kind. The bots don't play traps.
+- **Spike strip** (`Effect::Spikes`, cards.json: 30 m, 20 damage, 2 s
+  slow): a dragged line like a convoy route, measured and rasterized like a
+  fence (`fence_preview`), refused over 30 m placed. The open (`WALK`)
+  cells under it become a `SpikeStrip` in `Sim::spikes`; the grid does not
+  change, so fields and pathing are untouched. It stays all match (no
+  structure, no pull-down: nothing on the map to repair or refund).
+- **Spikes and water, junk and gates:** the strip's line is checked by
+  `fence_preview`, so a line crossing water is refused like a fence's
+  ("fences cannot cross water"); only `WALK` cells take spikes, so a gate
+  or fence cell under the line gets none, and bridge decks (`WALK`) do.
+  Spikes may lie on quarantine junk: the grid is unchanged and junk is a
+  flag on `WALK` cells, so both apply, and their slows multiply (a zombie
+  slowed by spikes on junk moves at its type's speed times `slow_factor`
+  times `quarantine_speed_factor`). Refusing the overlap would add a rule
+  for no gain; a slow pit of spikes is a fair combination.
+- **Runners are slowed from their own speed:** the slow multiplies the
+  zombie's type speed (`runner_speed` for a runner), like junk does.
+- **Crossing is "standing on a strip cell while not slowed"**: a zombie on
+  a strip cell takes the damage and is slowed for `slow_ticks`
+  (`Sim::slow`, per agent); it is not hit again until the slow wears off.
+  At walker speed a slowed zombie crosses a cell in about half a second,
+  so a zombie crossing is hit once; one held on the strip (a fence ahead,
+  a crowd) is hit again every 2 s. One strip at a time: a zombie on two
+  overlapping strips is hit by the first placed.
+- **Slow is a config number, `slow_factor` (0.5)**: a slowed zombie moves at
+  half its speed, whatever slowed it. A per-card factor would need a
+  factor per zombie; one card slows today.
+- **Landmines** (`Effect::Mines`: 3 mines, 10 m scatter, 1.5 m trigger,
+  8 m blast, 150 damage): one point click; each mine lands uniformly in
+  the scatter disc and on open ground, the paratrooper's landing rule
+  (`Match::scatter`, the card effects stream), so the player places a
+  small minefield, not each mine. A mine landing on water (any cell not
+  `WALK`) moves to the nearest open cell, as a paratrooper does. The targeting ring shows the scatter.
+- **A mine bursts when a zombie is within `trigger_m`** (hash-time
+  positions, like the strikes), then is removed from `Sim::mines`: burst
+  mines disappear from the map. The blast hits every zombie within 8 m for
+  150 and kills every civilian and infected there (people have no HP: any
+  hit kills, docs/CARDS.md "hurts humans too").
+- **A blast kills soldiers too.** A soldier on foot (#24) is a person
+  with no HP, like a civilian, so a blast that reaches it kills it
+  (`DEAD`, counted in `stats.dead`, never in `stats.civilians`); its tower
+  stops shooting, as when it is bitten. Vehicles (convoys) have no agent
+  and are not hit. Only zombies set a mine off. Sparing soldiers would
+  make the paratrooper the one person a mine cannot hurt, and its hunt
+  walks it toward the zombies that trigger the mines: the player has to
+  mind where the minefield is.
+- **Traps run after the shooters** in the tick (`trigger_traps`, timed
+  with them as "towers"): strips in zombie index order, then mines in
+  placement order.
+- **Hashes**: the traps (and `Sim::slow` while a strip is on the map)
+  enter `Match::state_hash` only when some are on the map, so runs without
+  traps keep their hashes; the golden record's final hash did not move
+  (`f513fbec30081b95`: the starter deck has no trap, so it still repairs,
+  7 times). The config (`slow_factor`) and cards hashes changed:
+  `SIM_RULES_VERSION` 9, on top of the checkpoint's 8 (`GOLDEN_HASHES`:
+  config `37e94553f3821e78`, cards `42a9c7197fced42c`). The match,
+  bot-prep, fence-break and native fixture hashes did not move. The
+  browser scenario keeps seed 1 (`node e2e/bot-check.mts 1`, below).
+- **On the map**: spike cells are drawn as narrow brown squares
+  (`spikes` layer), mines as ochre dots (`mines` layer), both from the
+  worker's placements message (`Match.spikes()`, `Match.mines()`).

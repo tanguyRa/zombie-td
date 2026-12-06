@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, GATE, WALK};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{Sim, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
+use sim_core::sim::{Mine, Sim, SpikeStrip, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -1768,4 +1768,270 @@ fn runners_on_junk_move_at_the_speed_factor_of_their_own_speed() {
         top = top.max((sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt());
     }
     assert!(top > cfg.zombie_speed * f + 1e-3 && top <= cfg.runner_speed * f + 1e-4, "runner at {top} m/s");
+}
+
+// ------------------------------------------------------------------ traps
+
+/// The centre of an open cell near (x, y).
+fn open_spot(sim: &Sim, x: f32, y: f32) -> [f32; 2] {
+    let c = sim.grid.cell_of(x, y);
+    sim.grid.cell_center((c..).find(|&c| sim.grid.kind[c] == WALK).unwrap())
+}
+
+/// A civilian turned into a frozen zombie at `p` (mid-wave).
+fn zombie_at(m: &mut Match, p: [f32; 2]) -> usize {
+    let sim = m.debug_sim_mut();
+    let i = (0..sim.n).find(|&i| sim.state[i] == sim_core::sim::CIVILIAN).unwrap();
+    sim.force_zombie(i, p[0], p[1]);
+    i
+}
+
+#[test]
+fn trap_cards_in_cards_json() {
+    let db = CardDb::default_cards();
+    let spikes = db.get("spike_strip").unwrap();
+    assert_eq!((spikes.kind, spikes.rarity, spikes.cost), (CardKind::Trap, Rarity::Common, 1));
+    assert_eq!(spikes.effect, Effect::Spikes { length_m: 30.0, damage: 20, slow_s: 2.0 });
+    assert_eq!(spikes.effect.target_kind(), TargetKind::Polyline);
+    let mines = db.get("landmines").unwrap();
+    assert_eq!((mines.kind, mines.rarity, mines.cost), (CardKind::Trap, Rarity::Common, 2));
+    assert!(matches!(mines.effect, Effect::Mines { mines: 3, radius_m, damage: 150, .. } if radius_m == 8.0));
+    assert_eq!(mines.effect.target_kind(), TargetKind::Point);
+}
+
+#[test]
+fn a_spike_strip_hurts_and_slows_each_zombie_crossing_it_all_match() {
+    let mut m = match_with(frozen_cfg(), ids(&[("spike_strip", 20)]), 36);
+    let [cx, cy] = m.center();
+    // At most 30 m placed: a longer line is refused, with a reason.
+    let long: Vec<[f32; 2]> = (0..6).map(|k| [cx - 60.0 + 24.0 * k as f32, cy + 2.0 * (k % 2) as f32]).collect();
+    let e = m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(long) }).unwrap_err();
+    assert!(matches!(&e, ActionError::Placement { reason } if reason.contains("allows 30 m")), "{e}");
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![[cx - 10.0, cy - 50.0], [cx + 10.0, cy - 50.0]]) }).unwrap();
+    assert_eq!(m.supply(), supply - 1);
+    assert_eq!(m.sim().spikes.len(), 1);
+    let strip = m.sim().spikes[0].clone();
+    assert!(!strip.cells.is_empty() && strip.cells.iter().all(|&c| m.sim().grid.kind[c as usize] == WALK), "spikes lie on open ground");
+    assert_eq!((strip.damage, strip.slow_ticks), (20, 40));
+    let on = |k: usize| m.sim().grid.cell_center(strip.cells[k] as usize);
+    let (p, q) = (on(0), on(strip.cells.len() - 1));
+
+    // Each zombie on the strip takes 20 and is slowed for 2 s (40 ticks);
+    // one still on it when the slow wears off is hit again.
+    let a = one_frozen_zombie(&mut m, p);
+    let b = zombie_at(&mut m, q);
+    let hp = m.sim().cfg.zombie_hp;
+    m.step();
+    assert_eq!((m.sim().hp[a], m.sim().hp[b]), (hp - 20, hp - 20));
+    assert_eq!((m.sim().slow[a], m.sim().slow[b]), (40, 40));
+    for _ in 0..40 {
+        m.step();
+    }
+    assert_eq!(m.sim().hp[a], hp - 20, "no second hit while slowed");
+    assert_eq!(m.sim().slow[a], 0);
+    m.step();
+    assert_eq!(m.sim().hp[a], hp - 40);
+
+    // It stays for the rest of the match.
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.sim().spikes, vec![strip]);
+    let c = one_frozen_zombie(&mut m, p);
+    m.step();
+    assert_eq!(m.sim().hp[c], hp - 20);
+}
+
+#[test]
+fn a_slowed_zombie_moves_at_the_slow_factor() {
+    let cfg = common::cfg();
+    let mut sim = Sim::new(&marais(), cfg.clone(), 400, 37);
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let p = open_spot(&sim, cx, cy);
+    sim.force_zombie(0, p[0], p[1]);
+    sim.spikes.push(SpikeStrip { cells: vec![sim.grid.cell_of(p[0], p[1]) as u32], damage: 20, slow_ticks: 40 });
+    sim.start_without_outbreak();
+    let speed = |s: &Sim| (s.vx[0] * s.vx[0] + s.vy[0] * s.vy[0]).sqrt();
+    sim.step();
+    assert_eq!((sim.hp[0], sim.slow[0]), (cfg.zombie_hp - 20, 40));
+    let slowed = cfg.zombie_speed * cfg.slow_factor;
+    for _ in 0..40 {
+        sim.step();
+        assert!(speed(&sim) <= slowed + 1e-4, "slowed: {} > {slowed}", speed(&sim));
+    }
+    let mut top = 0.0f32;
+    for _ in 0..40 {
+        sim.step();
+        top = top.max(speed(&sim));
+    }
+    assert!(top > slowed + 1.0, "full speed again once the slow wears off: {top}");
+}
+
+#[test]
+fn a_mine_bursts_once_on_the_first_zombie_and_hurts_everyone_near() {
+    use sim_core::sim::{CIVILIAN, DEAD};
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    sim.mines.push(Mine { x, y, trigger_m: 1.5, radius_m: 8.0, damage: 150 });
+    sim.force_zombie(0, x + 5.0, y); // in the blast, not on the mine
+    (sim.x[1], sim.y[1]) = (x, y + 4.0); // a civilian in the blast
+    (sim.x[2], sim.y[2]) = (x - 12.0, y); // a civilian out of it
+    sim.force_zombie(3, x, y - 12.0); // a zombie out of it
+    sim.start_without_outbreak();
+    let hp = sim.cfg.zombie_hp;
+    for _ in 0..20 {
+        sim.step();
+    }
+    assert_eq!(sim.mines.len(), 1, "no zombie on the mine yet");
+    assert_eq!((sim.hp[0], sim.state[1]), (hp, CIVILIAN));
+    // A zombie reaches it: everyone within 8 m is hit, civilians included.
+    sim.force_zombie(4, x + 0.5, y);
+    let near: Vec<usize> = (0..sim.n).filter(|&i| ((sim.x[i] - x).powi(2) + (sim.y[i] - y).powi(2)).sqrt() <= 8.0).collect();
+    let civilians = sim.stats.civilians;
+    let near_civilians = near.iter().filter(|&&i| sim.state[i] == CIVILIAN).count() as u32;
+    assert!(near.contains(&1) && near_civilians >= 1);
+    sim.step();
+    assert!(sim.mines.is_empty(), "a burst mine is gone");
+    for &i in &near {
+        assert_eq!(sim.state[i], DEAD, "agent {i} within 8 m");
+    }
+    assert_eq!(sim.stats.civilians, civilians - near_civilians);
+    assert_eq!((sim.state[2], sim.state[3], sim.hp[3]), (CIVILIAN, ZOMBIE, hp), "out of the blast");
+    // Once only.
+    sim.force_zombie(5, x, y);
+    sim.step();
+    assert_eq!((sim.state[5], sim.hp[5]), (ZOMBIE, hp));
+}
+
+#[test]
+fn landmines_lay_three_mines_near_the_point_until_they_burst() {
+    let mut m = match_with(frozen_cfg(), ids(&[("landmines", 20)]), 38);
+    let [cx, cy] = m.center();
+    let target = open_spot(m.sim(), cx, cy);
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    assert_eq!(m.supply(), supply - 2);
+    let mines = m.sim().mines.clone();
+    assert_eq!(mines.len(), 3);
+    for k in &mines {
+        let d = ((k.x - target[0]).powi(2) + (k.y - target[1]).powi(2)).sqrt();
+        assert!(d <= 10.0 + 3.0, "within the scatter (+ one cell): {d}");
+        assert_eq!(m.sim().grid.kind[m.sim().grid.cell_of(k.x, k.y)], WALK, "on open ground");
+        assert_eq!((k.radius_m, k.damage), (8.0, 150));
+    }
+    // From the match seed: same seed, same spots.
+    let mut m2 = match_with(frozen_cfg(), ids(&[("landmines", 20)]), 38);
+    m2.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    assert_eq!(m2.sim().mines, mines);
+    // Outside the revealed area: refused.
+    let far = m.radius_m() + 30.0;
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx + far, cy]) }), Err(ActionError::OutsideRevealed));
+
+    // A zombie on the first mine bursts it: gone from the map; the others stay.
+    let z = one_frozen_zombie(&mut m, [mines[0].x, mines[0].y]);
+    assert_eq!(
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }),
+        Err(ActionError::CardWrongPhase { card: "landmines".into(), kind: CardKind::Trap, phase: Phase::Running })
+    );
+    m.step();
+    assert_eq!(m.sim().state[z], sim_core::sim::DEAD);
+    assert!(!m.sim().mines.contains(&mines[0]));
+    let left = m.sim().mines.clone();
+    assert!(!left.is_empty() && left.iter().all(|k| mines.contains(k)));
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.sim().mines, left, "unburst mines stay for the next wave");
+}
+
+/// The top speed of a zombie (a runner when `runner`) chasing a civilian
+/// across an open field, over the 40 ticks a spike strip under its start
+/// slows it; the whole field is junk when `junk`.
+fn top_slowed_speed(runner: bool, junk: bool) -> f32 {
+    let mut cfg = common::cfg();
+    (cfg.civilian_flee_speed, cfg.civilian_wander_speed) = (0.0, 0.0);
+    let mut sim = Sim::new(&sim_core::level::open_field(60.0), cfg, 2, 9);
+    if junk {
+        let all: Vec<u32> = (0..sim.grid.kind.len() as u32).filter(|&c| sim.grid.kind[c as usize] == WALK).collect();
+        sim.grid.set_junk(&all, true);
+    }
+    let [ox, oy] = sim.grid.origin;
+    (sim.x[1], sim.y[1]) = (50.0 - ox, 30.0 - oy);
+    sim.force_zombie(0, 10.0 - ox, 30.0 - oy);
+    sim.zombie_type[0] = if runner { RUNNER } else { sim_core::sim::WALKER };
+    sim.spikes.push(SpikeStrip { cells: vec![sim.grid.cell_of(sim.x[0], sim.y[0]) as u32], damage: 0, slow_ticks: 40 });
+    sim.start_without_outbreak();
+    let mut top = 0.0f32;
+    for _ in 0..40 {
+        sim.step();
+        assert!(sim.slow[0] > 0, "still slowed");
+        top = top.max((sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt());
+    }
+    top
+}
+
+#[test]
+fn runners_are_slowed_from_their_own_speed_and_junk_slows_on_top() {
+    let cfg = common::cfg();
+    let s = cfg.slow_factor;
+    let runner = top_slowed_speed(true, false);
+    assert!(runner > cfg.zombie_speed * s + 1e-3 && runner <= cfg.runner_speed * s + 1e-4, "runner at {runner} m/s");
+    // Spikes on quarantine junk: both slows apply.
+    let both = cfg.zombie_speed * s * cfg.quarantine_speed_factor;
+    let walker = top_slowed_speed(false, true);
+    assert!(walker > 0.0 && walker <= both + 1e-4, "walker at {walker} m/s, at most {both}");
+}
+
+#[test]
+fn a_spike_strip_goes_on_quarantine_junk() {
+    let cards = ["spike_strip", "quarantine_zone"];
+    let mut m = match_with(frozen_cfg(), ids(&[(cards[0], 10), (cards[1], 10)]), 36);
+    while !cards.iter().all(|c| m.hand_ids().contains(c)) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    let [cx, cy] = m.center();
+    let line = vec![[cx - 10.0, cy - 50.0], [cx + 10.0, cy - 50.0]];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "quarantine_zone"), target: Target::Polyline(line.clone()) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "spike_strip"), target: Target::Polyline(line) }).unwrap();
+    let g = &m.sim().grid;
+    let strip = &m.sim().spikes[0];
+    assert!(!strip.cells.is_empty() && strip.cells.iter().all(|&c| g.kind[c as usize] == WALK && g.junk[c as usize]), "spikes on the zone's junk");
+}
+
+#[test]
+fn a_mine_blast_kills_a_soldier_without_counting_it_as_a_civilian() {
+    use sim_core::sim::DEAD;
+    let mut m = match_with(frozen_cfg(), vec!["paratrooper".into(); 20], 33);
+    let [cx, cy] = m.center();
+    let sim = m.sim();
+    let c = sim.grid.cell_of(cx, cy);
+    let target = sim.grid.cell_center((c..).find(|&c| sim.grid.kind[c] == WALK).unwrap());
+    let z = one_frozen_zombie(&mut m, target);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    let a = soldier_of(&m);
+    // The soldier holds its fire, so the zombie lives to set the mine off.
+    m.debug_sim_mut().towers.last_mut().unwrap().cooldown = 100_000;
+    for _ in 0..201 {
+        m.step();
+    }
+    assert_eq!(m.sim().state[a], SOLDIER, "landed");
+    let (civilians, dead) = (m.sim().stats.civilians, m.sim().stats.dead);
+    {
+        let sim = m.debug_sim_mut();
+        let (x, y) = (sim.x[a], sim.y[a]);
+        sim.mines.push(Mine { x, y, trigger_m: 1.5, radius_m: 8.0, damage: 0 });
+        (sim.x[z], sim.y[z]) = (x + 0.5, y);
+    }
+    m.step();
+    assert!(m.sim().mines.is_empty(), "burst");
+    assert_eq!(m.sim().state[a], DEAD, "the soldier is in the blast");
+    assert_eq!(m.sim().stats.civilians, civilians, "a soldier is not a civilian");
+    assert_eq!(m.sim().stats.dead, dead + 1);
+    assert_eq!(m.sim().state[z], ZOMBIE, "no damage: the zombie stands");
+    m.debug_sim_mut().towers.last_mut().unwrap().cooldown = 0;
+    m.step();
+    assert_eq!(m.sim().towers.last().unwrap().shots, 0, "a dead soldier's unit never fires");
 }

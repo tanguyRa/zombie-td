@@ -20,6 +20,8 @@ pub struct Config {
     /// `zombie_hp`). How many there are is `match.runner_chance`.
     pub runner_speed: f32,
     pub runner_hp: u16,
+    /// A slowed zombie (spike strip) moves at this fraction of its speed.
+    pub slow_factor: f32,
     pub bite_radius_m: f32,
     pub bite_cooldown_ticks: u8,
     pub wake_radius_m: f32,

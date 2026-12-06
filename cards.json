@@ -86,6 +86,18 @@
       "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 120.0, "damage": 100, "fire_rate": 0.67 } }
     },
     {
+      "id": "spike_strip", "name": "Spike strip", "rarity": "common", "kind": "trap", "cost": 1,
+      "text": "A 30 m spike strip across a street, for the rest of the match: hurts and slows each zombie crossing it.",
+      "line": "Slows each zombie crossing it for 2 s.",
+      "effect": { "type": "spikes", "length_m": 30.0, "damage": 20, "slow_s": 2.0 }
+    },
+    {
+      "id": "landmines", "name": "Landmines", "rarity": "common", "kind": "trap", "cost": 2,
+      "text": "3 mines near a point. Each bursts on the first zombie to reach it and hurts everyone around, people too.",
+      "line": "3 mines. Each bursts once, hurting people too.",
+      "effect": { "type": "mines", "mines": 3, "scatter_m": 10.0, "trigger_m": 1.5, "radius_m": 8.0, "damage": 150 }
+    },
+    {
       "id": "grenades", "name": "Grenades", "rarity": "common", "kind": "tactical", "cost": 1,
       "text": "During a wave: a grenade bursts at a point after 1 s (8 m).",
       "effect": { "type": "strike", "delay_s": 1.0, "radius_m": 8.0, "damage": 100, "pulses": 1, "interval_s": 1.0 }

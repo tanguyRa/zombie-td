@@ -685,6 +685,15 @@ impl WasmMatch {
         }
         out
     }
+    /// Spike strip cells as [x, y] pairs (cell centres).
+    pub fn spikes(&self) -> Vec<f32> {
+        let sim = self.m.sim();
+        sim.spikes.iter().flat_map(|s| &s.cells).flat_map(|&c| sim.grid.cell_center(c as usize)).collect()
+    }
+    /// Mines not burst yet, as [x, y] pairs.
+    pub fn mines(&self) -> Vec<f32> {
+        self.m.sim().mines.iter().flat_map(|m| [m.x, m.y]).collect()
+    }
     /// Shooters as [building, or -1 for a vehicle, -2 for a soldier, x, y,
     /// range_m, kills] groups. A soldier is drawn as its agent.
     pub fn towers(&self) -> Vec<f32> {
