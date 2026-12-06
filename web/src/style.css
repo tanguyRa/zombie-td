@@ -169,9 +169,14 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
    grows and comes to the front. hand.ts sets each card's offset from the
    middle card (--o) and the outer cards' (--omax). The hand clips what is
    off screen, so focusing a resting card never scrolls the page. */
-#hand { --cw: clamp(150px, 13vw, 184px); position: absolute; inset: 0; z-index: 3; overflow: clip; pointer-events: none; }
+/* --step, the gap between card centres: cw·0.78, less when the open fan
+   would reach the bottom corners. Each side keeps 290px for them (#c-piles,
+   the wider, is about 270px wide at 12px from the edge); the outer card's
+   tilted box reaches at most 0.75·cw past its centre (7 cards). */
+#hand { --cw: clamp(150px, 13vw, 184px); --step: clamp(var(--cw) * 0.25, (50vw - 290px - var(--cw) * 0.75) / max(var(--omax), 1), var(--cw) * 0.78);
+  position: absolute; inset: 0; z-index: 3; overflow: clip; pointer-events: none; }
 #hand::before { content: ""; position: absolute; left: 50%; bottom: 0; height: 90px; pointer-events: auto; transform: translateX(-50%);
-  width: calc(2 * (var(--omax) * var(--cw) * 0.78 + var(--cw) / 2 + 60px)); }
+  width: calc(2 * (var(--omax) * var(--step) + var(--cw) / 2 + 60px)); }
 #hand:hover::before, #hand:has(:focus-visible)::before { height: calc(var(--cw) * 1.4 + 30px); }
 /* Poster cards: full-bleed picture in a thin frame tinted by kind, cost
    hexagon top left, phase top right, kind icon + name + rarity gem and the
@@ -180,7 +185,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 .hcard { --kc: #86a3bb; --rc: #9aa0a6; pointer-events: auto; position: absolute; left: 50%; bottom: 0; width: var(--cw); aspect-ratio: 5 / 7;
   container-type: inline-size; overflow: hidden; border-radius: 10px; background: #15181b; color: #f4f2ec; cursor: pointer; user-select: none;
   border: 2px solid color-mix(in srgb, var(--kc) 60%, transparent); box-shadow: 0 8px 22px rgba(0,0,0,0.5);
-  --x: calc(var(--o) * var(--cw) * 0.78 - var(--cw) / 2); --rot: calc(var(--o) * 3.5deg);
+  --x: calc(var(--o) * var(--step) - var(--cw) / 2); --rot: calc(var(--o) * 3.5deg);
   transform-origin: 50% 100%; transition: transform 0.2s ease;
   /* At rest: about 82px of the middle card shows, the outer ones a little less. */
   transform: translateX(var(--x)) translateY(calc(var(--cw) * 1.4 - 82px + var(--o) * var(--o) * 3px)) rotate(var(--rot)); }

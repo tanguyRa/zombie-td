@@ -2660,7 +2660,15 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Fanned Peek hand, in CSS.** The prototype's variant C geometry, with
   `o = i - (n - 1) / 2` (set by `HandUi` as `--o`, and the outer cards'
   as `--omax`) and card width `cw = clamp(150px, 13vw, 184px)` (5:7): `x =
-  o·cw·0.78` from the centre, rotation `o·3.5°` about the bottom centre.
+  o·step` from the centre, rotation `o·3.5°` about the bottom centre. The
+  step is the prototype's `cw·0.78`, cut down when the open fan would reach
+  the bottom corner panels: each side keeps 290 px for them (`#c-piles`,
+  the wider with three counters and the Start wave button, is about 270 px
+  at 12 px from the edge) and the outer card's tilted box reaches up to
+  `0.75·cw` past its centre, so `step ≤ (50vw − 290px − 0.75·cw) / omax`
+  (at 1280×800: 112 px for 5 cards, 75 px for 7), never under `0.25·cw`.
+  A smaller step rather than smaller cards or narrower corners: the cards
+  stay readable and the piles keep their row, and only full hands pay.
   At rest `y = cw·1.4 − 82px + o²·3px`, so about 82 px of the middle card
   shows and every cost stays on screen. Open (pointer in an invisible
   zone along the bottom edge 60 px wider than the fan each side, which

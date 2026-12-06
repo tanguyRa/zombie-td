@@ -249,6 +249,37 @@ test("the fanned hand: costs show at rest, whole cards when open, a hovered card
   await expect.poll(async () => (await cardBoxes(page)).some((b) => inside(b, vp))).toBe(false);
 });
 
+test("the fanned hand: 1 to 7 cards, open, stay whole, centred and off the corner panels", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  const vp = page.viewportSize()!;
+  for (const n of [1, 3, 6, 7]) {
+    // Wave 1's prep draws 5: copies of the first card make n (as HandUi
+    // lays them out: each card's offset from the middle one, and the outer one's).
+    await page.mouse.move(vp.width / 2, vp.height / 2);
+    await page.locator("#hand").evaluate((hand, n) => {
+      const card = hand.querySelector(".hcard")!;
+      const omax = (n - 1) / 2;
+      hand.style.setProperty("--omax", String(omax));
+      hand.replaceChildren(
+        ...Array.from({ length: n }, (_, i) => {
+          const c = card.cloneNode(true) as HTMLElement;
+          c.dataset.index = String(i);
+          c.style.setProperty("--o", String(i - omax));
+          return c;
+        }),
+      );
+    }, n);
+    await openHand(page);
+    await expect.poll(async () => (await cardBoxes(page)).every((b) => inside(b, vp)), `${n} cards whole`).toBe(true);
+    await page.waitForTimeout(300);
+    const open = await cardBoxes(page);
+    const left = Math.min(...open.map((b) => b.x));
+    const right = Math.max(...open.map((b) => b.x + b.w));
+    expect((left + right) / 2, `${n} cards centred`).toBeCloseTo(vp.width / 2, -1);
+    for (let i = 0; i < n; i++) await expectApart(page, [...CORNERS, `#hand .hcard[data-index="${i}"]`]);
+  }
+});
+
 test("the fanned hand: keyboard focus opens it, Enter selects, Esc cancels", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const vp = page.viewportSize()!;
