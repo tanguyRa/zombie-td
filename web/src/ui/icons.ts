@@ -1,7 +1,8 @@
 // One inline SVG sprite of 24×24 line icons, stroked with currentColor:
 // one per card stat keyword (cardface.ts), kind, phase, supply, rarity and
 // exile (the Consumable keyword and the exile counter).
-// `SPRITE` goes into the page once; `icon(id)` draws one by reference.
+// `SPRITE` goes into the page once; `icon(id)` draws one by reference. Symbol
+// ids take the `ico-` prefix so none can shadow an element id in index.html.
 
 export const ICONS: Record<string, string> = {
   // Supply, exile, phases, kinds, rarity.
@@ -40,8 +41,8 @@ export const ICONS: Record<string, string> = {
 export const SPRITE =
   '<svg id="icon-sprite" width="0" height="0" style="position:absolute" aria-hidden="true">' +
   Object.entries(ICONS)
-    .map(([id, d]) => `<symbol id="i-${id}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</symbol>`)
+    .map(([id, d]) => `<symbol id="ico-${id}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</symbol>`)
     .join("") +
   "</svg>";
 
-export const icon = (id: string) => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+export const icon = (id: string) => `<svg class="i" aria-hidden="true"><use href="#ico-${id}"/></svg>`;
