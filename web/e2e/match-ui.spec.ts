@@ -540,7 +540,7 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
 });
 
 test("garrison buffs: placing one shows its radius scaled by the building's band, a placed one marks its building", async ({ page }) => {
-  test.setTimeout(OPEN_LEVEL_MS + 30 * LOAD_WAIT_MS);
+  test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
   await page.goto("/?test=1");
   await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
   // The starter deck with Observation posts and Ammo depots in place of its
@@ -590,8 +590,8 @@ test("garrison buffs: placing one shows its radius scaled by the building's band
   // The hover tooltip names that radius too.
   const bands = ["small", "medium", "large", "landmark"];
   await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[bld.band]} building · radius ${(60 * bld.scale).toFixed(0)} m`);
-  await clickSim(page, p[0], p[1]);
-  expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
+  // Its one pick is its maximum, so the click plays it.
+  expect(await uiAction(page, () => clickSim(page, p[0], p[1]))).toBeNull();
   await expect.poll(reach).toBeNull();
   // Placed: a buff structure on that building, drawn on the map.
   expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toEqual([{ type: "buff", building: b }]);
