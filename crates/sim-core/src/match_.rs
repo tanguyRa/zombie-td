@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind};
 use crate::config::Config;
-use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL, WATER};
+use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
@@ -74,8 +74,8 @@ impl std::fmt::Display for Phase {
 }
 
 /// What a card is played on. Serialised externally tagged:
-/// `{"buildings": [3, 4]}`, `{"polyline": [[x, y], ...]}`, `{"point": [x, y]}`
-/// (sim coordinates).
+/// `{"buildings": [3, 4]}`, `{"polyline": [[x, y], ...]}`, `{"point": [x, y]}`,
+/// `{"points": [[x, y], ...]}` (sim coordinates).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
@@ -85,6 +85,8 @@ pub enum Target {
     Polyline(Vec<[f32; 2]>),
     /// A point (paratroopers, strikes).
     Point([f32; 2]),
+    /// Points (checkpoint gates: up to the card's count).
+    Points(Vec<[f32; 2]>),
 }
 
 impl Target {
@@ -93,6 +95,7 @@ impl Target {
             Target::Buildings(_) => TargetKind::Buildings,
             Target::Polyline(_) => TargetKind::Polyline,
             Target::Point(_) => TargetKind::Point,
+            Target::Points(_) => TargetKind::Points,
         }
     }
 }
@@ -442,20 +445,51 @@ pub struct Structure {
 pub enum StructureKind {
     /// Fence cells this structure built (a later fence over a broken cell
     /// takes it over), each with `cell_hp` when intact. `taken_over`: the
-    /// broken cells it took from older fences, given back on pull-down.
+    /// cells it took from older fences (broken ones, or a gate's fence
+    /// cells), given back broken on pull-down. `gate`: checkpoint gates
+    /// (`GATE` cells), repaired and pulled down like a fence.
     Fence {
         cells: Vec<u32>,
         cell_hp: f32,
         length_m: f32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         taken_over: Vec<TakenCell>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        gate: bool,
     },
     Garrison { buildings: Vec<u32> },
     /// Quarantine zone: the junk cells it put down (`Grid::junk`).
     Quarantine { cells: Vec<u32>, length_m: f32 },
 }
 
-/// A broken fence cell a newer fence took over from an older one.
+/// Take `cells` away from the fence structures that hold them, remembering
+/// where each came from (`TakenCell`) for a pull-down.
+fn take_over(structures: &mut [Structure], cells: &[u32]) -> Vec<TakenCell> {
+    let mut sorted = cells.to_vec();
+    sorted.sort_unstable();
+    let mut taken_over = Vec::new();
+    for st in structures.iter_mut() {
+        let from = st.id;
+        if let StructureKind::Fence { cells: old, .. } = &mut st.kind {
+            let mut index = 0u32;
+            old.retain(|&c| {
+                let taken = sorted.binary_search(&c).is_ok();
+                if taken {
+                    taken_over.push(TakenCell { cell: c, from, index });
+                }
+                index += 1;
+                !taken
+            });
+        }
+    }
+    taken_over
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A cell a newer fence or gate took over from an older fence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakenCell {
     pub cell: u32,
@@ -1216,26 +1250,50 @@ impl Match {
                     return Err(ActionError::Placement { reason: format!("fence is {len:.0} m, {} allows {length_m:.0} m", def.name) });
                 }
                 let cells = sim.build_fence_cells(&open, *cell_hp);
-                // A broken cell of an older fence now belongs to this one;
-                // remember where it came from for a pull-down.
-                let mut sorted = cells.clone();
-                sorted.sort_unstable();
-                let mut taken_over = Vec::new();
-                for st in self.state.cards.structures.iter_mut() {
-                    let from = st.id;
-                    if let StructureKind::Fence { cells: old, .. } = &mut st.kind {
-                        let mut index = 0u32;
-                        old.retain(|&c| {
-                            let taken = sorted.binary_search(&c).is_ok();
-                            if taken {
-                                taken_over.push(TakenCell { cell: c, from, index });
+                // A broken cell of an older fence now belongs to this one.
+                let taken_over = take_over(&mut self.state.cards.structures, &cells);
+                structure = Some(StructureKind::Fence { cells, cell_hp: *cell_hp, length_m: len, taken_over, gate: false });
+            }
+            (Effect::Gate { gates, width_m, cell_hp }, Target::Points(pts)) => {
+                if pts.is_empty() {
+                    return Err(ActionError::Placement { reason: "choose at least one point on a fence".into() });
+                }
+                if pts.len() as u32 > *gates {
+                    return Err(ActionError::Placement { reason: format!("{} places at most {gates} gates", def.name) });
+                }
+                if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                // Each gate: the fence cells (not already a gate) whose centre
+                // is within half the gate's width of its point.
+                let g = &self.state.sim.grid;
+                let r = width_m / 2.0;
+                let mut cells: Vec<u32> = Vec::new();
+                for &[x, y] in pts {
+                    let n = cells.len();
+                    let span = |v: f32, len: usize| (((v - r) / g.cell).floor().max(0.0) as usize, (((v + r) / g.cell) as usize).min(len - 1));
+                    let ((x0, x1), (y0, y1)) = (span(x, g.w), span(y, g.h));
+                    for cy in y0..=y1 {
+                        for cx in x0..=x1 {
+                            let c = cy * g.w + cx;
+                            let [px, py] = g.cell_center(c);
+                            if g.kind[c] == FENCE && (px - x) * (px - x) + (py - y) * (py - y) <= r * r && !cells.contains(&(c as u32)) {
+                                cells.push(c as u32);
                             }
-                            index += 1;
-                            !taken
-                        });
+                        }
+                    }
+                    if cells.len() == n {
+                        return Err(ActionError::Placement { reason: "a gate goes on a fence".into() });
                     }
                 }
-                structure = Some(StructureKind::Fence { cells, cell_hp: *cell_hp, length_m: len, taken_over });
+                let sim = &mut self.state.sim;
+                for &c in &cells {
+                    sim.grid.set_kind(c as usize, GATE);
+                    sim.grid.fence_hp[c as usize] = *cell_hp;
+                }
+                let length_m = cells.len() as f32 * sim.grid.cell;
+                let taken_over = take_over(&mut self.state.cards.structures, &cells);
+                structure = Some(StructureKind::Fence { cells, cell_hp: *cell_hp, length_m, taken_over, gate: true });
             }
             (Effect::Quarantine { length_m, width_m }, Target::Polyline(pts)) => {
                 let sim = &mut self.state.sim;
@@ -1419,7 +1477,7 @@ impl Match {
         for &c in cells {
             let c = c as usize;
             match g.kind[c] {
-                FENCE => missing += (cell_hp - g.fence_hp[c]).max(0.0),
+                FENCE | GATE => missing += (cell_hp - g.fence_hp[c]).max(0.0),
                 WALK => missing += cell_hp,
                 _ => continue,
             }
@@ -1463,14 +1521,15 @@ impl Match {
         if have < cost {
             return Err(ActionError::NotEnoughSupply { need: cost, have });
         }
-        let StructureKind::Fence { cells, cell_hp, .. } = self.state.cards.structures[k].kind.clone() else { unreachable!() };
+        let StructureKind::Fence { cells, cell_hp, gate, .. } = self.state.cards.structures[k].kind.clone() else { unreachable!() };
+        let kind = if gate { GATE } else { FENCE };
         let sim = &mut self.state.sim;
         for &c in &cells {
             let c = c as usize;
             if sim.grid.kind[c] == WALK {
-                sim.grid.set_kind(c, FENCE);
+                sim.grid.set_kind(c, kind);
             }
-            if sim.grid.kind[c] == FENCE {
+            if sim.grid.kind[c] == kind {
                 sim.grid.fence_hp[c] = cell_hp;
             }
         }
@@ -1488,7 +1547,7 @@ impl Match {
             StructureKind::Fence { cells, taken_over, .. } => {
                 for &c in cells {
                     let c = c as usize;
-                    if sim.grid.kind[c] == FENCE {
+                    if sim.grid.kind[c] == FENCE || sim.grid.kind[c] == GATE {
                         sim.grid.set_kind(c, WALK);
                         sim.grid.fence_hp[c] = 0.0;
                     }
@@ -1753,7 +1812,7 @@ impl Match {
         // so far (wave 1: everything but the largest region). Not "keep the
         // largest", which walled the whole played area when the new ring
         // held a larger region not connected to it (T2 review).
-        g.keep_regions_touching(|kd| kd == WALK || kd == FENCE, |kd| kd == WALK, &kept);
+        g.keep_regions_touching(|kd| kd == WALK || kd == FENCE || kd == GATE, |kd| kd == WALK, &kept);
         g.rebuild_step_masks();
     }
 
@@ -1772,7 +1831,7 @@ impl Match {
         st.cards.played_this_prep = 0;
         sim.push_agents_off_blocked_cells();
         sim.grid.rebuild_step_masks();
-        sim.field_cells = sim.grid.kind.iter().filter(|&&k| k == WALK || k == FENCE).count();
+        sim.field_cells = sim.grid.kind.iter().filter(|&&k| crate::field::passable(k, crate::field::Mode::Chase)).count();
         sim.tick = 0;
         for t in sim.towers.iter_mut() {
             t.cooldown = 0;
@@ -2230,8 +2289,8 @@ impl Match {
             eat_dyn(&[0, st.wave]);
             eat_dyn(&st.cost.to_le_bytes());
             match &st.kind {
-                StructureKind::Fence { cells, cell_hp, length_m, taken_over } => {
-                    eat_dyn(&[1]);
+                StructureKind::Fence { cells, cell_hp, length_m, taken_over, gate } => {
+                    eat_dyn(&[if *gate { 3 } else { 1 }]);
                     eat_dyn(&cell_hp.to_bits().to_le_bytes());
                     eat_dyn(&length_m.to_bits().to_le_bytes());
                     for c in cells {

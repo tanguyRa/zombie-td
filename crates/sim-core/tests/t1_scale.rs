@@ -6,7 +6,7 @@
 mod common;
 
 use sim_core::field::{self, Dial, Mode, INF};
-use sim_core::grid::{Grid, FENCE, WALK};
+use sim_core::grid::{Grid, FENCE, GATE, WALK};
 use sim_core::level::{self, COMPOUND_CENTER, COMPOUND_HALF};
 use sim_core::rng::Pcg32;
 use sim_core::{LevelPack, Sim};
@@ -98,8 +98,9 @@ fn lazy_fields_match_eager_with_wake_radius_beyond_the_flee_cap() {
     lockstep(a, b, 600);
 }
 
-/// Zombies outside the walled compound chew through the fence ring.
-fn compound_sim(cfg: sim_core::Config) -> Sim {
+/// Zombies outside the walled compound chew through the fence ring
+/// (`gates`: every fourth ring cell a gate).
+fn compound_sim(cfg: sim_core::Config, gates: bool) -> Sim {
     let lvl = level::walled_compound();
     let mut s = Sim::new(&lvl, cfg, 160, 9);
     let [cx, cy] = s.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
@@ -109,6 +110,12 @@ fn compound_sim(cfg: sim_core::Config) -> Sim {
     }
     for k in 0..100 {
         s.force_zombie(60 + k, cx + COMPOUND_HALF + 12.0 + (k % 10) as f32, cy - 5.0 + (k / 10) as f32);
+    }
+    if gates {
+        let ring: Vec<usize> = (0..s.grid.kind.len()).filter(|&c| s.grid.kind[c] == FENCE).collect();
+        for &c in ring.iter().step_by(4) {
+            s.grid.kind[c] = GATE;
+        }
     }
     s.start_without_outbreak();
     s
@@ -124,10 +131,12 @@ fn weak_fences() -> sim_core::Config {
 #[test]
 fn lazy_fields_match_eager_through_fence_breaks() {
     for cfg in [common::cfg(), weak_fences()] {
-        let (a, mut b) = (compound_sim(cfg.clone()), compound_sim(cfg));
-        b.eager_fields = true;
-        let (_, broken) = lockstep(a, b, 3000);
-        assert!(broken > 0, "no fence broke, the test doesn't cover fence breaks");
+        for gates in [false, true] {
+            let (a, mut b) = (compound_sim(cfg.clone(), gates), compound_sim(cfg.clone(), gates));
+            b.eager_fields = true;
+            let (_, broken) = lockstep(a, b, 3000);
+            assert!(broken > 0, "no fence broke, the test doesn't cover fence breaks");
+        }
     }
 }
 

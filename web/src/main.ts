@@ -73,6 +73,18 @@ function buildingsOf(card: string): number {
   const e = CARDS.get(card)?.effect;
   return e?.type === "garrison" ? e.buildings : 1;
 }
+/** A checkpoint card's gate count (1 otherwise). */
+function gatesOf(card: string): number {
+  const e = CARDS.get(card)?.effect;
+  return e?.type === "gate" ? e.gates : 1;
+}
+/** Whether a gate of `card` at (x, y) would sit on a fence: a fence cell's
+ *  centre within half the gate's width (the core's rule, checked again on play). */
+function gateOnFence(card: string, x: number, y: number): boolean {
+  const e = CARDS.get(card)?.effect;
+  const r = e?.type === "gate" ? e.width_m / 2 : 0;
+  return placementData().fenceData.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= r * r);
+}
 /** A fence or quarantine zone card's length limit in meters (undefined
  *  otherwise). */
 function fenceLengthOf(card: string): number | undefined {
@@ -167,6 +179,8 @@ interface Selection {
   handIndex: number;
   card: HandCard;
   picked: number[]; // buildings
+  /** Checkpoint: the gate points clicked so far. */
+  gates: number[][];
   /** Convoy route: the polyline being dragged. Fence: the corners clicked
    *  so far (the outline closes back to the first corner from 3 corners). */
   draft: number[][] | null;
@@ -507,6 +521,15 @@ async function onMapClick(x: number, y: number) {
       fenceClick(s, x, y);
     } else if (c.target === "point") {
       await playSelection(s, { point: [x, y] });
+    } else if (c.target === "points") {
+      const max = gatesOf(c.card);
+      if (!gateOnFence(c.card, x, y)) {
+        setHint(`A gate goes on a fence: click one (${s.gates.length}/${max})`, true);
+        return;
+      }
+      s.gates.push([x, y]);
+      if (s.gates.length >= max) await playSelection(s);
+      else updateTargeting();
     } else if (c.target === "buildings") {
       let pick: Pick;
       try {
@@ -572,6 +595,10 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
   let target: Target;
   if (given) target = given;
   else if (s.card.target === "buildings") target = { buildings: [...s.picked] };
+  else if (s.card.target === "points") {
+    if (s.gates.length === 0) return;
+    target = { points: s.gates.map((p) => [p[0], p[1]] as [number, number]) };
+  }
   else if (isFence(s)) {
     if (!s.draft || s.draft.length < 2) return;
     target = { polyline: fencePath(s.draft).map((p) => [p[0], p[1]] as [number, number]) };
@@ -593,6 +620,8 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
     clearTimeout(trailingMeasure);
     s.draft = null;
     s.draftInfo = null;
+    // A refused checkpoint drops the gate just clicked: the others stay.
+    s.gates.pop();
     updateTargeting();
     if (s.card.target !== "polyline") setHint(e.message, true);
   } else clearSelection();
@@ -843,7 +872,7 @@ function selectCard(i: number) {
   }
   inspected = null;
   updateInspect();
-  sel = { handIndex: i, card: c, picked: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
+  sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
   // Convoy routes are dragged (no panning meanwhile); fence corners are
   // clicks, so a drag still pans the map.
   if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
@@ -883,7 +912,7 @@ function updateTargeting() {
   ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
   const fence = isFence(sel);
-  place.hidden = c.target !== "buildings" && !fence;
+  place.hidden = c.target !== "buildings" && c.target !== "points" && !fence;
   $("targeting").classList.toggle("over", fence && overLimit(sel, sel.draftInfo));
   if (fence) {
     const limit = fenceLimit(sel);
@@ -909,6 +938,11 @@ function updateTargeting() {
     setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max}${bands ? `: ${bands}` : ""})`);
     setText(place, `Place (${sel.picked.length}/${max})`);
     place.disabled = sel.picked.length === 0 || sel.busy;
+  } else if (c.target === "points") {
+    const max = gatesOf(c.card);
+    setHint(`Click a fence where each gate goes, up to ${max} (${sel.gates.length}/${max})`);
+    setText(place, `Place (${sel.gates.length}/${max})`);
+    place.disabled = sel.gates.length === 0 || sel.busy;
   } else if (c.target === "polyline") {
     const limit = fenceLengthOf(c.card);
     if (!sel.draft) setHint(limit ? `Drag a line on open ground (up to ${limit} m)` : "Drag the route");
@@ -941,9 +975,10 @@ function updateInspect() {
   $("inspect").dataset.structure = String(s.id);
   setText($("i-name"), `${name} (wave ${s.wave})`);
   const what =
-    s.kind.type === "fence" ? `${s.kind.length_m.toFixed(0)} m of fence`
+    s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}`
     : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
-    : `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}`;
+    : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
+    : `${s.kind.length_m.toFixed(0)} m of fence`;
   setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
   const rep = $("i-repair") as HTMLButtonElement;
   rep.hidden = s.kind.type !== "fence";
@@ -1053,6 +1088,11 @@ function fenceColor(hp: number): [number, number, number, number] {
   const t = Math.max(0, Math.min(1, hp));
   return [Math.round(230 - 190 * t), 40, Math.round(40 + 12 * t), 255];
 }
+function gateColor(hp: number): [number, number, number, number] {
+  // Intact gates are amber (civilians pass), red when nearly broken.
+  const t = Math.max(0, Math.min(1, hp));
+  return [Math.round(230 + 10 * t), Math.round(40 + 140 * t), 30, 255];
+}
 
 function buildFieldImage(data: Int32Array, w: number, h: number): HTMLCanvasElement {
   const INF = Math.floor((2 ** 31 - 1) / 4); // sim-core field::INF = i32::MAX / 4
@@ -1148,6 +1188,7 @@ function frame() {
 // Layer data derived from placements, rebuilt only when the arrays change so
 // deck.gl doesn't re-process unchanged layers every frame.
 type Pt = { x: number; y: number };
+type FenceCell = Pt & { hp: number };
 let pdCache: {
   t: F32 | null;
   f: F32 | null;
@@ -1155,7 +1196,8 @@ let pdCache: {
   garrisonData: Bld[];
   towerData: (Pt & { r: number })[];
   unitData: Pt[];
-  fenceData: (Pt & { hp: number })[];
+  fenceData: FenceCell[];
+  gateData: FenceCell[];
   junkData: Pt[];
 } = {
   t: null,
@@ -1165,6 +1207,7 @@ let pdCache: {
   towerData: [],
   unitData: [],
   fenceData: [],
+  gateData: [],
   junkData: [],
 };
 function placementData() {
@@ -1190,10 +1233,12 @@ function placementData() {
     );
   }
   if (pdCache.f !== fences) {
-    const fenceData: (Pt & { hp: number })[] = [];
-    for (let i = 0; i < fences.length; i += 3) fenceData.push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2] });
+    const fenceData: FenceCell[] = [];
+    const gateData: FenceCell[] = [];
+    for (let i = 0; i < fences.length; i += 4) (fences[i + 3] ? gateData : fenceData).push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2] });
     pdCache.f = fences;
     pdCache.fenceData = fenceData;
+    pdCache.gateData = gateData;
   }
   return pdCache;
 }
@@ -1260,7 +1305,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, towerData, unitData, fenceData, junkData } = placementData();
+  const { garrisonData, towerData, unitData, fenceData, gateData, junkData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1361,6 +1406,19 @@ function renderLayers(pos: F32, col: U8) {
       ],
       getFillColor: (d: { hp: number }) => fenceColor(d.hp),
     }),
+    gateData.length > 0 &&
+      new SolidPolygonLayer({
+        ...g,
+        id: "gates",
+        data: gateData,
+        getPolygon: (d: Pt) => [
+          [d.x - half, d.y - half],
+          [d.x + half, d.y - half],
+          [d.x + half, d.y + half],
+          [d.x - half, d.y + half],
+        ],
+        getFillColor: (d: { hp: number }) => gateColor(d.hp),
+      }),
     inspectedCells.length > 0 &&
       new ScatterplotLayer({
         ...g,
@@ -1410,6 +1468,20 @@ function renderLayers(pos: F32, col: U8) {
         getWidth: level.cell,
         widthUnits: "meters",
         widthMinPixels: isFence(sel) ? 3 : 2,
+      }),
+    sel &&
+      sel.gates.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "gate-picks",
+        data: sel.gates,
+        getPosition: (d: number[]) => [d[0], d[1]],
+        radiusUnits: "pixels",
+        getRadius: 5,
+        stroked: true,
+        getFillColor: gateColor(1),
+        getLineColor: [40, 40, 48, 255],
+        lineWidthMinPixels: 2,
       }),
     sel &&
       isFence(sel) &&
@@ -1549,7 +1621,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [], junkData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

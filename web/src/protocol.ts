@@ -12,8 +12,8 @@ export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_
 export type CardKind = "fortification" | "armament" | "tactical";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
-export type TargetKind = "buildings" | "polyline" | "point";
-export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] };
+export type TargetKind = "buildings" | "polyline" | "point" | "points";
+export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] } | { points: [number, number][] };
 
 /** sim-core `Action` (tagged `type`, snake_case): the input log. */
 export type Action =
@@ -83,7 +83,7 @@ export interface Structure {
   cost: number;
   wave: number;
   kind:
-    | { type: "fence"; cells: number[]; cell_hp: number; length_m: number }
+    | { type: "fence"; cells: number[]; cell_hp: number; length_m: number; gate?: boolean }
     | { type: "garrison"; buildings: number[] }
     | { type: "quarantine"; cells: number[]; length_m: number };
 }
@@ -277,7 +277,7 @@ export type FromWorker =
   | { type: "status"; status: MatchStatus; perf: Perf }
   /** Hand, structures, results: after actions and phase changes. */
   | { type: "state"; hand: HandCard[]; structures: Structure[]; results: WaveResult[]; attempts: WaveAttempt[] }
-  /** Shooters [building or -1, x, y, range, kills] and fence cells [x, y, hp share]. */
+  /** Shooters [building or -1, x, y, range, kills] and fence and gate cells [x, y, hp share, gate 0/1]. */
   | { type: "placements"; towers: Float32Array; fences: Float32Array }
   | { type: "action"; id: number; action: Action; error: ActionError | null }
   /** `aborted` instead of a result when there is no match to ask (stopped,

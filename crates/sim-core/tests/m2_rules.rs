@@ -1,7 +1,7 @@
 //! M2: infection delay, infected immunity, Dijkstra correctness, determinism.
 mod common;
 use sim_core::field::{brute_force, Dial, Mode};
-use sim_core::grid::{Grid, WALK};
+use sim_core::grid::{Grid, FENCE, GATE, WALK};
 use sim_core::level::{self, Building, BuildingKind, LevelPack};
 use sim_core::rng::Pcg32;
 use sim_core::sim::{CIVILIAN, INFECTED, RUNNER, WALKER, ZOMBIE};
@@ -129,6 +129,12 @@ fn dijkstra_bucket_queue_matches_brute_force() {
             _ => random_blocks_level(seed),
         };
         let mut g = Grid::from_level(&lvl, &cfg);
+        // Every fifth fence cell is a gate.
+        let fences: Vec<usize> = (0..g.kind.len()).filter(|&i| g.kind[i] == FENCE).collect();
+        for &c in fences.iter().step_by(5) {
+            g.kind[c] = GATE;
+        }
+        g.rebuild_step_masks();
         let mut rng = Pcg32::new(seed, 1);
         let walk: Vec<u32> = (0..g.kind.len()).filter(|&i| g.kind[i] == WALK).map(|i| i as u32).collect();
         // Quarantine junk on some open cells (zombies pay the fence cost).

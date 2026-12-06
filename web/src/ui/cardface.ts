@@ -20,6 +20,7 @@ export interface WeaponDef {
 export type EffectDef =
   | { type: "fence"; length_m: number; cell_hp: number }
   | { type: "quarantine"; length_m: number; width_m: number }
+  | { type: "gate"; gates: number; width_m: number; cell_hp: number }
   | { type: "garrison"; buildings: number; weapon: WeaponDef }
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
   | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef };
@@ -41,7 +42,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -152,7 +153,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Fortification",
     icon: "fortification",
     short: "Fences and barriers drawn on the map.",
-    long: () => "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
+    long: (c) =>
+      c.effect.type === "gate"
+        ? "Put it in a fence already on the map. Civilians pass through it; zombies must break through or walk around it."
+        : "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
   },
   armament: {
     name: "Armament",
@@ -202,13 +206,22 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "toughness",
     short: "Hit points of each fence segment.",
     long: (c, n) => {
-      if (c.effect.type !== "fence") return "";
+      if (c.effect.type !== "fence" && c.effect.type !== "gate") return "";
       const hp = c.effect.cell_hp;
       return (
         `Each segment has ${fmt(hp)} HP (${toughnessWord(hp)}). A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, ` +
         `so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to break through.`
       );
     },
+  },
+  gates: {
+    name: "Gates",
+    icon: "gates",
+    short: "How many gates you put in fences.",
+    long: (c) =>
+      c.effect.type === "gate"
+        ? `Places ${plural(c.effect.gates, "gate")}: click the fence where each one goes. Civilians walk through a gate, zombies must break it.`
+        : "",
   },
   buildings: {
     name: "Buildings",
@@ -311,7 +324,7 @@ export interface CardFace {
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit) or
    *  the strike's area, and the weapon's dead zone (0 without one). Fences
-   *  have none. */
+   *  and gates have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -332,6 +345,9 @@ export function cardFace(c: CardDef): CardFace {
     case "quarantine":
       s.push(["length", `${e.length_m} m`]);
       break;
+    case "gate":
+      s.push(["gates", `×${e.gates}`], ["toughness", String(e.cell_hp)]);
+      break;
     case "garrison":
       s.push(["buildings", `×${e.buildings}`]);
       weapon(e.weapon, true);
@@ -348,7 +364,7 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" ? null
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" ? null
     : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

@@ -444,6 +444,60 @@ test("a quarantine zone is placed corner by corner and drawn on the map", async 
   await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("quarantine");
 });
 
+test("a checkpoint puts gates in a fence: one click per gate, refused off a fence, drawn apart from the fence", async ({ page }) => {
+  // A profile deck with checkpoints and fences (its instances made up: the
+  // import only checks their shape); seed 1 deals a Light fence and a Checkpoint.
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  const list: [string, number][] = [["checkpoint", 3], ["light_fence", 3], ["rifles", 3], ["hunting_rifles", 3], ["militia", 3], ["barbed_wire", 3], ["grenades", 2]];
+  await hookWith(page, async (h, list) => {
+    const x = await h.profile.exportProfile();
+    const like = x.state.instances[0];
+    const ids: string[] = [];
+    for (const [cardId, n] of list)
+      for (let k = 0; k < n; k++) {
+        const instanceId = `gate-test-${cardId}-${k}`;
+        x.state.instances.push({ ...like, instanceId, cardId });
+        ids.push(instanceId);
+      }
+    x.state.decks.push({ id: "deck-gates", name: "Gates", instanceIds: ids, updatedAt: x.state.decks[0].updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-gates");
+  }, list);
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const hand = await hook(page, (h) => h.hand.map((c) => c.card));
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  expect(await hookWith(page, (h, [i, p]) => h.playCard(i, { polyline: p }), [hand.indexOf("light_fence"), [[cx - 20, cy - 50], [cx + 20, cy - 50]]] as [number, [number, number][]])).toBeNull();
+  const fence = (await hook(page, (h) => h.structures)).find((x) => x.kind.type === "fence")!;
+  const { gridW, cell } = (await hook(page, (h) => h.level))!;
+  const cells = fence.kind.type === "fence" ? fence.kind.cells : [];
+  const at = (k: number) => [((cells[k] % gridW) + 0.5) * cell, (Math.floor(cells[k] / gridW) + 0.5) * cell] as const;
+  const [a, b] = [at(Math.floor(cells.length / 4)), at(Math.floor((3 * cells.length) / 4))];
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("fences");
+  expect(await hook(page, (h) => h.drawn.layers)).not.toContain("gates");
+
+  const cp = (await hook(page, (h) => h.hand.map((c) => c.card))).indexOf("checkpoint");
+  await clickCard(page, cp);
+  await expect.poll(() => hook(page, (h) => h.hint)).toBe("Click a fence where each gate goes, up to 2 (0/2)");
+  // Off the fence: not taken, the card stays selected.
+  await clickSim(page, cx, cy - 30);
+  await expect.poll(() => hook(page, (h) => h.hint)).toBe("A gate goes on a fence: click one (0/2)");
+  expect(await hook(page, (h) => h.selection?.card)).toBe("checkpoint");
+  await clickSim(page, a[0], a[1]);
+  await expect.poll(() => hook(page, (h) => h.hint)).toBe("Click a fence where each gate goes, up to 2 (1/2)");
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("gate-picks");
+  // The second gate plays the card.
+  expect(await uiAction(page, () => clickSim(page, b[0], b[1]))).toBeNull();
+  expect(await hook(page, (h) => h.selection)).toBeNull();
+  const gate = (await hook(page, (h) => h.structures)).find((x) => x.kind.type === "fence" && x.kind.gate)!;
+  expect(gate.card).toBe("checkpoint");
+  // Gates have their own layer, beside the fence's.
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["fences", "gates"]));
+});
+
 test("targeting ring: the selected card's reach follows the pointer, gone on cancel and on play", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   // Hand: hunting rifles, light fence, rifles, rifles, mortar.

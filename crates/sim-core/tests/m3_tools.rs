@@ -1,8 +1,8 @@
 //! M3: towers, fences, fence breaks, placement budgets.
 mod common;
-use sim_core::grid::{FENCE, WALK};
+use sim_core::grid::{FENCE, GATE, WALK};
 use sim_core::level::{self, COMPOUND_CENTER, COMPOUND_HALF};
-use sim_core::sim::{CIVILIAN, DEAD, ZOMBIE};
+use sim_core::sim::{Tower, Weapon, CIVILIAN, DEAD, SOLDIER, ZOMBIE};
 use sim_core::Sim;
 
 fn walkable_at_distance(sim: &Sim, cx: f32, cy: f32, dmin: f32, dmax: f32) -> (f32, f32) {
@@ -74,18 +74,18 @@ fn tower_never_targets_civilians() {
 }
 
 /// Walled compound with civilians inside and zombies outside on the east.
-fn compound(gap: bool, zombies: usize) -> Sim {
+/// `east`: what the three east-wall cells on the centre line are (`FENCE`
+/// as built, `WALK` a gap, `GATE` a checkpoint gate with `GATE_HP`).
+fn compound(east: u8, zombies: usize) -> Sim {
     let lvl = level::walled_compound();
     let pop = 60 + zombies;
     let mut sim = Sim::new(&lvl, common::cfg(), pop as u32, 9);
     let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
-    if gap {
-        // Open three cells in the east wall at the compound's centre line.
-        let east = cx + COMPOUND_HALF + 1.0;
-        for dy in [-2.0, 0.0, 2.0] {
-            let c = sim.grid.cell_of(east, cy + dy);
-            assert_eq!(sim.grid.kind[c], FENCE);
-            sim.grid.kind[c] = WALK;
+    for c in east_cells(&sim) {
+        assert_eq!(sim.grid.kind[c], FENCE);
+        sim.grid.kind[c] = east;
+        if east == GATE {
+            sim.grid.fence_hp[c] = GATE_HP;
         }
     }
     for i in 0..60 {
@@ -100,6 +100,15 @@ fn compound(gap: bool, zombies: usize) -> Sim {
     sim
 }
 
+const GATE_HP: f32 = 600.0;
+
+/// The three east-wall cells at the compound's centre line.
+fn east_cells(sim: &Sim) -> Vec<usize> {
+    let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
+    let east = cx + COMPOUND_HALF + 1.0;
+    [-2.0, 0.0, 2.0].iter().map(|dy| sim.grid.cell_of(east, cy + dy)).collect()
+}
+
 fn inside(sim: &Sim, i: usize) -> bool {
     let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
     (sim.x[i] - cx).abs() < COMPOUND_HALF && (sim.y[i] - cy).abs() < COMPOUND_HALF
@@ -111,7 +120,7 @@ fn fence_damaged(sim: &Sim, cfg_hp: f32) -> bool {
 
 #[test]
 fn zombies_detour_through_a_gap() {
-    let mut sim = compound(true, 5);
+    let mut sim = compound(WALK, 5);
     let hp = sim.cfg.fence_cell_hp;
     let mut entered = None;
     for _ in 0..600 {
@@ -127,7 +136,7 @@ fn zombies_detour_through_a_gap() {
 
 #[test]
 fn zombies_attack_the_fence_without_a_gap() {
-    let mut sim = compound(false, 5);
+    let mut sim = compound(FENCE, 5);
     let hp = sim.cfg.fence_cell_hp;
     let mut attacked = false;
     for _ in 0..800 {
@@ -142,7 +151,7 @@ fn zombies_attack_the_fence_without_a_gap() {
 
 #[test]
 fn civilians_never_cross_fences() {
-    let mut sim = compound(false, 0);
+    let mut sim = compound(FENCE, 0);
     // Wake them up with a zombie inside the compound (they can't escape).
     let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
     for i in 0..60 {
@@ -166,8 +175,115 @@ fn civilians_never_cross_fences() {
 }
 
 #[test]
+fn civilians_pass_through_a_gate() {
+    let mut sim = compound(GATE, 0);
+    // A zombie inside the compound: the civilians flee out through the gate.
+    let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
+    sim.force_zombie(0, cx - 10.0, cy);
+    sim.recompute_threat_and_flee();
+    let mut out = 0;
+    for _ in 0..400 {
+        sim.step();
+        out = (0..sim.n).filter(|&i| sim.state[i] == CIVILIAN && !inside(&sim, i)).count();
+        if out > 0 || sim.outcome().is_some() {
+            break;
+        }
+    }
+    assert!(out > 0, "no civilian left the compound through the gate");
+    assert!(east_cells(&sim).iter().all(|&c| sim.grid.kind[c] == GATE), "the gate stands");
+}
+
+/// A soldier inside the compound hunting a zombie that stands outside it,
+/// beyond the east wall: it walks out through the gate (people pass a
+/// checkpoint), but not through the fence.
+fn soldier_hunting_outside(east: u8) -> bool {
+    let mut sim = compound(east, 1);
+    sim.cfg.zombie_speed = 0.0;
+    let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
+    sim.force_zombie(60, cx + COMPOUND_HALF + 12.0, cy);
+    sim.state[0] = SOLDIER;
+    sim.stats.civilians -= 1;
+    sim.x[0] = cx;
+    sim.y[0] = cy;
+    let weapon = Weapon { range_m: 3.0, min_range_m: 0.0, damage: 0, period_ticks: 10, splash_m: 0.0 };
+    let mut t = Tower::unit(cx, cy, weapon, 0, Vec::new(), 1.5 * sim.cfg.dt());
+    t.agent = 0;
+    sim.towers.push(t);
+    sim.recompute_threat_and_flee();
+    for _ in 0..1200 {
+        sim.step();
+        assert_eq!(sim.state[0], SOLDIER);
+        if !inside(&sim, 0) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn soldiers_pass_through_a_gate_but_not_a_fence() {
+    assert!(soldier_hunting_outside(GATE), "the soldier never left through the gate");
+    assert!(!soldier_hunting_outside(FENCE), "the soldier crossed the fence");
+}
+
+/// Move the compound's 5 zombies (60..65) in line with the east gate.
+fn zombies_facing_the_gate(sim: &mut Sim) {
+    let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
+    for k in 0..5 {
+        sim.x[60 + k] = cx + 35.0;
+        sim.y[60 + k] = cy - 1.4 + k as f32 * 0.7;
+    }
+}
+
+#[test]
+fn zombies_are_stopped_by_a_gate() {
+    let mut sim = compound(GATE, 5);
+    zombies_facing_the_gate(&mut sim);
+    // Nothing can break: the zombies come to the gate and stay outside.
+    for c in 0..sim.grid.kind.len() {
+        if sim.grid.kind[c] == FENCE || sim.grid.kind[c] == GATE {
+            sim.grid.fence_hp[c] = 1e6;
+        }
+    }
+    for _ in 0..800 {
+        sim.step();
+        for i in 60..65 {
+            assert!(!inside(&sim, i), "zombie {i} got through the gate (tick {})", sim.tick);
+            assert_ne!(sim.grid.kind[sim.grid.cell_of(sim.x[i], sim.y[i])], GATE, "zombie {i} stands in the gate");
+        }
+    }
+    assert!((0..sim.grid.kind.len()).any(|c| sim.grid.fence_hp[c] > 0.0 && sim.grid.fence_hp[c] < 1e6), "the zombies never attacked the wall");
+}
+
+#[test]
+fn a_broken_gate_is_a_gap_anyone_can_pass() {
+    let mut sim = compound(GATE, 5);
+    zombies_facing_the_gate(&mut sim);
+    // The fence can't break, the gate breaks at the first blow.
+    for c in 0..sim.grid.kind.len() {
+        if sim.grid.kind[c] == FENCE {
+            sim.grid.fence_hp[c] = 1e6;
+        }
+    }
+    for c in east_cells(&sim) {
+        sim.grid.fence_hp[c] = 1.0;
+    }
+    let mut entered = false;
+    for _ in 0..1500 {
+        sim.step();
+        if (60..65).any(|i| sim.state[i] == ZOMBIE && inside(&sim, i)) {
+            entered = true;
+            break;
+        }
+    }
+    assert!(sim.stats.fence_cells_broken > 0, "the gate never broke");
+    assert!(east_cells(&sim).iter().any(|&c| sim.grid.kind[c] == WALK && sim.grid.fence_hp[c] == 0.0), "a broken gate cell is open ground");
+    assert!(entered, "no zombie came in through the broken gate");
+}
+
+#[test]
 fn fence_break_reopens_cell_and_fields_follow_within_two_intervals() {
-    let mut sim = compound(false, 6);
+    let mut sim = compound(FENCE, 6);
     let [cx, cy] = sim.to_sim(COMPOUND_CENTER[0], COMPOUND_CENTER[1]);
     let east = cx + COMPOUND_HALF + 1.0;
     // Make one east-wall cell nearly broken; zombies are drawn to it.
@@ -288,3 +404,4 @@ fn fences_are_clipped_at_buildings_and_charged_for_placed_part() {
     assert!((l - full * placed as f32 / cells.len() as f32).abs() < 0.01);
     assert!(cells.iter().all(|&c| sim.grid.kind[c] != WALK), "every open cell of the line is fenced");
 }
+

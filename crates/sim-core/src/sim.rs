@@ -3,7 +3,7 @@
 
 use crate::config::Config;
 use crate::field::{self, Dial, FieldGrid, Mode, DIR_UNIT, INF};
-use crate::grid::{Grid, BUILDING, FENCE, NO_BUILDING, WALK, WATER};
+use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WATER};
 use crate::level::{self, BuildingKind, LevelPack};
 use crate::rng::Pcg32;
 
@@ -829,7 +829,7 @@ impl Sim {
         self.rng = Pcg32::new(self.seed, 0x6f75_7462);
         self.push_agents_off_blocked_cells();
         self.grid.rebuild_step_masks();
-        self.field_cells = self.grid.kind.iter().filter(|&&k| k == WALK || k == FENCE).count();
+        self.field_cells = self.grid.kind.iter().filter(|&&k| field::passable(k, Mode::Chase)).count();
         self.tick = 0;
         self.seed_outbreak();
         self.phase = GamePhase::Running;
@@ -969,7 +969,7 @@ impl Sim {
     /// Start without an outbreak (tests place zombies themselves).
     pub fn start_without_outbreak(&mut self) {
         self.grid.rebuild_step_masks();
-        self.field_cells = self.grid.kind.iter().filter(|&&k| k == WALK || k == FENCE).count();
+        self.field_cells = self.grid.kind.iter().filter(|&&k| field::passable(k, Mode::Chase)).count();
         self.phase = GamePhase::Running;
         self.tick = 0;
         self.recompute_chase();
@@ -1347,14 +1347,14 @@ impl Sim {
             let fd = &mut self.flee_dial;
             fd.seeds.clear();
             for c in 0..kind.len() {
-                if kind[c] == WALK && self.threat_next[c] >= cap {
+                if field::passable(kind[c], Mode::Flee) && self.threat_next[c] >= cap {
                     fd.seeds.push((c as u32, 0));
                 }
             }
             for &c in self.threat_dial.order.iter().rev() {
                 let c = c as usize;
                 let th = self.threat_next[c];
-                if kind[c] == WALK && th < cap {
+                if field::passable(kind[c], Mode::Flee) && th < cap {
                     fd.seeds.push((c as u32, off - (th as f32 * k) as i32));
                 }
             }
@@ -1380,7 +1380,7 @@ impl Sim {
         if self.flee_base_version != Some(self.threat_version) {
             let g = job_grid(&self.grid, &self.frozen, self.threat_src, self.threat_version);
             self.flee_base.clear();
-            self.flee_base.extend(g.kind.iter().map(|&kd| if kd == WALK { 0 } else { INF }));
+            self.flee_base.extend(g.kind.iter().map(|&kd| if field::passable(kd, Mode::Flee) { 0 } else { INF }));
             self.flee_base_version = Some(self.threat_version);
         }
         // Capped walkable cells end at 0; zone cells start at their seed.
@@ -1408,7 +1408,7 @@ impl Sim {
         let end = start.saturating_add(cells).min(g.kind.len());
         for c in self.flee_scan..end {
             let th = threat[c];
-            if th >= cap || g.kind[c] != WALK {
+            if th >= cap || !field::passable(g.kind[c], Mode::Flee) {
                 continue;
             }
             let seed = off - (th as f32 * k) as i32;
@@ -1616,7 +1616,7 @@ impl Sim {
                 None => match field::downhill_masked(self.grid.step_chase[c], &self.chase, c, &off) {
                     Some(d) => {
                         let nc = (c as isize + off[d]) as usize;
-                        if self.grid.kind[nc] == FENCE {
+                        if self.grid.kind[nc] == FENCE || self.grid.kind[nc] == GATE {
                             if self.fence_damage[nc] == 0.0 {
                                 self.fence_touched.push(nc as u32);
                             }
@@ -1727,6 +1727,7 @@ impl Sim {
 
     fn integrate(&mut self) {
         let dt = self.cfg.dt();
+        let g = &self.grid;
         for i in 0..self.n {
             let m = self.step_mul[i];
             if m == 0 {
@@ -1735,13 +1736,28 @@ impl Sim {
             let (x, y) = (self.x[i], self.y[i]);
             let nx = x + self.vx[i] * dt * m as f32 + self.sep_x[i];
             let ny = y + self.vy[i] * dt * m as f32 + self.sep_y[i];
-            if self.grid.walkable_at(nx, ny) {
+            // Open ground, and gates for civilians and soldiers (people
+            // pass a checkpoint). An agent already in a gate (one who turned
+            // there) may move within it to leave.
+            let person = is_prey(self.state[i]);
+            let open = |px: f32, py: f32| {
+                if !(px >= 0.0 && py >= 0.0) {
+                    return false;
+                }
+                let c = g.cell_of(px, py);
+                match g.kind[c] {
+                    WALK => true,
+                    GATE => person || c == g.cell_of(x, y),
+                    _ => false,
+                }
+            };
+            if open(nx, ny) {
                 self.x[i] = nx;
                 self.y[i] = ny;
-            } else if self.grid.walkable_at(nx, y) {
+            } else if open(nx, y) {
                 self.x[i] = nx;
                 self.vy[i] = 0.0;
-            } else if self.grid.walkable_at(x, ny) {
+            } else if open(x, ny) {
                 self.y[i] = ny;
                 self.vx[i] = 0.0;
             } else {
@@ -1895,7 +1911,7 @@ impl Sim {
             let c = self.fence_touched[k] as usize;
             let dmg = self.fence_damage[c];
             self.fence_damage[c] = 0.0;
-            if self.grid.kind[c] != FENCE {
+            if self.grid.kind[c] != FENCE && self.grid.kind[c] != GATE {
                 continue;
             }
             self.grid.fence_hp[c] -= dmg;

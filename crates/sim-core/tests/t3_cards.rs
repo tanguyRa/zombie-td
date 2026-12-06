@@ -2,7 +2,7 @@
 //! upkeep (repair, pull down), retries with cards.
 mod common;
 use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, STARTER_DECK};
-use sim_core::grid::{FENCE, WALK};
+use sim_core::grid::{FENCE, GATE, WALK};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
 use sim_core::sim::{Sim, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
@@ -590,6 +590,127 @@ fn fences_from_cards_have_their_length_and_hp() {
     // Zombies chew at 10 hp/s: a stockade cell takes 240 zombie-seconds.
     let cfg = common::cfg();
     assert_eq!(2400.0 / cfg.zombie_fence_dps, 240.0);
+}
+
+#[test]
+fn checkpoint_is_a_common_fortification_of_two_gates() {
+    let db = CardDb::default_cards();
+    let c = db.get("checkpoint").expect("checkpoint card");
+    assert_eq!((c.rarity, c.kind, c.cost), (Rarity::Common, CardKind::Fortification, 1));
+    assert!(matches!(c.effect, Effect::Gate { gates: 2, cell_hp, .. } if cell_hp == 600.0), "{:?}", c.effect);
+    assert_eq!(c.effect.target_kind(), TargetKind::Points);
+}
+
+/// A match with a light fence placed across open ground north of the
+/// centre (prep of wave 1), checkpoints in hand. Returns the fence's line.
+fn fenced_with_checkpoints(seed: u64) -> (Match, Vec<[f32; 2]>) {
+    let mut m = match_with(common::cfg(), ids(&[("light_fence", 10), ("checkpoint", 10)]), seed);
+    while !(m.hand_ids().contains(&"light_fence") && m.hand_ids().contains(&"checkpoint")) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    let [cx, cy] = m.center();
+    let line = vec![[cx - 20.0, cy - 50.0], [cx + 20.0, cy - 50.0]];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "light_fence"), target: Target::Polyline(line.clone()) }).unwrap();
+    (m, line)
+}
+
+/// A point on the fence's line at `t` (0..1), at a fence cell's centre.
+fn on_fence(m: &Match, line: &[[f32; 2]], t: f32) -> [f32; 2] {
+    let g = &m.sim().grid;
+    let p = [line[0][0] + (line[1][0] - line[0][0]) * t, line[0][1]];
+    let c = g.cell_of(p[0], p[1]);
+    assert_eq!(g.kind[c], FENCE, "the test point is on the fence");
+    g.cell_center(c)
+}
+
+#[test]
+fn gates_can_only_be_placed_on_fences() {
+    let (mut m, line) = fenced_with_checkpoints(41);
+    let fence = m.structures()[0].clone();
+    let StructureKind::Fence { cells: fence_cells, .. } = &fence.kind else { panic!() };
+    let k = hand_index_of(&m, "checkpoint");
+    let [cx, cy] = m.center();
+    let off = [cx, cy - 30.0];
+    assert_ne!(m.sim().grid.kind[m.sim().grid.cell_of(off[0], off[1])], FENCE, "the test point is off the fence");
+    let (a, b) = (on_fence(&m, &line, 0.25), on_fence(&m, &line, 0.75));
+    let refused = |m: &mut Match, t: Target| m.apply(Action::PlayCard { hand_index: k, target: t }).unwrap_err();
+    assert_eq!(refused(&mut m, Target::Point(a)), ActionError::WrongTarget { card: "checkpoint".into(), expected: TargetKind::Points });
+    assert!(matches!(refused(&mut m, Target::Points(vec![a, off])), ActionError::Placement { reason } if reason.contains("fence")));
+    assert!(matches!(refused(&mut m, Target::Points(vec![a, b, a])), ActionError::Placement { reason } if reason.contains("at most 2")));
+    assert!(matches!(refused(&mut m, Target::Points(vec![])), ActionError::Placement { .. }));
+    assert!(m.sim().grid.kind.iter().all(|&k| k != GATE), "a refused play places nothing");
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: k, target: Target::Points(vec![a, b]) }).unwrap();
+    assert_eq!(m.supply(), supply - 1);
+    let gate = m.structures()[1].clone();
+    let StructureKind::Fence { cells, cell_hp, gate: true, taken_over, .. } = &gate.kind else { panic!("{:?}", gate.kind) };
+    assert_eq!(*cell_hp, 600.0);
+    let g = &m.sim().grid;
+    assert!(cells.len() >= 2 && cells.iter().all(|&c| g.kind[c as usize] == GATE && g.fence_hp[c as usize] == 600.0));
+    assert!(cells.iter().all(|c| fence_cells.contains(c)), "gates sit on the fence's cells");
+    assert!(cells.contains(&(g.cell_of(a[0], a[1]) as u32)) && cells.contains(&(g.cell_of(b[0], b[1]) as u32)), "one gate at each point");
+    assert_eq!(taken_over.len(), cells.len(), "the fence gave its cells to the gates");
+    let StructureKind::Fence { cells: left, .. } = &m.structures()[0].kind else { panic!() };
+    assert!(left.iter().all(|c| !cells.contains(c)));
+    assert_eq!(m.structure_at_cell(cells[0]).unwrap().id, gate.id, "a click on a gate selects it");
+    // A gate is not a fence: a second checkpoint can't go on it.
+    let k = hand_index_of(&m, "checkpoint");
+    assert!(matches!(m.apply(Action::PlayCard { hand_index: k, target: Target::Points(vec![a]) }), Err(ActionError::Placement { .. })));
+}
+
+#[test]
+fn gates_are_repaired_and_pulled_down_like_fences() {
+    let (mut m, line) = fenced_with_checkpoints(42);
+    let fence = m.structures()[0].clone();
+    let a = on_fence(&m, &line, 0.5);
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "checkpoint"), target: Target::Points(vec![a]) }).unwrap();
+    let gate = m.structures()[1].clone();
+    let StructureKind::Fence { cells, .. } = gate.kind.clone() else { panic!() };
+    let h_gate = m.state_hash();
+    fast_win(&mut m, 5);
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.repair_cost(gate.id), None, "intact");
+    // Broken: open ground, then repaired back to a full gate.
+    break_cell(&mut m, cells[0]);
+    assert_eq!((m.sim().grid.kind[cells[0] as usize], m.sim().grid.fence_hp[cells[0] as usize]), (WALK, 0.0));
+    let cost = m.repair_cost(gate.id).expect("a broken gate can be repaired");
+    let supply = m.supply();
+    m.apply(Action::Repair { fence_id: gate.id }).unwrap();
+    assert_eq!(m.supply(), supply - cost);
+    assert!(cells.iter().all(|&c| m.sim().grid.kind[c as usize] == GATE && m.sim().grid.fence_hp[c as usize] == 600.0), "repaired");
+    assert_eq!(m.repair_cost(fence.id), None, "the fence's damage doesn't count the gate");
+    // Pulled down: its cells go back to the fence, broken, to repair.
+    m.apply(Action::PullDown { placement_id: gate.id }).unwrap();
+    assert!(cells.iter().all(|&c| m.sim().grid.kind[c as usize] == WALK));
+    let StructureKind::Fence { cells: back, .. } = &m.structures()[0].kind else { panic!() };
+    let StructureKind::Fence { cells: orig, .. } = &fence.kind else { panic!() };
+    assert_eq!(back, orig);
+    assert!(m.repair_cost(fence.id).is_some());
+    m.apply(Action::Repair { fence_id: fence.id }).unwrap();
+    assert!(orig.iter().all(|&c| m.sim().grid.kind[c as usize] == FENCE));
+    assert_ne!(h_gate, m.state_hash());
+}
+
+#[test]
+fn quarantine_junk_stays_off_gates() {
+    let cards = ["light_fence", "checkpoint", "quarantine_zone"];
+    let mut m = match_with(common::cfg(), ids(&[(cards[0], 7), (cards[1], 7), (cards[2], 6)]), 43);
+    while !cards.iter().all(|c| m.hand_ids().contains(c)) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    let [cx, cy] = m.center();
+    let line = vec![[cx - 20.0, cy - 50.0], [cx + 20.0, cy - 50.0]];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "light_fence"), target: Target::Polyline(line.clone()) }).unwrap();
+    let a = on_fence(&m, &line, 0.5);
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "checkpoint"), target: Target::Points(vec![a]) }).unwrap();
+    // A zone laid along the fence and its gate: junk on the open ground on
+    // either side, none on the gate (nor the fence).
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "quarantine_zone"), target: Target::Polyline(line) }).unwrap();
+    let StructureKind::Fence { cells: gate, gate: true, .. } = m.structures()[1].kind.clone() else { panic!() };
+    let g = &m.sim().grid;
+    assert!(gate.iter().all(|&c| g.kind[c as usize] == GATE && !g.junk[c as usize]), "junk on a gate");
+    assert!(g.junk.iter().zip(&g.kind).all(|(&j, &k)| !j || k == WALK), "junk off open ground");
+    assert!(g.junk.iter().any(|&j| j), "the zone has junk");
 }
 
 /// Start the wave with no outbreak left and one frozen zombie at `p`.

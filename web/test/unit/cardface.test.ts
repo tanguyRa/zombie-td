@@ -21,6 +21,7 @@ const EXPECTED: Record<string, [string, string][]> = {
   heavy_stockade: [["length", "100 m"], ["toughness", "2400"]],
   concrete_barriers: [["length", "300 m"], ["toughness", "1800"]],
   quarantine_zone: [["length", "150 m"]],
+  checkpoint: [["gates", "×2"], ["toughness", "600"]],
   rifles: [["buildings", "×3"], ["range", "40 m"], ["damage", "34"], ["fire_rate", "2/s"]],
   hunting_rifles: [["buildings", "×2"], ["range", "55 m"], ["damage", "50"], ["fire_rate", "1/s"]],
   militia: [["buildings", "×4"], ["range", "25 m"], ["damage", "34"], ["fire_rate", "1/s"]],
@@ -50,6 +51,7 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   heavy_stockade: null,
   concrete_barriers: null,
   quarantine_zone: null,
+  checkpoint: null,
   rifles: { radius: 40, deadZone: 0 },
   hunting_rifles: { radius: 55, deadZone: 0 },
   militia: { radius: 25, deadZone: 0 },
@@ -125,6 +127,10 @@ const TIPS: Record<string, Record<string, string>> = {
   quarantine_zone: {
     length:
       "Up to 150 m of junk 6 m wide, placed corner by corner. Everyone inside moves at ×0.4; zombies go around it when they can. It never wears out.",
+  },
+  checkpoint: {
+    gates: "Places 2 gates: click the fence where each one goes. Civilians walk through a gate, zombies must break it.",
+    toughness: "Each segment has 600 HP (high). A zombie claws at 10 HP per second, so a lone zombie needs ~60 s to break through.",
   },
   rifles: {
     buildings: "Arms 3 buildings: click each one on the map.",

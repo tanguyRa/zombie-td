@@ -52,6 +52,7 @@ pub fn fixture_prep_plays(m: &mut crate::match_::Match) {
                 Target::Polyline(vec![[cx - 30.0, cy + 30.0 + row], [cx + 30.0, cy + 30.0 + row]])
             }
             TargetKind::Point => Target::Point([cx, cy]),
+            TargetKind::Points => break,
         };
         if m.apply(Action::PlayCard { hand_index: c.hand_index, target }).is_err() {
             break;

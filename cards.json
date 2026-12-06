@@ -50,6 +50,11 @@
       "effect": { "type": "quarantine", "length_m": 150.0, "width_m": 6.0 }
     },
     {
+      "id": "checkpoint", "name": "Checkpoint", "rarity": "common", "kind": "fortification", "cost": 1,
+      "text": "2 gates on existing fences: civilians pass, zombies don't.",
+      "effect": { "type": "gate", "gates": 2, "width_m": 4.0, "cell_hp": 600.0 }
+    },
+    {
       "id": "rifles", "name": "Rifles", "rarity": "common", "kind": "armament", "cost": 3,
       "text": "Equip 3 buildings with rifles (40 m).",
       "effect": { "type": "garrison", "buildings": 3, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 2.0 } }

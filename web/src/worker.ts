@@ -190,18 +190,19 @@ function sendState() {
   sendPlacements();
 }
 
-/** Fence cells as [x, y, hp share]: hp over the owning card's cell hp (the
- *  level's own fences use the config's). */
+/** Fence and gate cells as [x, y, hp share, gate 0/1]: hp over the owning
+ *  card's cell hp (the level's own fences use the config's). */
 function fenceShares(): Float32Array {
   const raw = m!.fences();
   const full = new Map<number, number>();
   for (const s of structures) if (s.kind.type === "fence") for (const c of s.kind.cells) full.set(c, s.kind.cell_hp);
   const out = new Float32Array(raw.length);
-  for (let i = 0; i < raw.length; i += 3) {
+  for (let i = 0; i < raw.length; i += 4) {
     const c = Math.floor(raw[i + 1] / cell) * gridW + Math.floor(raw[i] / cell);
     out[i] = raw[i];
     out[i + 1] = raw[i + 1];
     out[i + 2] = raw[i + 2] / (full.get(c) ?? LEVEL_FENCE_HP);
+    out[i + 3] = raw[i + 3];
   }
   return out;
 }

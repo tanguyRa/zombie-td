@@ -208,3 +208,29 @@ fn a_quarantine_zone_puts_no_junk_on_water() {
     let band = g.cells_near_polyline(&[m.sim().to_sim(119.0, 132.0), m.sim().to_sim(123.0, 132.0)], 3.0);
     assert!(band.iter().any(|&c| g.kind[c] == WATER), "the band touches the river");
 }
+
+#[test]
+fn a_gate_goes_on_a_fence_never_on_water() {
+    let cfg = common::cfg();
+    let mut db = sim_core::cards::CardDb::default_cards();
+    db.deck_rules.max_copies.common = 20;
+    let deck: Vec<String> = ["light_fence", "checkpoint"].iter().flat_map(|c| vec![c.to_string(); 10]).collect();
+    let mut m = Match::new_with_cards(&river_city(true), cfg.clone(), db, MatchSetup::new(1, &cfg).with_deck(deck)).unwrap();
+    while !(m.hand_ids().contains(&"light_fence") && m.hand_ids().contains(&"checkpoint")) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    let at = |m: &Match, x: f32, y: f32| m.sim().to_sim(x, y);
+    let index = |m: &Match, card: &str| m.hand_ids().iter().position(|&c| c == card).unwrap() as u32;
+    // A fence along the west bank, across the street row by the river.
+    let line = vec![at(&m, 121.0, 127.0), at(&m, 121.0, 137.0)];
+    m.apply(Action::PlayCard { hand_index: index(&m, "light_fence"), target: Target::Polyline(line) }).unwrap();
+    // A gate in the river: refused, no fence there.
+    assert_eq!(kind_at(&m.sim().grid, 131.0, 132.0), WATER);
+    let k = index(&m, "checkpoint");
+    let err = m.apply(Action::PlayCard { hand_index: k, target: Target::Points(vec![at(&m, 131.0, 132.0)]) }).unwrap_err();
+    assert!(err.to_string().contains("fence"), "{err}");
+    m.apply(Action::PlayCard { hand_index: k, target: Target::Points(vec![at(&m, 121.0, 132.0)]) }).unwrap();
+    let StructureKind::Fence { cells, gate: true, .. } = &m.structures()[1].kind else { panic!() };
+    let g = &m.sim().grid;
+    assert!(!cells.is_empty() && cells.iter().all(|&c| g.kind[c as usize] == sim_core::grid::GATE));
+}

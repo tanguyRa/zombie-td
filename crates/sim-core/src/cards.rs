@@ -68,6 +68,8 @@ pub enum TargetKind {
     Buildings,
     Polyline,
     Point,
+    /// Up to the card's count of points (checkpoint gates).
+    Points,
 }
 
 impl std::fmt::Display for TargetKind {
@@ -77,6 +79,7 @@ impl std::fmt::Display for TargetKind {
             TargetKind::Buildings => "buildings",
             TargetKind::Polyline => "a line",
             TargetKind::Point => "a point",
+            TargetKind::Points => "points",
         })
     }
 }
@@ -99,7 +102,7 @@ impl WeaponDef {
     }
 }
 
-/// A card's effect. Serialised with `"type"`: `fence`, `quarantine`,
+/// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
 /// `garrison`, `unit`, `strike`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -111,6 +114,9 @@ pub enum Effect {
     /// everyone inside moves at `quarantine_speed_factor`, zombies plan
     /// around it like around a fence. No hp, never wears out.
     Quarantine { length_m: f32, width_m: f32 },
+    /// Up to `gates` gates, each on the fence cells within `width_m / 2` of
+    /// a point, `cell_hp` per cell (DECISIONS.md, "Checkpoint gates").
+    Gate { gates: u32, width_m: f32, cell_hp: f32 },
     /// Garrison up to `buildings` revealed buildings with `weapon`.
     Garrison { buildings: u32, weapon: WeaponDef },
     /// A unit that starts acting `delay_s` after the play: a soldier landing
@@ -136,6 +142,7 @@ impl Effect {
     pub fn target_kind(&self) -> TargetKind {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } => TargetKind::Polyline,
+            Effect::Gate { .. } => TargetKind::Points,
             Effect::Garrison { .. } => TargetKind::Buildings,
             Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
             Effect::Unit { .. } | Effect::Strike { .. } => TargetKind::Point,
@@ -144,7 +151,7 @@ impl Effect {
     /// The card kind this effect belongs to.
     pub fn kind(&self) -> CardKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } => CardKind::Fortification,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
         }
@@ -277,6 +284,7 @@ impl CardDb {
             let ok = match &c.effect {
                 Effect::Fence { length_m, cell_hp } => *length_m > 0.0 && *cell_hp > 0.0,
                 Effect::Quarantine { length_m, width_m } => *length_m > 0.0 && *width_m > 0.0,
+                Effect::Gate { gates, width_m, cell_hp } => *gates > 0 && *width_m > 0.0 && *cell_hp > 0.0,
                 Effect::Garrison { buildings, weapon } => *buildings > 0 && weapon.fire_rate > 0.0 && weapon.range_m > weapon.min_range_m,
                 Effect::Unit { delay_s, speed_m_s, weapon, scatter_m, .. } => {
                     *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && *speed_m_s > 0.0

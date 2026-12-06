@@ -10,6 +10,10 @@ pub const WALL: u8 = 2;
 pub const FENCE: u8 = 3;
 /// A river, canal or lake: impassable to everyone, no fence on it.
 pub const WATER: u8 = 4;
+/// A checkpoint gate in a fence (DECISIONS.md, "Checkpoint gates"):
+/// civilians walk through it; zombies treat it as a fence cell (path cost,
+/// damage, a gap once broken).
+pub const GATE: u8 = 5;
 
 pub const NO_BUILDING: u32 = u32::MAX;
 

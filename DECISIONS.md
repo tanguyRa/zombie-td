@@ -874,6 +874,64 @@ Every choice the spec left open, and every simplification, in one place.
   ticks, 9 attempts, under `node e2e/bot-check.mts 1`), checked among
   seeds 1–6.
 
+### Checkpoint gates
+
+- **A gate is a cell kind** (`GATE` in `grid.rs`), not a fence flag:
+  civilians enter it (flee field, step masks, `integrate`), zombies treat
+  it as a fence cell (chase and threat fields charge `fence_path_cost`,
+  they stop and claw at it, `fence_hp` holds its hp, at 0 hp it breaks to
+  open ground through `break_fence_cell` and counts in
+  `fence_cells_broken`). For the flee field a gate is open ground: its
+  cells are flee seeds like `WALK` cells, so the lazy zone scan and the
+  eager reference agree. A zombie standing in a gate (a person who
+  turned there) may move within that cell to leave it.
+- **Soldiers pass gates like civilians** (`integrate` lets every
+  `is_prey` agent, civilians and soldiers, into a gate). A soldier hunts
+  down the threat field through the flee step mask, which already treats
+  a gate as open ground; blocking soldiers there would leave one pushing
+  against a gate its route goes through. A checkpoint lets people through,
+  soldiers are people. An infected soldier is not let in, like an
+  infected civilian.
+- **Water and junk:** a gate goes only on `FENCE` cells, and fences never
+  lie on water (`fence_preview` refuses the crossing), so a gate is never
+  on water. Quarantine junk goes only on `WALK` cells, so a zone laid
+  across a gate leaves the gate bare, and a gate placed on a fence finds
+  no junk there. A broken gate cell is open ground a later zone may cover;
+  repairing it then keeps the flag, as a repaired fence cell does (a cell
+  costs zombies `fence_path_cost` once either way).
+- **Card:** Checkpoint (common, 1, `gate {gates: 2, width_m: 4, cell_hp:
+  600}`, fortification) targets `points` (new `Target::Points`, up to
+  `gates` points). Each gate is every intact fence cell (level or card
+  fence) whose centre is within `width_m / 2` of its point: 2 to 3 cells
+  on a straight fence, enough for a staircase (diagonal) fence to stay
+  passable. A point with no such cell is refused ("a gate goes on a
+  fence"), and so is a gate on a gate. The 600 hp is per cell, as fences
+  count it: a zombie breaks a gate cell like a fence cell.
+- **A gate is a fence structure** (`StructureKind::Fence` with `gate:
+  true`, omitted from the JSON and hashed with tag 3 instead of 1 only for
+  gates, so older hashes hold): repair (back to `GATE` at full hp, broken
+  cells too), pull-down refunds, damage share and the click to inspect all
+  reuse the fence's. Its cells are taken over from the fences that held
+  them (`TakenCell`, as a fence over a broken cell does), so the fence's
+  repair cost no longer counts them. A pulled-down gate gives them back to
+  that fence as broken cells (to repair); on a level fence they stay open
+  ground. Zombies still pick their crossing by path cost alone, so they
+  may claw at the fence beside a gate rather than the gate itself.
+- **Browser:** `WasmMatch::fences` grows to 4 numbers a cell (gate 0/1);
+  gates get their own amber `gates` layer (fences stay near-black), red as
+  they wear. A checkpoint is placed with one click per gate on a fence
+  (checked against the drawn fence cells first, the core checks again),
+  played at the last one or with Place.
+- **Rules version 8** (on top of the quarantine zone's 7). The new card
+  changes the cards hash, so `SIM_RULES_VERSION` is 8 with its
+  `GOLDEN_HASHES` entry and the regenerated golden record: only its cards
+  hash moved (`745d04a51c232de4`); its final hash (`f513fbec30081b95`,
+  still 7 repairs), the fixtures and every run without a gate are
+  unchanged (no gate, no new code path: `integrate` only looks at the
+  agent's own cell for a gate cell). `GATE` is cell kind 5 (water took 4).
+  The starter deck is unchanged; the browser scenario keeps seed 1 (5
+  repairs, 19,185 ticks under `node e2e/bot-check.mts 1`).
+
 ## Player tools
 
 - **Fences are clipped at buildings.** Cells of the drawn line that fall on

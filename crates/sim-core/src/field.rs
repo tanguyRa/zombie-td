@@ -1,7 +1,7 @@
 //! Flow fields (Dijkstra maps) on the cell grid, computed with a bucket queue
 //! (Dial's algorithm). 8-connected, straight step 10, diagonal 14.
 
-use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL, WATER};
+use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 
 pub const INF: i32 = i32::MAX / 4;
 pub const STRAIGHT: i32 = 10;
@@ -16,10 +16,10 @@ pub const DIR_UNIT: [[f32; 2]; 8] = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Zombies (chase and threat fields): fences and quarantine junk are
-    /// passable at an extra cost.
+    /// Zombies (chase and threat fields): fences, gates and quarantine junk
+    /// are passable at an extra cost.
     Chase,
-    /// Civilians (flee field): fences are impassable.
+    /// Civilians (flee field): fences are impassable, gates open ground.
     Flee,
 }
 
@@ -30,7 +30,8 @@ fn enter_cost(kind: u8, junk: bool, mode: Mode, fence_cost: i32) -> i32 {
     match kind {
         WALK if junk && mode == Mode::Chase => fence_cost,
         WALK => 0,
-        FENCE if mode == Mode::Chase => fence_cost,
+        GATE if mode == Mode::Flee => 0,
+        FENCE | GATE if mode == Mode::Chase => fence_cost,
         _ => -1,
     }
 }
@@ -47,13 +48,18 @@ pub fn offsets(w: usize) -> [isize; 8] {
     [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1]
 }
 
+/// Whether a cell of `kind` can be entered in `mode`.
+#[inline]
+pub fn passable(kind: u8, mode: Mode) -> bool {
+    kind == WALK || kind == GATE || (kind == FENCE && mode == Mode::Chase)
+}
+
 /// Whether the step from `c` in direction `d` is allowed in `mode`
 /// (target passable; diagonals may not cut a blocked corner).
 #[inline]
 pub fn step_allowed(kind: &[u8], c: usize, d: usize, off: &[isize; 8], mode: Mode) -> bool {
     let n = (c as isize + off[d]) as usize;
-    let k = kind[n];
-    if !(k == WALK || (k == FENCE && mode == Mode::Chase)) {
+    if !passable(kind[n], mode) {
         return false;
     }
     if d >= 4 {
@@ -258,7 +264,7 @@ impl Dial {
                     }
                     let n = c.wrapping_add(off[d] as usize);
                     let mut nd = cur + STEP_COST[d];
-                    if FENCE_COST && (kind[n] == FENCE || junk[n]) {
+                    if FENCE_COST && (kind[n] == FENCE || kind[n] == GATE || junk[n]) {
                         nd += fence_cost;
                     }
                     let dn = &mut dist[n];
@@ -330,8 +336,7 @@ pub fn brute_force(grid: &Grid, mode: Mode, fence_cost: i32, seeds: &[(u32, i32)
             if dist[c] >= INF {
                 continue;
             }
-            let k = grid.kind[c];
-            if !(k == WALK || (k == FENCE && mode == Mode::Chase)) {
+            if !passable(grid.kind[c], mode) {
                 continue;
             }
             for d in 0..8 {
