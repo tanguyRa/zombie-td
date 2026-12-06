@@ -3019,3 +3019,53 @@ fn a_fuel_ditch_is_a_60_m_line_that_waits_until_lit_and_burns_out_with_the_wave(
     m.apply(Action::NextWave).unwrap();
     assert!(m.sim().ditches.is_empty());
 }
+
+#[test]
+fn gas_hits_a_swimmer_in_the_water_and_a_ditch_cannot_cross_water() {
+    use sim_core::grid::WATER;
+    use sim_core::sim::SWIMMER;
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    let w = sim.grid.cell_of(x + 10.0, y);
+    sim.grid.set_kind(w, WATER);
+    sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    let [wx, wy] = sim.grid.cell_center(w);
+    sim.force_zombie(0, wx, wy);
+    sim.zombie_type[0] = SWIMMER;
+    sim.start_without_outbreak();
+    let hp = sim.hp[0];
+    for _ in 0..20 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], hp - 15, "the cloud covers the water");
+
+    // A ditch, like a spike strip, can't be dragged across water.
+    let mut m = match_with(frozen_cfg(), ids(&[("fuel_ditch", 20)]), 36);
+    let [cx, cy] = m.center();
+    let line = vec![[cx - 25.0, cy - 50.0], [cx + 25.0, cy - 50.0]];
+    let (_, open) = m.sim().fence_preview(&line).unwrap();
+    let wet = *open.iter().find(|&&c| m.sim().grid.kind[c] == WALK).unwrap();
+    m.debug_sim_mut().grid.set_kind(wet, WATER);
+    let e = m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line) }).unwrap_err();
+    assert!(matches!(&e, ActionError::Placement { reason } if reason.contains("water")), "{e}");
+    assert!(m.sim().ditches.is_empty());
+}
+
+#[test]
+fn gas_spares_the_armored_patrol_car() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 10_000; // keeps the wave running under the machine gun
+    let mut m = match_with(cfg, ids(&[("armored_patrol", 20)]), 35);
+    let s = open_near_centre(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![s, [s[0], s[1] - 60.0]]) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    m.debug_sim_mut().gas.push(GasTrap { x: s[0], y: s[1], radius_m: 80.0, damage: 15, interval_ticks: 20 });
+    let far = open_between(&m, s, 90.0, 200.0);
+    one_frozen_zombie(&mut m, far);
+    for _ in 0..60 {
+        m.step();
+    }
+    let car = &m.sim().towers[k];
+    assert!(car.max_hp > 0.0 && car.hp == car.max_hp, "armored: gas only hurts agents ({} / {})", car.hp, car.max_hp);
+}

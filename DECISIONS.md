@@ -3621,13 +3621,23 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   wave half burnt; an unlit ditch waits for the next wave.
 - **Hashes**: gas traps (marker 8) and ditches (9, with their burn) enter
   `Match::state_hash` only when some are on the map, so runs without them
-  keep their hashes. The cards hash changed: `SIM_RULES_VERSION` 15
-  (`GOLDEN_HASHES`: cards `2e02f49da304bf90`; final hash unchanged,
-  `2adbcffeb17f5f43`, the starter deck has neither card). The bots don't
-  play traps.
+  keep their hashes. The cards hash changed: `SIM_RULES_VERSION` 17, on
+  top of troops' 16 (`GOLDEN_HASHES`: cards `e6243f951fbb1447`; final
+  hash `2adbcffeb17f5f43` and config unchanged, the starter deck has
+  neither card). The bots don't play traps.
+- **Troops, the armored car and swimmers** (on top of #32 and #34): gas
+  and a burning ditch hit agents only, so a troop's soldiers on the map
+  die in them like any person (not in prep, when they are `ABSENT`), but
+  the armored car, which has no agent, drives through unharmed, as over a
+  mine. A swimmer is a zombie: the gas cloud covers water and hurts one
+  swimming there; a swimmer on land lights a ditch like any zombie. A
+  ditch can't be dragged across water (the fence check it shares with
+  the spike strip refuses it), so no fuel floats.
 - **On the map**: a gas trap is a translucent green disc of its radius
   (`gas` layer); a ditch's cells are dark squares (`ditches` layer) that
   turn bright orange while it burns, from the worker's placements message
-  (`Match.gas()`, `Match.ditches()`, sent every 250 ms during a wave). The
+  (`Match.gas()`, `Match.ditches()`, sent every 250 ms during a wave and
+  whenever the game pauses or resumes, so a paused frame shows what the
+  sim holds). The
   card faces show area and damage (gas, with the targeting ring) and
   length, damage and burn (ditch, dragged like a spike strip).
