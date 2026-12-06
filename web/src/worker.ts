@@ -349,7 +349,9 @@ function loop(gen: number) {
     else {
       sendStatus(st);
       // A pause always sends placements, so the paused frame is current.
-      if (pauseChanged || now - lastPlacementsSend > 250) sendPlacements();
+      // `paused` too, not just `pauseChanged`: a resume and the pause_at it
+      // runs into can fall in one turn, leaving `paused` as last sent.
+      if (paused || pauseChanged || now - lastPlacementsSend > 250) sendPlacements();
     }
   }
   const fast = !paused && speed === 0 && m.phase() === "running";
