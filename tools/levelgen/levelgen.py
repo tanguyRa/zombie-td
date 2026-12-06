@@ -6,8 +6,9 @@
 Queries the Overpass API once (building ways, water areas and road bridges
 around the centre, at the largest radius that could be needed), then grows the
 radius locally in 50 m steps until the building count is inside the target
-range. Water areas and bridges are cut to the chosen disc, with the same tags
-as the browser's block loader (web/src/map/overpass.ts). Writes
+range. Water areas are cut to the chosen disc and bridges touching it are
+kept whole, with the same tags as the browser's block loader
+(web/src/map/overpass.ts). Writes
 levels/<name>.json.
 
 Only this tool touches the network. Tests and the web app read the committed
@@ -101,7 +102,7 @@ def rnd(coords):
 
 
 def water_within(elements, lat0, lon0, radius):
-    """Water areas (lists of rings, even-odd) and bridge lines cut to the disc."""
+    """Water areas (lists of rings, even-odd) cut to the disc; bridge lines touching it, whole."""
     circle = Point(0, 0).buffer(radius, resolution=64)
     water, bridges = [], []
     for el in sorted(elements, key=lambda e: (e.get("type") == "relation", e["id"])):
@@ -128,10 +129,9 @@ def water_within(elements, lat0, lon0, radius):
             if rings:
                 water.append(rings)
         elif el.get("type") == "way" and is_bridge(tags) and len(el.get("geometry") or []) >= 2:
-            line = LineString([project(p["lat"], p["lon"], lat0, lon0) for p in el["geometry"]]).intersection(circle)
-            for g in [line] if isinstance(line, LineString) else getattr(line, "geoms", []):
-                if isinstance(g, LineString) and not g.is_empty:
-                    bridges.append(rnd(g.coords))
+            line = LineString([project(p["lat"], p["lon"], lat0, lon0) for p in el["geometry"]])
+            if line.intersects(circle):
+                bridges.append(rnd(line.coords))
     return water, bridges
 
 

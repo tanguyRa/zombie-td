@@ -11,14 +11,14 @@
 // (that block's own query returns them). A vertex mean or centroid would
 // not do: it can lie in a block that no vertex or segment of the way enters.
 //
-// Water areas and bridges are long (a river crosses many blocks), so each
-// block keeps its own part instead: every water ring and bridge line touching
-// the block's query box is clipped to that box, in lat/lon. A way touching
-// the box is in that block's query whatever the batch, so the clipped parts
-// don't depend on the batching either. A block lying wholly inside a water
-// area touches none of its ways, so the query also asks for the water areas
-// containing each block's centre (Overpass `is_in`); clipped, such an area is
-// the whole block. An area found that way for one block and not touching
+// Water areas are long (a river crosses many blocks), so each block keeps
+// its own part instead: every water ring touching the block's query box is
+// clipped to that box, in lat/lon. Bridges are short single ways, so a block
+// keeps every bridge line touching its box, whole. A way touching the box is
+// in that block's query whatever the batch, so neither depends on the
+// batching. A block lying wholly inside a water area touches none of its
+// ways, so the query also asks for the water areas containing each block's
+// centre (Overpass `is_in`); clipped, such an area is the whole block. An area found that way for one block and not touching
 // another clips to nothing there, so the batching still does not matter.
 
 import { blockAt, blockLatLonBounds, type BlockId } from "./blocks";
@@ -33,9 +33,10 @@ export interface RawBuilding {
   ring: number[];
 }
 
-/// A block's water and bridges, clipped to its query box: each water area
-/// is a list of rings (flat `[lat0, lon0, lat1, lon1, ...]`, not closed; a
-/// point is water inside an odd number of them), each bridge a flat polyline.
+/// A block's water, clipped to its query box, and the bridges touching it,
+/// whole: each water area is a list of rings (flat `[lat0, lon0, lat1, lon1,
+/// ...]`, not closed; a point is water inside an odd number of them), each
+/// bridge a flat polyline.
 export interface BlockWater {
   water: number[][][];
   bridges: number[][];
@@ -117,62 +118,40 @@ export function stitchRings(parts: LatLonPt[][]): LatLonPt[][] {
   return rings;
 }
 
-/// The part of segment p–q inside the box as [t0, t1] (Liang–Barsky), or null.
-function clipSegment(p: Pt, q: Pt, [s, w, n, e]: number[]): [number, number] | null {
+/// Whether segment p–q meets the closed box [s, w, n, e] (Liang–Barsky:
+/// the segment's parameter range inside each edge's half-plane stays non-empty).
+function segmentMeetsBox(p: Pt, q: Pt, [s, w, n, e]: number[]): boolean {
   let t0 = 0;
   let t1 = 1;
   const d = [q[0] - p[0], q[1] - p[1]];
   for (const [pp, qq] of [[-d[0], p[0] - s], [d[0], n - p[0]], [-d[1], p[1] - w], [d[1], e - p[1]]]) {
     if (pp === 0) {
-      if (qq < 0) return null;
+      if (qq < 0) return false;
     } else if (pp < 0) t0 = Math.max(t0, qq / pp);
     else t1 = Math.min(t1, qq / pp);
-    if (t0 > t1) return null;
+    if (t0 > t1) return false;
   }
-  return [t0, t1];
+  return true;
 }
 
-/// A polyline clipped to the box: the pieces inside, each flat lat/lon.
-export function clipPolyline(line: Pt[], box: number[]): number[][] {
-  const pieces: number[][] = [];
-  let cur: number[] | null = null;
-  const at = (p: Pt, q: Pt, t: number): Pt => (t === 0 ? p : t === 1 ? q : [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
-  for (let i = 0; i + 1 < line.length; i++) {
-    const t = clipSegment(line[i], line[i + 1], box);
-    if (!t) {
-      cur = null;
-      continue;
-    }
-    const a = at(line[i], line[i + 1], t[0]);
-    const b = at(line[i], line[i + 1], t[1]);
-    if (!cur || t[0] > 0) {
-      cur = [a[0], a[1]];
-      pieces.push(cur);
-    }
-    cur.push(b[0], b[1]);
-    if (t[1] < 1) cur = null;
-  }
-  return pieces;
-}
-
-/// The water areas and bridges of these blocks, each clipped to the
-/// block's query box. Elements are taken ways first, then relations, each
-/// by id (duplicates dropped), so the result does not depend on the order
-/// Overpass answers in.
+/// The water areas of these blocks, each clipped to the block's query box,
+/// and the bridges touching it, whole. Elements are taken ways first, then
+/// relations, each by id (duplicates dropped), so the result does not depend
+/// on the order Overpass answers in.
 export function waterOfBlocks(elements: OsmWay[], ids: BlockId[]): Map<BlockId, BlockWater> {
   const seen = new Set<string>();
   const els = elements
     .filter((el) => (el.type === "way" || el.type === "relation") && !seen.has(`${el.type}${el.id}`) && seen.add(`${el.type}${el.id}`))
     .sort((a, b) => Number(a.type === "relation") - Number(b.type === "relation") || a.id - b.id);
   const areas: LatLonPt[][][] = [];
-  const lines: LatLonPt[][] = [];
+  const lines: Pt[][] = [];
   for (const el of els) {
     if (isWater(el.tags)) {
       const parts = el.type === "way" ? [el.geometry ?? []] : (el.members ?? []).filter((m) => m.type === "way").map((m) => m.geometry ?? []);
       const rings = stitchRings(parts);
       if (rings.length) areas.push(rings);
     } else if (el.type === "way" && isBridge(el.tags) && (el.geometry?.length ?? 0) >= 2) {
-      lines.push(el.geometry!);
+      lines.push(el.geometry!.map((p): Pt => [p.lat, p.lon]));
     }
   }
   const out = new Map<BlockId, BlockWater>();
@@ -185,7 +164,7 @@ export function waterOfBlocks(elements: OsmWay[], ids: BlockId[]): Map<BlockId, 
       const kept = rings.map((r) => clipConvex(r.map((p): Pt => [p.lat, p.lon]), rect)).filter((r) => r.length >= 3);
       if (kept.length) water.push(kept.map((r) => r.flat()));
     }
-    const bridges = lines.flatMap((l) => clipPolyline(l.map((p): Pt => [p.lat, p.lon]), box));
+    const bridges = lines.filter((l) => l.some((p, i) => i > 0 && segmentMeetsBox(l[i - 1], p, box))).map((l) => l.flat());
     out.set(id, { water, bridges });
   }
   return out;

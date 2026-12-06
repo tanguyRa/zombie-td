@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blockAt, blockBoundsLocal, blockLatLonBounds, blockRowCol, blockId, blocksForDisc, type BlockId } from "../../src/map/blocks";
-import { assignToBlocks, blocksQuery, clipPolyline, fetchBlocks, rawBuildingOf, stitchRings, waterOfBlocks } from "../../src/map/overpass";
+import { assignToBlocks, blocksQuery, fetchBlocks, rawBuildingOf, stitchRings, waterOfBlocks } from "../../src/map/overpass";
 import { overpassBodyError, overpassQuery, project, type FetchFn, type OsmWay } from "../../src/map/osm";
 import { fakeOverpass, loadLevel, parseBboxes, timeoutBody, wayInBbox, waysFromLevel, wayFromPolygon } from "./fixtures";
 
@@ -297,11 +297,14 @@ describe("water and bridges", () => {
     expect(waterOfBlocks([river], [far2]).get(far2)).toEqual({ water: [], bridges: [] });
   });
 
-  it("clips a bridge line to the box, in pieces", () => {
-    const box = [0, 0, 1, 1];
-    expect(clipPolyline([[-1, 0.5], [2, 0.5]], box)).toEqual([[0, 0.5, 1, 0.5]]);
-    expect(clipPolyline([[0.5, 0.5], [0.5, 2], [0.6, 2], [0.6, 0.5]], box)).toEqual([[0.5, 0.5, 0.5, 1], [0.6, 1, 0.6, 0.5]]);
-    expect(clipPolyline([[2, 2], [3, 3]], box)).toEqual([]);
+  it("keeps every bridge touching the block whole, and no other", () => {
+    const bridge = (id: number, pts: [number, number][]): OsmWay => ({ type: "way", id, tags: { highway: "primary", bridge: "yes" }, geometry: pts.map(([la, lo]) => pt(la, lo)) });
+    // Crosses the whole block, both ends outside the box: kept unclipped.
+    const across = bridge(1, [[midLat, b.west - 0.001], [midLat, b.east + 0.001]]);
+    // A diagonal past the north-east corner: its bounding box overlaps the
+    // block's, but the line misses it.
+    const past = bridge(2, [[b.north - 0.0001, b.east + 0.0003], [b.north + 0.0003, b.east - 0.0001]]);
+    expect(waterOfBlocks([across, past], [home]).get(home)!.bridges).toEqual([[midLat, b.west - 0.001, midLat, b.east + 0.001]]);
   });
 
   it("gives the same water whatever the batch", async () => {

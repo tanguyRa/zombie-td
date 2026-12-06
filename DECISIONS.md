@@ -2876,11 +2876,14 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   them around the centre (committed levels were not regenerated: no water).
 - **Per block, clipped:** a river crosses many blocks, so unlike a building
   (one block, by its anchor vertex) every block keeps its own part: water
-  rings (Sutherland–Hodgman) and bridge lines (Liang–Barsky) are clipped to
-  the block's padded query box, in lat/lon, when fetched. A way touching
-  the box is in that box's query whatever the batch, so the cached block
-  does not depend on the batching. Relations' member ways are stitched end
-  to end into rings; pieces that never close are dropped. Elements are
+  rings are clipped (Sutherland–Hodgman) to the block's padded query box,
+  in lat/lon, when fetched. Bridges are short single ways, so a block keeps
+  every bridge line touching its box, whole (sim-core only uses its own
+  cells anyway). A way touching the box is in that box's query whatever
+  the batch, so the cached block does not depend on the batching; the
+  test is on the line, not its bounding box, which could take a bridge
+  only when the batch fetched it for a neighbour. Relations' member ways
+  are stitched end to end into rings; pieces that never close are dropped. Elements are
   taken ways first, then relations, by id. Block cache schema 3; the
   content hash appends `water, bridges` only when either is not empty.
 - **Cells:** a cell is water (`grid::WATER`) when its centre is in a water
