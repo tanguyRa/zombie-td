@@ -4,7 +4,7 @@ mod common;
 use sim_core::grid::{FENCE, WALK, WALL};
 use sim_core::level::{self, Building, LevelPack};
 use sim_core::match_::{Action, ActionError, BuildingChunk, LoggedAction, Match, MatchError, MatchSetup, Phase, Target};
-use sim_core::sim::{ABSENT, CIVILIAN, INFECTED, RUNNER, ZOMBIE};
+use sim_core::sim::{ABSENT, CIVILIAN, HEAVY, INFECTED, RUNNER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -233,10 +233,11 @@ fn win_and_lose_thresholds() {
 }
 
 /// Zombie types: waves 1-2 are walkers only; from wave 3 the zombies
-/// turned in a wave are runners at about that wave's `runner_chance`, with
-/// the runner HP. The same seed gives the same types.
+/// turned in a wave are runners at about that wave's `runner_chance`, and
+/// from wave 5 heavies at about its `heavy_chance`, each with its type's
+/// HP. The same seed gives the same types.
 #[test]
-fn zombie_types_follow_each_wave_s_runner_chance() {
+fn zombie_types_follow_each_wave_s_odds() {
     let cfg = common::cfg();
     let play = || {
         let mut m = new_match(common::cfg(), 11);
@@ -253,12 +254,16 @@ fn zombie_types_follow_each_wave_s_runner_chance() {
             let s = m.sim();
             // No tower, so every zombie turned this wave is still standing.
             let zombies: Vec<usize> = (0..s.n).filter(|&i| s.state[i] == ZOMBIE).collect();
-            let runners = zombies.iter().filter(|&&i| s.zombie_type[i] == RUNNER).count();
+            let count = |t: u8| zombies.iter().filter(|&&i| s.zombie_type[i] == t).count();
             for &i in &zombies {
-                let full = if s.zombie_type[i] == RUNNER { s.cfg.runner_hp } else { s.cfg.zombie_hp };
+                let full = match s.zombie_type[i] {
+                    RUNNER => s.cfg.runner_hp,
+                    HEAVY => s.cfg.heavy_hp,
+                    _ => s.cfg.zombie_hp,
+                };
                 assert_eq!(s.hp[i], full, "wave {k}: zombie {i}");
             }
-            per_wave.push((runners, zombies.len()));
+            per_wave.push((count(RUNNER), count(HEAVY), zombies.len()));
             clear_outbreak(&mut m);
             m.step();
         }
@@ -266,13 +271,15 @@ fn zombie_types_follow_each_wave_s_runner_chance() {
     };
     let (per_wave, types) = play();
     assert_eq!((per_wave[0].0, per_wave[1].0), (0, 0), "{per_wave:?}");
-    for (w, &(runners, zombies)) in per_wave.iter().enumerate().skip(2) {
-        let p = cfg.match_.runner_chance[w];
-        let share = runners as f32 / zombies as f32;
-        // Binomial: within 4 standard deviations of the wave's chance.
-        let sd = (p * (1.0 - p) / zombies as f32).sqrt();
-        assert!(zombies >= 20 && (share - p).abs() <= 4.0 * sd, "wave {}: {runners} runners of {zombies} (chance {p})", w + 1);
+    assert!(per_wave[..4].iter().all(|w| w.1 == 0), "heavies before wave 5: {per_wave:?}");
+    // Binomial: within 4 standard deviations of the wave's chance.
+    let near = |n: usize, zombies: usize, p: f32| (n as f32 / zombies as f32 - p).abs() <= 4.0 * (p * (1.0 - p) / zombies as f32).sqrt();
+    for (w, &(runners, heavies, zombies)) in per_wave.iter().enumerate().skip(2) {
+        let (pr, ph) = (cfg.match_.runner_chance[w], cfg.match_.heavy_chance[w]);
+        assert!(zombies >= 20 && near(runners, zombies, pr), "wave {}: {runners} runners of {zombies} (chance {pr})", w + 1);
+        assert!(near(heavies, zombies, ph), "wave {}: {heavies} heavies of {zombies} (chance {ph})", w + 1);
     }
+    assert!(per_wave[4..].iter().map(|w| w.1).sum::<usize>() > 0, "no heavy in waves 5-8: {per_wave:?}");
     assert_eq!(play().1, types, "same seed, same zombie types");
 }
 
@@ -662,6 +669,7 @@ fn ring_cfg(rings: &[f32]) -> Config {
     mc.outbreak_min_per_cluster.truncate(w);
     mc.supply_civilians_per_point.truncate(w);
     mc.runner_chance.truncate(w);
+    mc.heavy_chance.truncate(w);
     cfg.wave8_radius_m = rings[w - 1];
     cfg.max_population = 5_000;
     cfg

@@ -2913,9 +2913,53 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   draws runners in pink (`#ff4fc8`), walkers stay red.
 - **Render states are allocated in one place**: the `sim_wasm` render state
   list (doc comment above `FRESH_KILL`) with the browser's `COLORS` table
-  indexed by it. A new state takes the next free number there; zombie
-  types took 6, so the soldiers' render state (#24) takes another number
-  when it rebases.
+  indexed by it. A new state takes the next free number there: runners
+  took 6, soldiers (#24) 7 and heavies (#31) 8, so the next is 9.
+- **Heavies** (#31): `HEAVY` 2, `heavy_hp` (400), `heavy_speed` (5 m/s)
+  and `heavy_fence_dps` (30/s, 3x a walker's `zombie_fence_dps`, which
+  walkers and runners keep).
+- **A heavy's rate is its damage to every structure zombies attack**:
+  fence cells, gates, a bait and a garrisoned building's doors all take
+  the attacking zombie's type rate (`docs/CARDS.md`: "breaks fences and
+  doors fast"), one `dps_tick` per zombie in `update_zombies`. Traps and
+  soldiers are untouched: spikes and mines hurt a heavy like any zombie
+  (out of its 400 HP), a slowed heavy moves at `slow_factor` × 5 m/s, and
+  quarantine junk slows it like the others; a heavy bites like a walker.
+- **Heavy odds**: `match.heavy_chance`
+  `[0, 0, 0, 0, 0.05, 0.08, 0.12, 0.15]` (none before wave 5, 5% at wave 5
+  rising about linearly to 15% at wave 8, rounded to whole percents).
+  `runner_chance` + `heavy_chance` is at most 1 per wave (config check).
+- **One draw per zombie**: a runner below `runner_chance`, a heavy in the
+  next `heavy_chance`, else a walker; no draw when both are 0. So waves
+  1-4 roll exactly as before and, from wave 5, the same zombies are
+  runners as before: heavies only replace walkers.
+- **On the map**: render state 8 (`HEAVY_ZOMBIE`) in orange (`#d2691e`),
+  after the soldiers' 7. The test hook's `zombies()` and `bot-check.mts`
+  count 8 as a zombie.
+- **Heavy hashes**: `wave_state_hash` covers `heavy_chance` (packed with
+  `runner_chance`). `SIM_RULES_VERSION` 13, on top of building HP's 12
+  (written as 5 before the batch with water, soldiers, quarantine, gates,
+  traps, lures, logistics and building HP landed first). The match and
+  bot-prep fixture hashes did not move (heavies come from wave 5). The
+  starter-deck script (`t3_cards`) moved from seed 39 to seed 1 (every
+  wave held first try, plays [5, 4, 5, 4, 4, 5, 5, 4]). The
+  `sim-headless match` test (`match_cli.rs`) moved from seed 2 (now a
+  retry at wave 8) to seed 3, which clears the Marais without one.
+- **The golden record's script moved to seed 8, and its retries are
+  played by the defence bot.** With heavies, seed 1's script lost wave 6
+  for good: a retry restores the prep and the script made the same plays,
+  so it replayed the same loss (seeds 2-12 failed too, most losing a wave
+  for good; repairing garrisons as well did not save seed 1). A retry's prep is now
+  `sim_core::bot::DefenceBot` at that attempt (as `sim-headless match`
+  retries), which picks other buildings and fence arcs; seed 8 loses
+  wave 8 once and wins the retry (`GOLDEN_HASHES` entry: final
+  `2adbcffeb17f5f43`, config `6df1482f9ca00c81`; 17,007 ticks). The
+  late-tactical tamper test moves the record's last tactical play: moving
+  the first (wave 2) makes that wave outlast its recorded end, so the
+  replay refuses the `next_wave` instead of reporting a divergence.
+- **The browser match scenario moved from seed 9 to seed 14** (seed 9
+  now loses wave 7 five times): it still loses wave 1, pulls down and
+  repairs (21,709 ticks, 3 repairs, under `node e2e/bot-check.mts 14`).
 
 ## Water
 

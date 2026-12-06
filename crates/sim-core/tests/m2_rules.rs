@@ -4,7 +4,7 @@ use sim_core::field::{brute_force, Dial, Mode};
 use sim_core::grid::{Grid, FENCE, GATE, WALK};
 use sim_core::level::{self, Building, BuildingKind, LevelPack};
 use sim_core::rng::Pcg32;
-use sim_core::sim::{CIVILIAN, INFECTED, RUNNER, WALKER, ZOMBIE};
+use sim_core::sim::{CIVILIAN, HEAVY, INFECTED, RUNNER, WALKER, ZOMBIE};
 use sim_core::Sim;
 
 #[test]
@@ -259,4 +259,75 @@ fn runners_move_at_their_own_speed() {
     let (walker, runner) = (top_speed(false), top_speed(true));
     assert!((walker - cfg.zombie_speed).abs() < 0.05 * cfg.zombie_speed, "walker {walker}");
     assert!((runner - cfg.runner_speed).abs() < 0.05 * cfg.runner_speed, "runner {runner}");
+}
+
+/// Heavies: rolled at `heavy_chance` next to runners, with their own HP.
+#[test]
+fn new_zombies_are_heavies_at_the_heavy_chance() {
+    let n = 10_000;
+    let cfg = common::cfg();
+    let mut sim = Sim::new(&level::open_field(400.0), cfg.clone(), n as u32, 3);
+    sim.runner_chance = 0.25;
+    sim.heavy_chance = 0.1;
+    for i in 0..n {
+        let (x, y) = (sim.x[i], sim.y[i]);
+        sim.force_zombie(i, x, y);
+    }
+    let share = |t: u8| (0..n).filter(|&i| sim.zombie_type[i] == t).count() as f32 / n as f32;
+    assert!((share(RUNNER) - 0.25).abs() < 0.02, "runner share {}", share(RUNNER));
+    assert!((share(HEAVY) - 0.1).abs() < 0.015, "heavy share {}", share(HEAVY));
+    for i in (0..n).filter(|&i| sim.zombie_type[i] == HEAVY) {
+        assert_eq!(sim.hp[i], cfg.heavy_hp, "heavy {i}");
+    }
+}
+
+/// Heavies chase at their own speed.
+#[test]
+fn heavies_move_at_their_own_speed() {
+    let cfg = common::cfg();
+    assert!(cfg.heavy_speed < cfg.zombie_speed);
+    let mut sim = Sim::new(&level::open_field(400.0), cfg.clone(), 2, 5);
+    sim.x[1] = 350.0;
+    sim.y[1] = 350.0;
+    sim.heavy_chance = 1.0;
+    sim.force_zombie(0, 50.0, 50.0);
+    assert_eq!(sim.zombie_type[0], HEAVY);
+    sim.start_without_outbreak();
+    let mut top = 0.0f32;
+    for _ in 0..100 {
+        sim.step();
+        top = top.max((sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt());
+    }
+    assert!((top - cfg.heavy_speed).abs() < 0.05 * cfg.heavy_speed, "heavy {top}");
+}
+
+/// A heavy chews a fence at `heavy_fence_dps`, a walker at `zombie_fence_dps`.
+#[test]
+fn heavies_damage_fences_at_their_own_rate() {
+    let mut cfg = common::cfg();
+    assert_eq!(cfg.heavy_fence_dps, 3.0 * cfg.zombie_fence_dps);
+    cfg.fence_cell_hp = 1e4; // never breaks: the rate is all we measure
+    let dps = |heavy: bool| {
+        let mut sim = Sim::new(&level::open_field(200.0), cfg.clone(), 2, 5);
+        // A closed fence box around the civilian; the zombie outside.
+        sim.place_fence(&[[80.0, 80.0], [120.0, 80.0], [120.0, 120.0], [80.0, 120.0], [80.0, 80.0]]).unwrap();
+        sim.x[1] = 100.0;
+        sim.y[1] = 100.0;
+        sim.heavy_chance = if heavy { 1.0 } else { 0.0 };
+        sim.force_zombie(0, 100.0, 60.0);
+        sim.start_without_outbreak();
+        let fence_hp = |sim: &Sim| -> f64 { (0..sim.grid.kind.len()).filter(|&c| sim.grid.kind[c] == FENCE).map(|c| sim.grid.fence_hp[c] as f64).sum() };
+        // 10 s to reach the fence, then 5 s of chewing.
+        for _ in 0..200 {
+            sim.step();
+        }
+        let hp0 = fence_hp(&sim);
+        for _ in 0..100 {
+            sim.step();
+        }
+        ((hp0 - fence_hp(&sim)) / 5.0) as f32
+    };
+    let (walker, heavy) = (dps(false), dps(true));
+    assert!((walker - cfg.zombie_fence_dps).abs() < 0.1, "walker {walker}/s");
+    assert!((heavy - cfg.heavy_fence_dps).abs() < 0.1, "heavy {heavy}/s");
 }

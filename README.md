@@ -143,7 +143,7 @@ built-in levels are used (every test fails if a request leaves the machine).
 The Docker image has the browsers already, and `./run-all.sh` runs these
 tests too.
 
-- `match.spec.ts`: a full 8-wave match on Paris Le Marais (seed 1) through
+- `match.spec.ts`: a full 8-wave match on Paris Le Marais (seed 14) through
   the UI: wave 1 lost on purpose and retried, a mulligan, keep choices,
   armament building clicks, a fence placed corner by corner, pulled down again with a click,
   a tactical card clicked mid-wave; a test bot (`e2e/bot.ts`, the

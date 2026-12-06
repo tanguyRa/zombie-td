@@ -19,10 +19,12 @@ pub const ABSENT: u8 = 4;
 /// `sim_wasm::SOLDIER_RENDER`, since render states 5 and 6 are taken.
 pub const SOLDIER: u8 = 5;
 
-/// Zombie types (`Sim::zombie_type`): the baseline walker and the runner
-/// (faster, less HP), rolled when a zombie is made (`Sim::runner_chance`).
+/// Zombie types (`Sim::zombie_type`): the baseline walker, the runner
+/// (faster, less HP) and the heavy (slow, tough, chews structures faster),
+/// rolled when a zombie is made (`Sim::runner_chance`, `Sim::heavy_chance`).
 pub const WALKER: u8 = 0;
 pub const RUNNER: u8 = 1;
+pub const HEAVY: u8 = 2;
 
 pub const NONE: u32 = u32::MAX;
 /// `nearest_slot_beyond`'s state for what zombies bite: civilians and soldiers.
@@ -320,7 +322,7 @@ pub struct Sim {
     pub state: Vec<u8>,
     pub timer: Vec<u16>,
     pub hp: Vec<u16>,
-    /// `WALKER` or `RUNNER`, rolled when the agent became a zombie.
+    /// `WALKER`, `RUNNER` or `HEAVY`, rolled when the agent became a zombie.
     pub zombie_type: Vec<u8>,
     pub bite_cd: Vec<u8>,
     /// Ticks a zombie stays slowed (spike strips), 0: not slowed.
@@ -434,6 +436,8 @@ pub struct Sim {
     pub fatigue: f32,
     /// Chance that a new zombie is a runner (0 outside a match: no draw).
     pub runner_chance: f32,
+    /// Chance that a new zombie is a heavy (0 outside a match).
+    pub heavy_chance: f32,
     /// The game is lost when civilians drop below this (1: when none are left).
     pub loss_below: u32,
     /// End with `Timeout` after `max_game_seconds` (a match has no timeout).
@@ -580,6 +584,7 @@ impl Sim {
             phase_ms: [0.0; 9],
             fatigue: 1.0,
             runner_chance: 0.0,
+            heavy_chance: 0.0,
             loss_below: 1,
             timeout: true,
             tower_budget: cfg.tower_budget,
@@ -1006,10 +1011,20 @@ impl Sim {
             _ => {}
         }
         self.state[i] = ZOMBIE;
-        // No draw at chance 0, so walker-only waves keep their old streams.
-        let runner = self.runner_chance > 0.0 && self.type_rng.f32() < self.runner_chance;
-        self.zombie_type[i] = if runner { RUNNER } else { WALKER };
-        self.hp[i] = if runner { self.cfg.runner_hp } else { self.cfg.zombie_hp };
+        // One draw: runner below `runner_chance`, heavy in the next
+        // `heavy_chance`. No draw at chance 0, so walker-only waves keep
+        // their old streams (and waves without heavies their old types).
+        let (pr, ph) = (self.runner_chance, self.heavy_chance);
+        let u = if pr + ph > 0.0 { self.type_rng.f32() } else { 1.0 };
+        let (t, hp) = if u < pr {
+            (RUNNER, self.cfg.runner_hp)
+        } else if u < pr + ph {
+            (HEAVY, self.cfg.heavy_hp)
+        } else {
+            (WALKER, self.cfg.zombie_hp)
+        };
+        self.zombie_type[i] = t;
+        self.hp[i] = hp;
         self.bite_cd[i] = 0;
         self.timer[i] = 0;
         self.stats.zombies += 1;
@@ -1674,7 +1689,7 @@ impl Sim {
         let off = field::offsets(self.grid.w);
         let bite_r = self.cfg.bite_radius_m;
         let seek_r = self.cfg.zombie_seek_radius_m.max(bite_r);
-        let dps_tick = self.cfg.zombie_fence_dps * self.cfg.dt();
+        let dt = self.cfg.dt();
         let tick = self.tick;
         let reach2 = self.cfg.lure_reach_m * self.cfg.lure_reach_m;
         for i in 0..self.n {
@@ -1682,7 +1697,13 @@ impl Sim {
                 continue;
             }
             self.step_mul[i] = 1;
-            let mut base_speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
+            // Speed and structure damage (fences, gates, bait, buildings) by type.
+            let (mut base_speed, dps) = match self.zombie_type[i] {
+                RUNNER => (self.cfg.runner_speed, self.cfg.zombie_fence_dps),
+                HEAVY => (self.cfg.heavy_speed, self.cfg.heavy_fence_dps),
+                _ => (self.cfg.zombie_speed, self.cfg.zombie_fence_dps),
+            };
+            let dps_tick = dps * dt;
             if self.slow[i] > 0 {
                 base_speed *= self.cfg.slow_factor;
             }
@@ -2250,7 +2271,7 @@ impl Sim {
     /// itself stays as it was, since the single-wave fixture hash is checked
     /// in every browser. Covers:
     /// - the RNG states (wander, zombie type), `n`, `loss_below`, `fatigue`,
-    ///   `runner_chance`, `timeout`, the stats counters and the spawn
+    ///   `runner_chance`, `heavy_chance`, `timeout`, the stats counters and the spawn
     ///   positions and zombie types of the agents in play;
     /// - while running (`GamePhase::Running`; in setup every field is
     ///   recomputed at Start, and an ended game never steps again): the
@@ -2278,7 +2299,7 @@ impl Sim {
             h.u64(a);
             h.u64(b);
         }
-        h.u64(self.runner_chance.to_bits() as u64);
+        h.u64(self.runner_chance.to_bits() as u64 | (self.heavy_chance.to_bits() as u64) << 32);
         h.i32s(self.zombie_type[..self.n].iter().map(|&t| t as i32));
         h.u64(self.n as u64);
         h.u64(self.loss_below as u64);

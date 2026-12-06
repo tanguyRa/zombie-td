@@ -22,17 +22,25 @@ pub struct Config {
     pub runner_hp: u16,
     /// A slowed zombie (spike strip) moves at this fraction of its speed.
     pub slow_factor: f32,
+    /// Heavy zombies: slow, tough, and chew structures at `heavy_fence_dps`.
+    /// How many there are is `match.heavy_chance`.
+    pub heavy_speed: f32,
+    pub heavy_hp: u16,
     pub bite_radius_m: f32,
     pub bite_cooldown_ticks: u8,
     pub wake_radius_m: f32,
     pub field_interval_ticks: u32,
     pub fence_path_cost: i32,
     pub fence_cell_hp: f32,
+    /// Structure damage per second (fences, gates, bait, buildings) of a
+    /// walker or runner; a heavy's is `heavy_fence_dps`.
     pub zombie_fence_dps: f32,
+    pub heavy_fence_dps: f32,
     /// Speed of everyone (civilians and zombies) on a quarantine zone's
     /// junk cells, as a share of their speed elsewhere (`Grid::junk`).
     pub quarantine_speed_factor: f32,
-    /// A zombie this close to a bait claws at it (`zombie_fence_dps`).
+    /// A zombie this close to a bait claws at it (`zombie_fence_dps`, a
+    /// heavy's `heavy_fence_dps`).
     pub lure_reach_m: f32,
     pub max_game_seconds: u32,
 
@@ -97,6 +105,8 @@ pub struct MatchConfig {
     /// Chance that a newly turned zombie is a runner, per wave (the rest are
     /// walkers).
     pub runner_chance: Vec<f32>,
+    /// Chance that a newly turned zombie is a heavy, per wave.
+    pub heavy_chance: Vec<f32>,
     /// Civilian speed multiplier by seconds since the wave started:
     /// `[seconds, factor]` points, linear in between, flat before the first
     /// and after the last. Zombies are not affected.
@@ -137,8 +147,8 @@ pub struct MatchConfig {
     /// large, landmark) scales its stat by (a garrison: its range).
     pub building_band_scale: Vec<f32>,
     /// HP of a building holding a card, by size band (small, medium, large,
-    /// landmark). Zombies break its doors down at `zombie_fence_dps`; at 0
-    /// it is overrun.
+    /// landmark). Zombies break its doors down at `zombie_fence_dps` (a heavy
+    /// at `heavy_fence_dps`); at 0 it is overrun.
     pub building_hp: Vec<f32>,
     /// People inside a garrisoned building (half run out alive when it is
     /// overrun, the other half turn).
@@ -163,6 +173,7 @@ impl MatchConfig {
             ("outbreak_min_per_cluster", self.outbreak_min_per_cluster.len()),
             ("supply_civilians_per_point", self.supply_civilians_per_point.len()),
             ("runner_chance", self.runner_chance.len()),
+            ("heavy_chance", self.heavy_chance.len()),
         ] {
             if len != w {
                 return Err(format!("match.{name} has {len} entries, ring_radius_m has {w}"));
@@ -193,8 +204,8 @@ impl MatchConfig {
         if self.building_hp.len() != 4 || self.building_hp.iter().any(|h| !(*h > 0.0)) || !(self.overrun_turn_s >= 0.0) || !(self.overrun_breach_m >= 0.0) {
             return Err("match.building_hp must be 4 values > 0, overrun_turn_s and overrun_breach_m >= 0".into());
         }
-        if !self.runner_chance.iter().all(|p| (0.0..=1.0).contains(p)) {
-            return Err("match.runner_chance must be in [0, 1]".into());
+        if !self.runner_chance.iter().zip(&self.heavy_chance).all(|(r, h)| *r >= 0.0 && *h >= 0.0 && r + h <= 1.0) {
+            return Err("match.runner_chance and heavy_chance must be >= 0 and sum to at most 1".into());
         }
         if self.fatigue_curve.windows(2).any(|p| p[1][0] <= p[0][0]) {
             return Err("match.fatigue_curve times must increase".into());

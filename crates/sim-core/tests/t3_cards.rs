@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{Mine, Sim, SpikeStrip, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
+use sim_core::sim::{Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -632,6 +632,47 @@ fn zombies_overrun_a_garrisoned_building_and_repair_restores_it() {
     assert_eq!((t.hp, t.crew, t.overrun()), (10.0, cfg.match_.garrison_crew, false));
     assert_eq!(m.repair_cost(id), None);
     assert_eq!(m.apply(Action::Repair { fence_id: id }), Err(ActionError::NothingToRepair { fence_id: id }));
+}
+
+/// A heavy breaks a garrisoned building's doors at its own rate
+/// (`heavy_fence_dps`, 3x a walker's).
+#[test]
+fn a_heavy_breaks_building_doors_at_its_own_rate() {
+    let mut cfg = siege_cfg();
+    cfg.heavy_speed = 0.0;
+    cfg.match_.building_hp = vec![100.0; 4];
+    let mut m = match_with(cfg.clone(), vec!["machine_gun_nest".into(); 20], 31);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    let door = m.sim().towers[0].doors.iter().map(|&c| c as usize).find(|&c| m.sim().grid.kind[c] == WALK).unwrap();
+    let at = m.sim().grid.cell_center(door);
+    let z = one_frozen_zombie(&mut m, at);
+    m.debug_sim_mut().zombie_type[z] = HEAVY;
+    m.step();
+    let per_tick = cfg.heavy_fence_dps / cfg.tick_hz as f32;
+    assert_eq!(m.sim().towers[0].hp, 100.0 - per_tick);
+}
+
+/// A heavy claws a bait down at its own rate (`heavy_fence_dps`).
+#[test]
+fn a_heavy_claws_bait_at_its_own_rate() {
+    let cfg = lure_cfg();
+    let mut m = match_with(cfg.clone(), vec!["bait".into(); 20], 60);
+    let (bait, start) = open_run(&m, 15);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(bait) }).unwrap();
+    let z = lone_zombie(&mut m, start);
+    m.debug_sim_mut().zombie_type[z] = HEAVY;
+    // 30 m at 5 m/s: there in about 6 s.
+    for _ in 0..200 {
+        m.step();
+    }
+    assert!(dist(&m, z, bait) <= cfg.lure_reach_m, "at the bait: {}", dist(&m, z, bait));
+    let hp0 = m.sim().lures[0].hp.unwrap();
+    for _ in 0..cfg.tick_hz {
+        m.step();
+    }
+    let lost = hp0 - m.sim().lures[0].hp.unwrap();
+    assert!((lost - cfg.heavy_fence_dps).abs() < 0.01, "{lost} HP in 1 s");
 }
 
 /// A lure outranks a held building: a zombie at its doors inside a lure's
@@ -1273,7 +1314,7 @@ fn scripted_match_with_the_starter_deck() {
     // mid-wave, until the match ends or a wave is lost twice in a row.
     let cfg = common::cfg();
     let mc = cfg.match_.clone();
-    let mut m = starter(39);
+    let mut m = starter(1);
     let mut lost = 0;
     let mut attempts = Vec::new(); // (wave, won)
     let mut prev_end_hand: Option<usize> = None;
@@ -1343,7 +1384,8 @@ fn scripted_match_with_the_starter_deck() {
             _ => break,
         }
     }
-    // Seed 39 with this script: every wave held on the first try.
+    // Seed 1 with this script: every wave held on the first try (seed 39
+    // lost wave 5 once heavies came in).
     assert_eq!(attempts, (1..=8).map(|w| (w, true)).collect::<Vec<_>>());
     assert_eq!(m.phase(), Phase::MatchWon);
     assert_eq!(m.results().len(), 8);
@@ -1354,8 +1396,9 @@ fn scripted_match_with_the_starter_deck() {
     // [5, 5, 4, 3, 3, 3, 4, 3] before garrison ranges scaled with the
     // building's size band, then [5, 5, 5, 3, 4, 4, 3, 3] until runners
     // (zombie types) from wave 3, then [5, 5, 5, 3, 5, 3, 4, 3] until
-    // buildings had HP and could be overrun.
-    assert_eq!(played, vec![5, 5, 5, 3, 4, 3, 3, 3], "cards played per wave");
+    // buildings had HP and could be overrun, then [5, 5, 5, 3, 4, 3, 3, 3]
+    // on seed 39 until heavies from wave 5.
+    assert_eq!(played, vec![5, 4, 5, 4, 4, 5, 5, 4], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }

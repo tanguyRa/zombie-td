@@ -1932,6 +1932,7 @@ impl Match {
         sim.loss_below = (mc.defeat_fraction as f64 * start as f64 - 1e-3).ceil() as u32;
         sim.fatigue = mc.fatigue_at(0.0);
         sim.runner_chance = mc.runner_chance[k as usize - 1];
+        sim.heavy_chance = mc.heavy_chance[k as usize - 1];
         sim.type_rng = Pcg32::new(self.setup.seed, streams::stream(streams::ZOMBIE_TYPE, k));
         st.counters0 = [sim.stats.zombies_killed, sim.stats.bites, sim.stats.fence_cells_broken];
 
@@ -2504,6 +2505,7 @@ mod tests {
                 m.state.sim.type_rng.next_u32();
             }),
             ("runner chance", |m| m.state.sim.runner_chance += 0.01),
+            ("heavy chance", |m| m.state.sim.heavy_chance += 0.01),
             ("zombie type", |m| m.state.sim.zombie_type[3] ^= 1),
             ("loss_below", |m| m.state.sim.loss_below += 1),
             ("wave_start_civilians", |m| m.state.wave_start_civilians += 1),

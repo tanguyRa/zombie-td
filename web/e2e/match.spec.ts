@@ -8,8 +8,8 @@
 // Keep buttons, mulligans with the button in wave 2, and plays its first
 // tactical card mid-wave with a click on the map; a test bot (bot.ts, the
 // `sim-headless match` strategy) plays the rest through the test hook. Waves
-// run at the hook's test-only "as fast as possible" speed. Seed 1 clears it
-// in about 31,000 ticks (`node e2e/bot-check.mts 1` replays it under Node).
+// run at the hook's test-only "as fast as possible" speed. Seed 14 clears it
+// in about 21,700 ticks (`node e2e/bot-check.mts 14` replays it under Node).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import { runScenario } from "./scenario";
 import { OPEN_LEVEL_MS, openLevel, pageApi } from "./ui";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const SEED = 1;
+const SEED = 14;
 // Budgets. Playing: Chromium and WebKit take about 20-30 s, Firefox's WASM
 // (Playwright build) about 70-90 s; the budget is ~6x the slowest. The
 // native verifier takes ~5 s, plus a release build of sim-headless if the
@@ -78,7 +78,7 @@ test("full 8-wave match through the UI verifies headless", async ({ page }, info
 
   // Download the run record with the button.
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#r-download").click()]);
-  expect(download.suggestedFilename()).toMatch(/^zombie-td-run-.*-seed1\.json$/);
+  expect(download.suggestedFilename()).toMatch(/^zombie-td-run-.*-seed14\.json$/);
   const path = info.outputPath("run.json");
   await download.saveAs(path);
   const record = JSON.parse(readFileSync(path, "utf8"));

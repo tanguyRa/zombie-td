@@ -41,6 +41,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (10, "f513fbec30081b95", "004cb08b1a278b88", "f9d9fb0e6d964f7d", "e9b1fbac85820411"),
     (11, "f513fbec30081b95", "004cb08b1a278b88", "1765bd2d8a890d3a", "e9b1fbac85820411"),
     (12, "58f13618cb3491db", "e5bb07b9eacc58a3", "1765bd2d8a890d3a", "e9b1fbac85820411"),
+    (13, "2adbcffeb17f5f43", "6df1482f9ca00c81", "1765bd2d8a890d3a", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -61,7 +62,7 @@ fn marais() -> &'static LevelPack {
     L.get_or_init(|| common::level("paris-marais"))
 }
 
-/// The scripted 8-wave Marais match (seed 1, starter deck):
+/// The scripted 8-wave Marais match (seed 8, starter deck):
 /// - wave 1: 30 idle prep ticks, plays, then a restart; an attempt with no
 ///   defence (lost); a retry; an attempt with plays abandoned by a retry
 ///   200 ticks into the wave; then the real attempt;
@@ -73,10 +74,12 @@ fn marais() -> &'static LevelPack {
 /// - tactical cards every 2 s while waves run, except wave 4 (since zombie
 ///   types and size bands, and with hunting paratroopers, otherwise no fence
 ///   is damaged and nothing is repaired); 20 idle prep ticks before each
-///   Start. Lost waves are retried.
+///   Start. Lost waves are retried, their prep played by the defence bot
+///   (`sim_core::bot::DefenceBot`) at that attempt, which places armaments
+///   and fences elsewhere: this script would replay the lost attempt.
 fn scripted_match() -> Match {
     let cfg = common::cfg();
-    let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();
+    let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(8, &cfg)).unwrap();
     let mut arc = 0;
     steps(&mut m, 30);
     play_prep(&mut m, &mut arc, false);
@@ -94,6 +97,7 @@ fn scripted_match() -> Match {
     m.apply(Action::RetryWave).unwrap();
     let mut retried5 = false;
     let mut losses = 0;
+    let mut tries = 0;
     loop {
         let wave = m.wave();
         let mut arc = 0;
@@ -104,7 +108,11 @@ fn scripted_match() -> Match {
             let old = m.structures().iter().find(|s| s.wave < 4 && matches!(s.kind, StructureKind::Garrison { .. })).map(|s| s.id).unwrap();
             m.apply(Action::PullDown { placement_id: old }).unwrap();
         }
-        play_prep(&mut m, &mut arc, wave == 2);
+        if tries == 0 {
+            play_prep(&mut m, &mut arc, wave == 2);
+        } else {
+            sim_core::bot::DefenceBot::new().at_attempt(tries).play_prep(&mut m);
+        }
         if wave == 3 {
             let newest = m.structures().last().unwrap().id;
             m.apply(Action::PullDown { placement_id: newest }).unwrap();
@@ -116,9 +124,13 @@ fn scripted_match() -> Match {
                 retried5 = true;
                 m.apply(Action::RetryWave).unwrap();
             }
-            Phase::WaveWon => m.apply(Action::NextWave).unwrap(),
+            Phase::WaveWon => {
+                tries = 0;
+                m.apply(Action::NextWave).unwrap()
+            }
             Phase::WaveLost => {
                 losses += 1;
+                tries += 1;
                 assert!(losses <= 3, "the script loses too often (wave {wave})");
                 m.apply(Action::RetryWave).unwrap();
             }
@@ -363,12 +375,14 @@ fn tamper_changed_action() {
 
 /// A tactical play 3 ticks late: its wave diverges. The whole record (the
 /// replay stops at the divergence): since buildings have HP the prefix's
-/// waves end before a tactical play.
+/// waves end before a tactical play. The last such play: moving the first
+/// one (wave 2 since heavies) makes that wave outlast its recorded end, so
+/// the replay refuses its `next_wave` instead of finding a divergence.
 #[test]
 fn tamper_changed_tick() {
     let r0 = scripted();
     let i = (0..r0.actions.len() - 1)
-        .find(|&i| {
+        .rfind(|&i| {
             let a = &r0.actions[i];
             matches!(a.action, Action::PlayCard { target: Target::Point(_), .. }) && r0.actions[i + 1].tick > a.tick + 3 && r0.attempts[attempt_at(r0, a.tick)].end_tick > a.tick + 10
         })
