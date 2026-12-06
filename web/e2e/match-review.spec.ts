@@ -3,7 +3,7 @@
 // pause carry-over, seed commits, unsettled requests, quick Keep clicks,
 // keyboard activation of hand cards and picks inside a garrisoned building.
 import type { Page } from "@playwright/test";
-import config from "../../config.default.json";
+import config from "../../config.default.json" with { type: "json" };
 import { expect, hook, hookWith, test } from "./offline";
 import { clickCard, clickSim, dragSim, openLevel, runTo, uiAction, openMenu, CORNERS, expectApart } from "./ui";
 
