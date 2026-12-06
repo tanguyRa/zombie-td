@@ -3,7 +3,7 @@
 // `Match`); the page only sends `Action`s and draws what comes back.
 import { COORDINATE_SYSTEM } from "@deck.gl/core";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { BitmapLayer, LineLayer, PathLayer, PolygonLayer, ScatterplotLayer, SolidPolygonLayer } from "@deck.gl/layers";
+import { BitmapLayer, LineLayer, PathLayer, PolygonLayer, ScatterplotLayer, SolidPolygonLayer, TextLayer } from "@deck.gl/layers";
 import parisUrl from "../../levels/paris-marais.json?url";
 import suburbUrl from "../../levels/suburb.json?url";
 import cardsJson from "../../cards.json?raw";
@@ -176,17 +176,22 @@ interface Bld {
 let buildings: Bld[] = [];
 const BANDS = ["small", "medium", "large", "landmark"];
 /** A building's size band, and the range a garrison of `card` (or the
- *  radius a buff of `card`) would have there. */
+ *  radius a buff, the capacity a safe zone of `card`) would have there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m`
     : e?.type === "garrison_buff" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : e?.type === "shelter" ? `shelters ${Math.round(e.capacity * b.scale)}`
     : `garrison range ×${b.scale}`;
   return `${BANDS[b.band]} building · ${reach}`;
 }
 /** A held building's HP as the map shows it. */
 function hpText([hp, max]: [number, number]): string {
   return hp > 0 ? `HP ${Math.ceil(hp)} / ${max}` : "overrun";
+}
+/** A safe zone's people inside over its capacity, as drawn on it ("12/40"). */
+function occupancyText([crew, capacity]: [number, number]): string {
+  return `${crew}/${capacity}`;
 }
 let fieldKind: "none" | "chase" | "flee" = "none";
 let fieldImage: HTMLCanvasElement | null = null;
@@ -378,8 +383,9 @@ const overlay = new MapboxOverlay({
   getTooltip: ({ object, layer }) => {
     if (layer?.id !== "buildings" || !object) return null;
     const b = object as Bld;
-    const hp = placementData().hp.get(b.index);
-    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (hp ? ` · ${hpText(hp)}` : "");
+    const { hp, occupancy } = placementData();
+    const [h, o] = [hp.get(b.index), occupancy.get(b.index)];
+    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (h ? ` · ${hpText(h)}` : "") + (o ? ` · ${occupancyText(o)} inside` : "");
   },
 });
 map.addControl(overlay);
@@ -1060,10 +1066,11 @@ function updateInspect() {
   const { repairCost, refund } = inspected;
   $("inspect").dataset.structure = String(s.id);
   setText($("i-name"), `${name} (wave ${s.wave})`);
-  const hp = placementData().hp;
+  const { hp, occupancy } = placementData();
   const garrisonHp = (bs: number[]) => bs.map((b) => (hp.has(b) ? hpText(hp.get(b)!) : "?")).join(", ");
   const what =
     s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}: ${garrisonHp(s.kind.buildings)}`
+    : s.kind.type === "shelter" ? `1 building: ${garrisonHp([s.kind.building])} · ${occupancyText(occupancy.get(s.kind.building) ?? [0, 0])} inside`
     : s.kind.type === "buff" ? "1 building"
     : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
     : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
@@ -1290,8 +1297,11 @@ let pdCache: {
   s: Structure[] | null;
   garrisonData: Bld[];
   buffData: Bld[];
-  /** Garrisoned buildings' [hp, max hp]. */
+  shelterData: Bld[];
+  /** Held buildings' (garrisons, safe zones) [hp, max hp]. */
   hp: Map<number, [number, number]>;
+  /** Safe zones' [people inside, capacity]. */
+  occupancy: Map<number, [number, number]>;
   towerData: (Pt & { r: number })[];
   unitData: Pt[];
   fenceData: FenceCell[];
@@ -1303,7 +1313,9 @@ let pdCache: {
   s: null,
   garrisonData: [],
   hp: new Map(),
+  occupancy: new Map(),
   buffData: [],
+  shelterData: [],
   towerData: [],
   unitData: [],
   fenceData: [],
@@ -1313,21 +1325,25 @@ let pdCache: {
 function placementData() {
   if (pdCache.t !== towers || pdCache.s !== structures) {
     const hp = new Map<number, [number, number]>();
+    const occupancy = new Map<number, [number, number]>();
     const towerData: (Pt & { r: number })[] = [];
     const unitData: Pt[] = [];
     for (let i = 0; i < towers.length; i += TOWER_STRIDE) {
       if (towers[i] >= 0) {
         hp.set(towers[i], [towers[i + 5], towers[i + 6]]);
-        // An overrun garrison no longer fires: no range circle.
-        if (towers[i + 5] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
+        if (towers[i + 8] > 0) occupancy.set(towers[i], [towers[i + 7], towers[i + 8]]);
+        // An overrun garrison no longer fires: no range circle. A safe zone never fires.
+        else if (towers[i + 5] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
       } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers on the map (-2) are agents
     }
     pdCache.t = towers;
     pdCache.s = structures;
     pdCache.hp = hp;
+    pdCache.occupancy = occupancy;
     pdCache.towerData = towerData;
     pdCache.unitData = unitData;
-    pdCache.garrisonData = buildings.filter((b) => hp.has(b.index));
+    pdCache.garrisonData = buildings.filter((b) => hp.has(b.index) && !occupancy.has(b.index));
+    pdCache.shelterData = buildings.filter((b) => occupancy.has(b.index));
     // Quarantine zones: their junk cells (cell centres).
     const [w, c] = [level!.gridW, level!.cell];
     pdCache.junkData = structures.flatMap((s) =>
@@ -1418,7 +1434,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, buffData, hp, towerData, unitData, fenceData, gateData, junkData } = placementData();
+  const { garrisonData, buffData, shelterData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1493,6 +1509,20 @@ function renderLayers(pos: F32, col: U8) {
       getLineColor: [40, 150, 143, 255],
       lineWidthMinPixels: 2,
     }),
+    shelterData.length > 0 &&
+      new PolygonLayer({
+        ...g,
+        id: "shelters",
+        data: shelterData,
+        getPolygon: (d: Bld) => d.polygon,
+        filled: true,
+        stroked: true,
+        // Blue while it stands, grey once overrun.
+        getFillColor: (d: Bld) => (hp.get(d.index)![0] > 0 ? [70, 120, 220, 110] : [110, 110, 110, 110]),
+        getLineColor: (d: Bld) => (hp.get(d.index)![0] > 0 ? [50, 90, 200, 255] : [110, 110, 110, 255]),
+        lineWidthMinPixels: 2,
+        updateTriggers: { getFillColor: towers, getLineColor: towers },
+      }),
     new ScatterplotLayer({
       ...g,
       id: "ranges",
@@ -1666,6 +1696,21 @@ function renderLayers(pos: F32, col: U8) {
         getLineColor: [10, 60, 30, 255],
         lineWidthMinPixels: 1.5,
       }),
+    shelterData.length > 0 &&
+      new TextLayer({
+        ...g,
+        id: "occupancy",
+        data: shelterData,
+        getPosition: (d: Bld) => [d.x, d.y],
+        getText: (d: Bld) => occupancyText(occupancy.get(d.index)!),
+        getSize: 13,
+        getColor: [20, 40, 90, 255],
+        background: true,
+        getBackgroundColor: [255, 255, 255, 210],
+        backgroundPadding: [3, 1],
+        fontWeight: "bold",
+        updateTriggers: { getText: towers },
+      }),
     sel?.draft &&
       new PathLayer({
         ...g,
@@ -1728,11 +1773,12 @@ function renderLayers(pos: F32, col: U8) {
     agents: n,
     reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone },
     ditchesBurning: ditchData.filter((d) => d.lit).length,
+    occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0 };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {} };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1835,7 +1881,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], hp: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

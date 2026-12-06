@@ -599,6 +599,66 @@ test("garrison buffs: placing one shows its radius scaled by the building's band
   await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("buffs");
 });
 
+test("a safe house shows its occupancy on its building, filling as civilians take refuge", async ({ page }) => {
+  // A profile deck with a Safe house as the starter's 2nd card; seed 1's
+  // first hand holds it (sim-wasm's wasm_towers_carry_people_inside_and_capacity
+  // plays the same).
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const model = x.state.instances.find((c) => c.instanceId === starter.instanceIds[0])!;
+    const house = { ...model, cardId: "safe_house", instanceId: `${model.instanceId}-house` };
+    x.state.instances.push(house);
+    const ids = [starter.instanceIds[0], house.instanceId, ...starter.instanceIds.slice(2)];
+    x.state.decks.push({ id: "deck-house", name: "House", instanceIds: ids, updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-house");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  expect(await hook(page, (h) => h.hand.map((c) => c.card))).toContain("safe_house");
+  // Where the outbreak starts (a retry replays the same one): the safe house
+  // goes on the revealed building nearest to it, so civilians run in.
+  await hook(page, (h) => h.startPaused());
+  expect(await uiAction(page, () => page.locator("#start").click())).toBeNull();
+  await runTo(page, (await hook(page, (h) => h.tick)) + 1);
+  const [zx, zy] = (await hook(page, (h) => h.zombies()))[0];
+  expect(await hook(page, (h) => h.retryWave())).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.phase)).toBe("prep");
+  const bld = (await hookWith(
+    page,
+    (h, [x, y]) => h.buildings.filter((b) => b.cells > 0 && b.wave === 1).sort((a, b) => (a.x - x) ** 2 + (a.y - y) ** 2 - ((b.x - x) ** 2 + (b.y - y) ** 2))[0],
+    [zx, zy],
+  ))!;
+  const cap = Math.round(40 * bld.scale);
+  const hi = await hook(page, (h) => h.hand.findIndex((c) => c.card === "safe_house"));
+  const p = (await hookWith(page, (h, i) => h.buildingPoint(i), bld.index))!;
+  // Its one pick is its maximum, so the click plays it.
+  expect(
+    await uiAction(page, async () => {
+      await clickCard(page, hi);
+      await centreOn(page, p[0], p[1]);
+      await clickSim(page, p[0], p[1]);
+    }),
+  ).toBeNull();
+  expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toEqual([{ type: "shelter", building: bld.index }]);
+  // Drawn as a safe zone, empty, with no range circle.
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["shelters", "occupancy"]));
+  expect(await hookWith(page, (h, k) => h.drawn.occupancy[k], bld.index)).toBe(`0/${cap}`);
+  expect(await hookWith(page, (h, k) => h.towers.find((t) => t.building === k), bld.index)).toMatchObject({ range: 0, crew: 0, capacity: cap });
+  // The wave: fleeing civilians take refuge, and the label follows the core's count.
+  await hook(page, (h) => h.startPaused());
+  expect(await uiAction(page, () => page.locator("#start").click())).toBeNull();
+  await runTo(page, (await hook(page, (h) => h.tick)) + 200);
+  const crew = await hookWith(page, (h, k) => h.towers.find((t) => t.building === k)!.crew, bld.index);
+  expect(crew).toBeGreaterThan(0);
+  await expect.poll(() => hookWith(page, (h, k) => h.drawn.occupancy[k], bld.index)).toBe(`${crew}/${cap}`);
+});
+
 test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
   await openLevel(page, MARAIS, 2);

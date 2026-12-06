@@ -42,10 +42,10 @@ fn wasm_bot_prep_matches_native_fixture() {
 }
 
 /// Runners, heavies and swimmers render apart from walkers, and soldiers
-/// apart from all.
+/// apart from all; a civilian inside a safe zone is hidden.
 #[wasm_bindgen_test]
 fn zombie_types_and_soldiers_have_their_own_render_states() {
-    let mut s = sim_core::Sim::new(&sim_core::level::open_field(60.0), sim_core::Config::default_config(), 6, 1);
+    let mut s = sim_core::Sim::new(&sim_core::level::open_field(60.0), sim_core::Config::default_config(), 7, 1);
     s.force_zombie(0, 10.0, 10.0);
     s.runner_chance = 1.0;
     s.force_zombie(1, 20.0, 20.0);
@@ -54,8 +54,9 @@ fn zombie_types_and_soldiers_have_their_own_render_states() {
     (s.heavy_chance, s.swimmer_chance) = (0.0, 1.0);
     s.force_zombie(3, 40.0, 40.0);
     s.state[4] = sim_core::sim::SOLDIER;
-    let r: Vec<u8> = (0..6).map(|i| sim_wasm::render_state(&s, i)).collect();
-    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, sim_wasm::HEAVY_ZOMBIE, sim_wasm::SWIMMER_ZOMBIE, sim_wasm::SOLDIER_RENDER, 0]);
+    s.state[6] = sim_core::sim::SHELTERED;
+    let r: Vec<u8> = (0..7).map(|i| sim_wasm::render_state(&s, i)).collect();
+    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, sim_wasm::HEAVY_ZOMBIE, sim_wasm::SWIMMER_ZOMBIE, sim_wasm::SOLDIER_RENDER, 0, sim_wasm::HIDDEN]);
 }
 
 #[wasm_bindgen_test]
@@ -311,4 +312,26 @@ fn wasm_gas_and_ditches_are_triples_with_the_burning_flag() {
     assert_eq!(lit.len(), cells.len());
     assert!(lit.chunks(3).all(|c| c[2] == 1.0), "the whole ditch burns: {lit:?}");
     assert_eq!(m.gas(), vec![cx, cy, 15.0], "the gas stays");
+}
+
+/// `towers()` gives 9 numbers a shooter: a safe zone's people inside and
+/// capacity at the end (a garrison's crew and capacity 0).
+#[wasm_bindgen_test]
+fn wasm_towers_carry_people_inside_and_capacity() {
+    // The starter deck with a Safe house as its 2nd card, which seed 1's
+    // first hand draws (as in the gas and ditch test).
+    let mut deck = sim_core::cards::CardDb::default_cards().starter_deck_ids();
+    deck[1] = "safe_house".into();
+    let setup = serde_json::json!({ "seed": 1, "deck": deck }).to_string();
+    let mut m = sim_wasm::WasmMatch::new(LEVEL, &setup).map_err(|e| e.as_string()).unwrap();
+    let hand: Vec<serde_json::Value> = serde_json::from_str(&m.hand_json()).unwrap();
+    let h = hand.iter().position(|c| c["card"] == "safe_house").expect("a safe house in hand");
+    let info = m.building_info();
+    let b = info.chunks(8).position(|i| i[4] > 0.0 && i[5] <= 1.0).unwrap();
+    let band_scale = info[8 * b + 7];
+    m.apply(&format!(r#"{{"type":"play_card","hand_index":{h},"target":{{"buildings":[{b}]}}}}"#)).map_err(|e| e.as_string()).unwrap();
+    let t = m.towers();
+    assert_eq!(t.len(), 9);
+    assert_eq!(t[0], b as f32);
+    assert_eq!((t[7], t[8]), (0.0, (40.0 * band_scale).round()));
 }

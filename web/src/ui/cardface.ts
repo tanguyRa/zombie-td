@@ -35,7 +35,8 @@ export type EffectDef =
   | { type: "reorder"; cards: number }
   | { type: "recover" }
 
-  | { type: "garrison_buff"; radius_m: number; range_bonus?: number; fire_rate_bonus?: number };
+  | { type: "garrison_buff"; radius_m: number; range_bonus?: number; fire_rate_bonus?: number }
+  | { type: "shelter"; capacity: number; hp_factor: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -54,7 +55,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "gates", "buildings", "units", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "units", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw", "shelter"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -75,11 +76,15 @@ export interface GameNumbers {
   deckSize: number;
   maxCopies: Record<Rarity, number>;
   maxLegendaries: number;
+  /** A building card's scale by size band, small to landmark. */
+  bandScale: number[];
+  /** A held building's HP by size band, small to landmark. */
+  buildingHp: number[];
 }
 
 /** The game numbers from config.default.json and cards.json's deck rules. */
 export function gameNumbers(
-  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; quarantine_speed_factor: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number } },
+  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; quarantine_speed_factor: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number; building_band_scale: number[]; building_hp: number[] } },
   deck: { deck_size: number; max_copies: Record<Rarity, number>; max_legendaries: number },
 ): GameNumbers {
   return {
@@ -93,6 +98,8 @@ export function gameNumbers(
     deckSize: deck.deck_size,
     maxCopies: deck.max_copies,
     maxLegendaries: deck.max_legendaries,
+    bandScale: config.match.building_band_scale,
+    buildingHp: config.match.building_hp,
   };
 }
 
@@ -172,7 +179,9 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     long: (c) =>
       c.effect.type === "gate"
         ? "Put it in a fence already on the map. Civilians pass through it; zombies must break through or walk around it."
-        : "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
+        : c.effect.type === "shelter"
+          ? "Pick a building: fleeing civilians take refuge inside, safe from bites until zombies break in."
+          : "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
   },
   armament: {
     name: "Armament",
@@ -258,6 +267,11 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
         const [what, verb] = c.effect.type === "lure" ? ["bait", "destroy"] : ["car", "wreck"];
         const hp = c.effect.hp ?? 0;
         return `The ${what} has ${fmt(hp)} HP. A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to ${verb} it.`;
+      }
+      if (c.effect.type === "shelter") {
+        const f = c.effect.hp_factor;
+        const [lo, hi] = [n.buildingHp[0] * f, n.buildingHp[n.buildingHp.length - 1] * f];
+        return `The building has ${fmt(f)}× the HP of its size: ${fmt(lo)} to ${fmt(hi)} HP, small to landmark. A zombie breaks doors at ${fmt(n.zombieFenceDps)} HP per second.`;
       }
       if (c.effect.type !== "fence" && c.effect.type !== "gate") return "";
       const hp = c.effect.cell_hp;
@@ -412,6 +426,20 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       : c.effect.type === "draw_first" ? `Draws the first ${c.effect.kind} card from the top of the deck, if there is one. The rest of the deck keeps its order.`
       : "",
   },
+  shelter: {
+    name: "Shelter",
+    icon: "shelter",
+    short: "How many civilians it takes in.",
+    long: (c, n) => {
+      const e = c.effect;
+      if (e.type !== "shelter") return "";
+      const [lo, hi] = [n.bandScale[0], n.bandScale[n.bandScale.length - 1]].map((s) => Math.round(e.capacity * s));
+      return (
+        `Fleeing civilians head for the nearest safe zone with room and take refuge inside: ${fmt(e.capacity)} here, ${fmt(lo)} to ${fmt(hi)} by the building's size. ` +
+        "No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn."
+      );
+    },
+  },
 };
 
 /** When a card can be played: prep, or while a wave runs. */
@@ -427,8 +455,8 @@ export interface CardFace {
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
    *  the strike's, buff's or gas trap's area, where mines land or the
    *  lure's pull, and the weapon's dead zone (0 without one). Fences,
-   *  gates, quarantine zones, spike strips, fuel ditches and logistics
-   *  cards have none. */
+   *  gates, quarantine zones, spike strips, fuel ditches, safe zones and
+   *  logistics cards have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -495,6 +523,10 @@ export function cardFace(c: CardDef): CardFace {
     case "draw_first":
       s.push(["draw", "1"]);
       break;
+    case "shelter":
+      s.push(["shelter", String(e.capacity)]);
+      if (e.hp_factor !== 1) s.push(["toughness", `×${e.hp_factor}`]);
+      break;
     case "garrison_buff":
       s.push(["area", `${e.radius_m} m`]);
       if (e.range_bonus) s.push(["range", `+${pct(e.range_bonus)}`]);
@@ -502,7 +534,7 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" ? null
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" || e.type === "shelter" ? null
     : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };

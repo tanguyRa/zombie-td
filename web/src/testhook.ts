@@ -45,6 +45,8 @@ export interface Drawn {
   reach: { at: number[]; radius: number; deadZone: number } | null;
   /** Fuel ditch cells drawn burning (in flame colour). */
   ditchesBurning: number;
+  /** The occupancy labels drawn on safe zones ("12/40"), by building. */
+  occupancy: Record<number, string>;
 }
 
 /** A picked place's streamed map (`MapSession.info()`). */
@@ -147,7 +149,7 @@ export interface TestHook {
   readonly results: WaveResult[];
   readonly attempts: WaveAttempt[];
   /** Shooters: building (or -1 for a unit marker: a vehicle, or a soldier not on the map yet; -2 for a soldier on the map), position, range, kills, HP. */
-  readonly towers: { building: number; x: number; y: number; range: number; kills: number; hp: number; maxHp: number }[];
+  readonly towers: { building: number; x: number; y: number; range: number; kills: number; hp: number; maxHp: number; crew: number; capacity: number }[];
   /** Active lures (bait, car alarms): position and pull radius. */
   readonly lures: { x: number; y: number; radius: number }[];
   readonly buildings: HookBuilding[];
@@ -281,7 +283,7 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
     get towers() {
       const t = d.towers();
       const out = [];
-      for (let i = 0; i < t.length; i += TOWER_STRIDE) out.push({ building: t[i], x: t[i + 1], y: t[i + 2], range: t[i + 3], kills: t[i + 4], hp: t[i + 5], maxHp: t[i + 6] });
+      for (let i = 0; i < t.length; i += TOWER_STRIDE) out.push({ building: t[i], x: t[i + 1], y: t[i + 2], range: t[i + 3], kills: t[i + 4], hp: t[i + 5], maxHp: t[i + 6], crew: t[i + 7], capacity: t[i + 8] });
       return out;
     },
     get lures() {

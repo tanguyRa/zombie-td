@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use sim_core::bot::DefenceBot;
 use sim_core::match_::{Action, Match, MatchSetup, Phase};
-use sim_core::sim::{CIVILIAN, INFECTED, ZOMBIE};
+use sim_core::sim::{INFECTED, ZOMBIE};
 use sim_core::LevelPack;
 
 use crate::common::*;
@@ -159,7 +159,8 @@ pub fn table(m: &Match, rows: &[WaveRow]) -> String {
             r.hash
         );
     }
-    let alive = (0..m.sim().n).filter(|&i| m.sim().state[i] == CIVILIAN).count();
+    // Civilians in a safe zone count too.
+    let alive = m.sim().stats.civilians;
     s += &format!(
         "\nphase {:?} at wave {}/{}, retries {}, civilians alive {}, agents in play {} of {}, memory ~{:.0} MB\n",
         m.phase(),

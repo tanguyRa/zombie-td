@@ -155,7 +155,7 @@ pub enum Behaviour {
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
 /// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `gas`, `ditch`,
-/// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`.
+/// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`, `shelter`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -249,6 +249,10 @@ pub enum Effect {
         #[serde(default)]
         fire_rate_bonus: f32,
     },
+    /// A safe zone on one building: fleeing civilians take refuge inside,
+    /// up to `capacity` (scaled by the building's band); its building HP
+    /// is the band's times `hp_factor`.
+    Shelter { capacity: u32, hp_factor: f32 },
 }
 
 impl Effect {
@@ -256,7 +260,7 @@ impl Effect {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } | Effect::Ditch { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
-            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } => TargetKind::Buildings,
+            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } | Effect::Shelter { .. } => TargetKind::Buildings,
             Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
             Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
@@ -267,7 +271,7 @@ impl Effect {
     /// The card kind this effect belongs to.
     pub fn kind(&self) -> CardKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } => CardKind::Fortification,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } | Effect::Shelter { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::GarrisonBuff { .. } => CardKind::Buff,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
@@ -426,6 +430,7 @@ impl CardDb {
                 Effect::Draw { cards } => *cards > 0,
                 Effect::DrawFirst { .. } | Effect::Recover => true,
                 Effect::Reorder { cards } => *cards > 0,
+                Effect::Shelter { capacity, hp_factor } => *capacity > 0 && *hp_factor > 0.0,
                 Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => {
                     *radius_m > 0.0 && *range_bonus >= 0.0 && *fire_rate_bonus >= 0.0 && *range_bonus + *fire_rate_bonus > 0.0
                 }

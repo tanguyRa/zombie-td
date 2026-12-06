@@ -203,6 +203,18 @@
       "text": "Equip 1 building with an anti-tank team: slow, heavy hits on the toughest zombie in range.",
       "line": "Aims at the toughest zombie in range.",
       "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 50.0, "damage": 200, "fire_rate": 0.5, "aim": "toughest" } }
+    },
+    {
+      "id": "safe_house", "name": "Safe house", "rarity": "common", "kind": "fortification", "cost": 2,
+      "text": "On a building: fleeing civilians take refuge inside, up to 40 (more in a big building). Safe until zombies overrun it.",
+      "line": "Shelters 40 civilians (scales).",
+      "effect": { "type": "shelter", "capacity": 40, "hp_factor": 1.0 }
+    },
+    {
+      "id": "fortified_shelter", "name": "Fortified shelter", "rarity": "uncommon", "kind": "fortification", "cost": 4,
+      "text": "On a building: fleeing civilians take refuge inside, up to 40 (more in a big building). Three times a building's HP.",
+      "line": "Shelters 40 civilians (scales), HP x3.",
+      "effect": { "type": "shelter", "capacity": 40, "hp_factor": 3.0 }
     }
   ]
 }

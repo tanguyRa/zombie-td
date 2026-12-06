@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SOLDIER, ZOMBIE};
+use sim_core::sim::{FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SHELTERED, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -3186,4 +3186,208 @@ fn gas_spares_the_armored_patrol_car() {
     }
     let car = &m.sim().towers[k];
     assert!(car.max_hp > 0.0 && car.hp == car.max_hp, "armored: gas only hurts agents ({} / {})", car.hp, car.max_hp);
+}
+
+// ------------------------------------------------------------ safe zones
+
+#[test]
+fn safe_house_and_fortified_shelter_are_building_fortifications() {
+    let db = CardDb::default_cards();
+    for (id, rarity, cost, hp_factor) in [("safe_house", Rarity::Common, 2, 1.0), ("fortified_shelter", Rarity::Uncommon, 4, 3.0)] {
+        let c = db.get(id).unwrap();
+        assert_eq!((c.kind, c.rarity, c.cost), (CardKind::Fortification, rarity, cost), "{id}");
+        assert_eq!(c.effect, Effect::Shelter { capacity: 40, hp_factor }, "{id}");
+        assert_eq!(c.effect.target_kind(), TargetKind::Buildings, "{id}");
+    }
+}
+
+#[test]
+fn a_safe_zone_takes_in_civilians_by_band_and_has_hp_by_band() {
+    for (card, hp_factor) in [("safe_house", 1.0), ("fortified_shelter", 3.0)] {
+        let mut m = mono(card, 30);
+        m.debug_edit_cards(DebugCardEdit::Supply(100));
+        let mc = m.config().match_.clone();
+        let mut by_band = [None; 4];
+        for b in free_buildings(&m, 10_000) {
+            by_band[m.building_band(b).unwrap()].get_or_insert(b);
+        }
+        for (band, b) in by_band.iter().enumerate() {
+            let b = b.unwrap();
+            m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+            let t = m.sim().towers.iter().find(|t| t.building == b).unwrap();
+            let capacity = (40.0 * mc.building_band_scale[band]).round() as u32;
+            let hp = mc.building_hp[band] * hp_factor;
+            assert_eq!((t.capacity, t.crew, t.hp, t.max_hp), (capacity, 0, hp, hp), "{card} band {band}");
+            assert_eq!(t.doors, m.sim().building_doors(b));
+            assert!(matches!(m.structure_of_building(b).unwrap().kind, StructureKind::Shelter { building } if building == b));
+        }
+        assert_eq!(m.sim().towers.iter().map(|t| t.capacity).collect::<Vec<_>>(), vec![30, 40, 50, 60]);
+    }
+}
+
+/// Every civilian awake, zombies frozen (biting only with `bite`), and safe
+/// houses on the first `n` free buildings (towers `0..n`).
+fn sheltering(n: usize, bite: bool, seed: u64) -> Match {
+    let mut cfg = frozen_cfg();
+    cfg.wake_radius_m = 10_000.0;
+    if bite {
+        cfg.bite_radius_m = common::cfg().bite_radius_m;
+    }
+    let mut m = match_with(cfg, ids(&[("safe_house", 20)]), seed);
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    for b in free_buildings(&m, n) {
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    }
+    m
+}
+
+/// An open cell 150 to 200 m from the centre (a frozen zombie there keeps
+/// the wave running).
+fn away(m: &Match) -> [f32; 2] {
+    open_between(m, open_near_centre(m), 150.0, 200.0)
+}
+
+/// The shelter field from the open doors of towers `ts`, by brute force.
+fn shelter_from(m: &Match, ts: &[usize]) -> Vec<i32> {
+    let g = &m.sim().grid;
+    let seeds: Vec<(u32, i32)> = ts.iter().flat_map(|&t| m.sim().towers[t].doors.iter()).filter(|&&c| g.kind[c as usize] == WALK).map(|&c| (c, 0)).collect();
+    sim_core::field::brute_force(g, sim_core::field::Mode::Flee, 0, &seeds)
+}
+
+fn sheltered_in(m: &Match, t: usize) -> Vec<usize> {
+    let s = m.sim();
+    (0..s.n).filter(|&i| s.state[i] == SHELTERED && s.timer[i] as usize == t).collect()
+}
+
+/// Stats agree with the agents: sheltered civilians count as civilians.
+fn assert_counts(m: &Match) {
+    let s = m.sim();
+    let count = |st: &[u8]| (0..s.n).filter(|&i| st.contains(&s.state[i])).count() as u32;
+    assert_eq!(s.stats.civilians, count(&[sim_core::sim::CIVILIAN, SHELTERED]));
+    assert_eq!(s.stats.infected, count(&[INFECTED]));
+}
+
+#[test]
+fn fleeing_civilians_go_to_the_nearest_safe_zone_with_room_then_the_next() {
+    let mut m = sheltering(2, false, 40);
+    m.debug_sim_mut().towers[0].capacity = 3;
+    m.debug_sim_mut().towers[1].capacity = 10_000;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    m.step();
+    assert_eq!(m.sim().shelter, shelter_from(&m, &[0, 1]), "toward the nearest open door of either");
+    let mut ticks = 0;
+    while m.sim().towers[0].crew < 3 {
+        m.step();
+        ticks += 1;
+        assert!(ticks < 600, "civilians reach the first safe house");
+    }
+    // Full: no one else gets in, and the field leads to the other one only.
+    for _ in 0..200 {
+        m.step();
+        assert_eq!(m.sim().towers[0].crew, 3);
+        assert_eq!(sheltered_in(&m, 0).len(), 3);
+        assert_counts(&m);
+    }
+    assert_eq!(m.sim().shelter, shelter_from(&m, &[1]), "toward the one with room");
+    assert!(m.sim().towers[1].crew > 0, "the next one takes them in");
+    assert_eq!(sheltered_in(&m, 1).len() as u32, m.sim().towers[1].crew);
+    assert_eq!(m.phase(), Phase::Running);
+}
+
+#[test]
+fn civilians_inside_are_never_bitten_until_the_building_is_overrun() {
+    let mut m = sheltering(1, true, 41);
+    m.debug_sim_mut().towers[0].capacity = 6;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    let mut ticks = 0;
+    while m.sim().towers[0].crew < 6 {
+        m.step();
+        ticks += 1;
+        assert!(ticks < 600, "civilians reach the safe house");
+    }
+    let inside = sheltered_in(&m, 0);
+    let hp0 = m.sim().towers[0].hp;
+    // A zombie right on top of them at the door: it can't bite them, and
+    // breaks the doors of the building with people inside instead.
+    let at = [m.sim().x[inside[0]], m.sim().y[inside[0]]];
+    let breach = m.sim().grid.cell_of(at[0], at[1]);
+    zombie_at(&mut m, at);
+    for _ in 0..40 {
+        m.step();
+        assert!(inside.iter().all(|&i| m.sim().state[i] == SHELTERED), "never bitten inside");
+    }
+    assert!(m.sim().towers[0].hp < hp0, "zombies attack a safe house holding people");
+    // Overrun: half run out away from the breach, half come out infected.
+    m.debug_sim_mut().towers[0].hp = 0.01;
+    m.step();
+    let s = m.sim();
+    assert_eq!((s.towers[0].hp, s.towers[0].crew), (0.0, 0));
+    let g = &s.grid;
+    let [bx, by] = g.cell_center(breach);
+    let doors = &s.towers[0].doors;
+    let civ: Vec<usize> = inside.iter().copied().filter(|&i| s.state[i] == sim_core::sim::CIVILIAN).collect();
+    let inf: Vec<usize> = inside.iter().copied().filter(|&i| s.state[i] == INFECTED).collect();
+    assert_eq!((civ.len(), inf.len()), (3, 3));
+    for &i in &inside {
+        let c = g.cell_of(s.x[i], s.y[i]);
+        assert!(doors.contains(&(c as u32)) && g.kind[c] == WALK, "agent {i} out at a door");
+    }
+    for &i in &civ {
+        assert!((s.x[i] - bx).powi(2) + (s.y[i] - by).powi(2) >= s.cfg.match_.overrun_breach_m.powi(2), "survivor {i} away from the breach");
+    }
+    assert_counts(&m);
+    m.step();
+    assert!(m.sim().shelter.is_empty(), "no longer a safe zone");
+}
+
+#[test]
+fn an_empty_safe_house_draws_no_zombies() {
+    let mut cfg = siege_cfg();
+    cfg.wake_radius_m = 0.0;
+    let mut m = match_with(cfg, vec!["safe_house".into(); 20], 31);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    let door = m.sim().towers[0].doors.iter().map(|&c| c as usize).find(|&c| m.sim().grid.kind[c] == WALK).unwrap();
+    let at = m.sim().grid.cell_center(door);
+    one_frozen_zombie(&mut m, at);
+    for _ in 0..20 {
+        m.step();
+    }
+    assert_eq!((m.sim().towers[0].hp, m.sim().towers[0].crew), (10.0, 0));
+}
+
+#[test]
+fn sheltered_civilians_are_saved_and_come_out_after_the_wave() {
+    let mut m = sheltering(1, false, 42);
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    for _ in 0..300 {
+        m.step();
+    }
+    let inside = sheltered_in(&m, 0);
+    assert!(!inside.is_empty());
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    assert_eq!(m.results().last().unwrap().end_civilians, m.sim().stats.civilians, "saved: alive at the end");
+    assert_counts(&m);
+    m.apply(Action::NextWave).unwrap();
+    let s = m.sim();
+    assert_eq!(s.towers[0].crew, 0);
+    for &i in &inside {
+        assert_eq!(s.state[i], sim_core::sim::CIVILIAN);
+        let c = s.grid.cell_of(s.x[i], s.y[i]);
+        assert!(s.towers[0].doors.contains(&(c as u32)) && s.grid.kind[c] == WALK, "out at a door");
+    }
+    assert_counts(&m);
+    // Repaired in prep like a garrison, still empty.
+    let id = m.structures()[0].id;
+    m.debug_sim_mut().towers[0].hp = 1.0;
+    m.apply(Action::Repair { fence_id: id }).unwrap();
+    let t = &m.sim().towers[0];
+    assert_eq!((t.hp, t.crew), (t.max_hp, 0));
+    m.apply(Action::PullDown { placement_id: id }).unwrap();
+    assert!(m.sim().towers.is_empty());
 }

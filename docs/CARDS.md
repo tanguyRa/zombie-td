@@ -2,7 +2,7 @@
 
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
 holds what is implemented today (fences, garrisons, garrison buffs,
-strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
+safe houses, strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
 phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
@@ -201,8 +201,8 @@ building's band:
 | Concrete barriers *(existing)* | rare | 4 | 300 m of fence, 1800 HP per cell. |
 | Checkpoint | common | 1 | 2 gates placed on fences: civilians pass, zombies don't. 600 HP each. |
 | Quarantine zone *(existing)* | uncommon | 2 | 150 m of junk across streets: everyone moves at ×0.4 inside. Never wears out. |
-| Safe house | common | 2 | Building: takes in 40 civilians (capacity scales). |
-| Fortified shelter | uncommon | 4 | Building: takes in 40 civilians (capacity scales), building HP ×3. |
+| Safe house *(existing)* | common | 2 | Building: takes in 40 civilians (capacity scales). |
+| Fortified shelter *(existing)* | uncommon | 4 | Building: takes in 40 civilians (capacity scales), building HP ×3. |
 
 ### Move civilians
 

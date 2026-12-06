@@ -22,6 +22,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   concrete_barriers: [["length", "300 m"], ["toughness", "1800"]],
   quarantine_zone: [["length", "150 m"]],
   checkpoint: [["gates", "×2"], ["toughness", "600"]],
+  safe_house: [["shelter", "40"]],
+  fortified_shelter: [["shelter", "40"], ["toughness", "×3"]],
   rifles: [["buildings", "×3"], ["range", "40 m"], ["damage", "34"], ["fire_rate", "2/s"]],
   hunting_rifles: [["buildings", "×2"], ["range", "55 m"], ["damage", "50"], ["fire_rate", "1/s"]],
   militia: [["buildings", "×4"], ["range", "25 m"], ["damage", "34"], ["fire_rate", "1/s"]],
@@ -68,6 +70,8 @@ const LINES: Record<string, string> = {
   quartermaster: "Draws the first fortification from the top of the deck.",
   logistics_officer: "Puts the top 3 cards of the deck back in your order.",
   scavenge: "Takes a card of your choice back from the discard.",
+  safe_house: "Shelters 40 civilians (scales).",
+  fortified_shelter: "Shelters 40 civilians (scales), HP x3.",
 };
 
 // The targeting ring: weapon range (garrison, unit), strike area, where mines
@@ -80,6 +84,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   concrete_barriers: null,
   quarantine_zone: null,
   checkpoint: null,
+  safe_house: null,
+  fortified_shelter: null,
   rifles: { radius: 40, deadZone: 0 },
   hunting_rifles: { radius: 55, deadZone: 0 },
   militia: { radius: 25, deadZone: 0 },
@@ -176,6 +182,13 @@ const TIPS: Record<string, Record<string, string>> = {
   checkpoint: {
     gates: "Places 2 gates: click the fence where each one goes. Civilians walk through a gate, zombies must break it.",
     toughness: "Each segment has 600 HP (high). A zombie claws at 10 HP per second, so a lone zombie needs ~60 s to break through.",
+  },
+  safe_house: {
+    shelter: "Fleeing civilians head for the nearest safe zone with room and take refuge inside: 40 here, 30 to 60 by the building's size. No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn.",
+  },
+  fortified_shelter: {
+    shelter: "Fleeing civilians head for the nearest safe zone with room and take refuge inside: 40 here, 30 to 60 by the building's size. No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn.",
+    toughness: "The building has 3× the HP of its size: 4,500 to 36,000 HP, small to landmark. A zombie breaks doors at 10 HP per second.",
   },
   rifles: {
     buildings: "Arms 3 buildings: click each one on the map.",
@@ -352,6 +365,10 @@ describe("keyword tooltips", () => {
     expect(tip("damage", card("mortar"), tougher)).toBe("60 damage per hit. Zombies have 200 HP, so one needs 4 hits.");
     expect(tip("fire_rate", card("mortar"), tougher)).toBe("0.5 shots per second: 30 damage per second, about one zombie every 8.0 s.");
     expect(tip("toughness", card("light_fence"), tougher)).toMatch(/claws at 20 HP per second, so a lone zombie needs ~15 s/);
+    const bigger = gameNumbers({ ...CONFIG, match: { ...CONFIG.match, building_band_scale: [0.5, 1, 1.5, 2], building_hp: [100, 200, 300, 400] } }, CARDS_FILE.deck_rules);
+    expect(tip("shelter", card("safe_house"), bigger)).toMatch(/40 here, 20 to 80 by the building's size/);
+    expect(tip("toughness", card("fortified_shelter"), bigger)).toMatch(/300 to 1,200 HP/);
+    expect(tip("fortification", card("safe_house"))).toMatch(/^Pick a building: fleeing civilians take refuge inside/);
     expect(tip("delay", card("airstrike"), tougher)).toMatch(/Zombies run 5 m\/s, about 25 m/);
   });
 

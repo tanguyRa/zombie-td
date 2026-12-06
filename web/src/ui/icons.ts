@@ -24,6 +24,7 @@ export const ICONS: Record<string, string> = {
   toughness: '<path d="M12 3 5 6v5.5c0 4.3 3 7.7 7 9.5 4-1.8 7-5.2 7-9.5V6z"/>',
   gates: '<path d="M4 21V4M20 21V4"/><path d="M4 7h7v11H4M13 7h7v11h-7M4 12.5h7M13 12.5h7"/>',
   buildings: '<path d="M4 20V10l8-6 8 6v10z"/><path d="M10 20v-5h4v5"/>',
+  shelter: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><circle cx="10" cy="15" r="1.5"/><circle cx="14" cy="15" r="1.5"/>',
   units: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="7" r="2.5"/><path d="M4 20v-4a4 4 0 0 1 8 0v4M12 20v-4a4 4 0 0 1 8 0v4"/>',
   range: '<circle cx="5" cy="19" r="1.5" fill="currentColor"/><path d="M5 13a6 6 0 0 1 6 6M5 8a11 11 0 0 1 11 11M5 3a16 16 0 0 1 16 16"/>',
   damage: '<path d="m12 2 2 6.5 6.5-2-4 5.5 5.5 3.5-7 .5L16 22l-4-4.5L8 22l1-6-7-.5L7.5 12l-4-5.5 6.5 2z"/>',

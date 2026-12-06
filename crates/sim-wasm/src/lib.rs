@@ -1,7 +1,7 @@
 //! wasm-bindgen wrapper around sim-core. No game logic lives here: it only
 //! marshals data between JS and the core.
 
-use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, HEAVY, RUNNER, SOLDIER, SWIMMER, ZOMBIE};
+use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, HEAVY, RUNNER, SHELTERED, SOLDIER, SWIMMER, ZOMBIE};
 use sim_core::{Config, LevelPack, Sim};
 use wasm_bindgen::prelude::*;
 
@@ -19,9 +19,10 @@ impl Clock for PerfClock {
 }
 
 /// Render state per agent: 0 civilian, 1 infected, 2 zombie (walker), 3
-/// corpse, 4 hidden (unused), 5 fresh kill (the first `kill_flash_seconds`
+/// corpse, 4 hidden (a civilian inside a safe zone), 5 fresh kill (the first `kill_flash_seconds`
 /// after a tower kill), 6 runner zombie, 7 soldier, 8 heavy zombie, 9
 /// swimmer zombie. Corpses stay on the map for the rest of the game.
+pub const HIDDEN: u8 = 4;
 pub const FRESH_KILL: u8 = 5;
 pub const RUNNER_ZOMBIE: u8 = 6;
 pub const SOLDIER_RENDER: u8 = 7;
@@ -36,6 +37,7 @@ pub fn render_state(s: &Sim, i: usize) -> u8 {
         ZOMBIE if s.zombie_type[i] == HEAVY => HEAVY_ZOMBIE,
         ZOMBIE if s.zombie_type[i] == SWIMMER => SWIMMER_ZOMBIE,
         SOLDIER => SOLDIER_RENDER,
+        SHELTERED => HIDDEN,
         st => st,
     }
 }
@@ -711,9 +713,10 @@ impl WasmMatch {
         }).collect()
     }
     /// Shooters as [building, or -1 for a unit drawn as a marker, -2 for a
-    /// soldier drawn as its agent, x, y, range_m, kills, hp, max_hp] groups
-    /// (hp: a garrison's building HP or a patrol vehicle's; 0 and 0 for
-    /// soldiers). A soldier not on the map yet (a troop in prep, a
+    /// soldier drawn as its agent, x, y, range_m, kills, hp, max_hp, crew,
+    /// capacity] groups (hp: a garrison's or safe zone's building HP or a
+    /// patrol vehicle's; 0 and 0 for soldiers; crew: the people inside;
+    /// capacity: a safe zone's, 0 for anything else). A soldier not on the map yet (a troop in prep, a
     /// paratrooper before landing) is a marker at its spot.
     pub fn towers(&self) -> Vec<f32> {
         let sim = self.m.sim();
@@ -726,7 +729,7 @@ impl WasmMatch {
                 t.building as f32
             }
         };
-        sim.towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32, t.hp, t.max_hp]).collect()
+        sim.towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32, t.hp, t.max_hp, t.crew as f32, t.capacity as f32]).collect()
     }
 
     /// Active lures (bait, car alarms) as [x, y, radius_m] triples.

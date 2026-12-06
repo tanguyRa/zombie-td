@@ -3701,3 +3701,63 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   unchanged, the starter deck has neither card). The bots don't play them;
   the match fixture's prep plays order the top cards as they are and skip
   a `discard` card.
+
+## Safe zones (Safe house, Fortified shelter)
+
+- **Two building fortifications** (`CardKind::Fortification`, played in
+  prep on one building, `Effect::Shelter`): Safe house (common, 2) and
+  Fortified shelter (uncommon, 4), both `capacity` 40 in `cards.json`,
+  with `hp_factor` 1 and 3. Fortification, not a new kind: the safe area
+  family, so the Quartermaster draws them. One card per building, like
+  every building card (`StructureKind::Shelter`).
+- **A safe zone is a tower with a capacity** (`Tower::capacity` > 0, no
+  weapon, never fires), so building HP, doors, overrun, repair and
+  pull-down are the garrison's. Capacity is `round(40 × band scale)` (30
+  / 40 / 50 / 60), HP the band's `building_hp` × `hp_factor`.
+- **Sheltered civilians keep their agent slot** in a new state
+  `SHELTERED` (6), with the safe zone's tower index in `timer`: not prey,
+  not hashed (no bites, no pushes, no separation), not moved, hit by no
+  trap, drawn hidden (render state 4). They stay in
+  `Stats::civilians`, so they count toward the defeat line and as saved
+  at the wave's end (`WaveResult::end_civilians`). A garrison's crew
+  stays a count; safe-zone people are agents because they come back out.
+- **Awake civilians walk down a shelter field** (`Sim::shelter`, a
+  `Mode::Flee` Dijkstra seeded at 0 on the open doors of every safe zone
+  with room) instead of the flee field, wherever it reaches; nearest is
+  by path. Dormant civilians keep wandering: only fleeing ones look for
+  shelter. There is no distance limit and the field ignores zombies, so
+  a civilian may run past zombies to a safe house (first pass, to tune
+  in play). A civilian on a door cell of a safe zone with room goes in,
+  in index order; one already at the door of a full one stands until
+  the field moves on.
+- **The shelter field is recomputed only when the set of safe zones with
+  room changes** (one fills, one is overrun) and on each wave's first
+  tick, at once (a full Dijkstra, a handful of times a wave), not as a
+  field job. So it keeps the grid of that moment: a fence broken later
+  is not a way in until the next recompute. Fences only open during a
+  wave, so the stale field never leads through a wall.
+- **An empty safe zone draws no zombies**: `Tower::attackable` needs
+  people inside (a garrison always has its crew), so its doors seed the
+  chase field and get broken only once someone is in.
+- **Overrun follows the building rule** with the sheltered agents
+  themselves: the first half (index order) come out as civilians at
+  doors away from the breach, the rest infected at doors around the
+  building; `door_ring` (the doors ordered around the building) is now
+  shared with the wave's end.
+- **They come out when the wave ends**, at the next prep
+  (`Match::enter_prep`, `Sim::release_sheltered`), spread over the open
+  doors; a win's results count them as civilians first. After the last
+  wave they stay inside, counted. Repair restores HP only (it is empty
+  in prep). `sim-headless match` reports civilians alive from the stats.
+- **On the map**: a safe zone's building is blue (grey once overrun),
+  with its occupancy drawn on it ("12/40", a `TextLayer`); the hover
+  tooltip and the inspect panel add "12/40 inside". `WasmMatch::towers`
+  grows to 9 numbers a shooter (people inside, capacity;
+  `TOWER_STRIDE`). The card face shows a new Shelter stat (40) and, for
+  the Fortified shelter, toughness ×3.
+- **Hashes**: the capacity, the shelter field and the structure marker 5
+  enter the match hash only when a safe zone exists. The cards hash
+  changed: `SIM_RULES_VERSION` 20 (`GOLDEN_HASHES`: cards
+  `f0500cb43ab57dfc`; final hash and config unchanged). Neither card is
+  in the starter deck yet (`docs/CARDS.md`'s draft deck has two Safe
+  houses), and the bots don't play them.

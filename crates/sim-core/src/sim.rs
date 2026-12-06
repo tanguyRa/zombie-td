@@ -19,6 +19,10 @@ pub const ABSENT: u8 = 4;
 /// `Tower` and can be bitten, but is not a civilian. Its render state is
 /// `sim_wasm::SOLDIER_RENDER`, since render states 5 and 6 are taken.
 pub const SOLDIER: u8 = 5;
+/// A civilian inside a safe zone (`Tower::capacity`): never moves, bites or
+/// gets bitten, and still counts in `Stats::civilians`. Its `timer` holds
+/// the safe zone's tower index. Rendered hidden (render state 4).
+pub const SHELTERED: u8 = 6;
 
 /// Zombie types (`Sim::zombie_type`): the baseline walker, the runner
 /// (faster, less HP), the heavy (slow, tough, chews structures faster) and
@@ -163,8 +167,12 @@ pub struct Tower {
     /// can't be attacked (soldiers, single-wave towers).
     pub hp: f32,
     pub max_hp: f32,
-    /// People inside (the garrison's crew); 0 once overrun.
+    /// People inside (the garrison's crew, a safe zone's sheltered
+    /// civilians); 0 once overrun.
     pub crew: u32,
+    /// A safe zone (safe house): how many civilians it takes in. 0: not a
+    /// safe zone. A safe zone never fires.
+    pub capacity: u32,
     /// Cells next to the building (any kind): the open ones are where
     /// zombies attack it and where its people come out.
     pub doors: Vec<u32>,
@@ -255,11 +263,17 @@ impl Lure {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+    }
+    /// A safe zone in `building`, at (x, y), for `capacity` civilians,
+    /// empty. It has no weapon.
+    pub fn shelter(building: u32, x: f32, y: f32, capacity: u32) -> Tower {
+        let none = Weapon { range_m: 0.0, min_range_m: 0.0, damage: 0, period_ticks: 0, splash_m: 0.0, aim: crate::cards::Aim::Nearest };
+        Tower { capacity, ..Tower::garrison(building, x, y, none) }
     }
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
@@ -268,9 +282,14 @@ impl Tower {
     pub fn overrun(&self) -> bool {
         self.max_hp > 0.0 && self.hp <= 0.0
     }
-    /// Zombies attack it: a building with HP left and people inside.
+    /// Zombies attack it: a building with HP left and people inside (a
+    /// garrison always has its crew; a safe zone only once someone is in).
     pub fn attackable(&self) -> bool {
-        self.hp > 0.0
+        self.hp > 0.0 && (self.capacity == 0 || self.crew > 0)
+    }
+    /// A safe zone still standing with room for one more civilian.
+    pub fn has_room(&self) -> bool {
+        self.crew < self.capacity && self.hp > 0.0
     }
 }
 
@@ -458,6 +477,14 @@ pub struct Sim {
     fence_touched: Vec<u32>,
 
     pub towers: Vec<Tower>,
+    /// Path distance (field units, `Mode::Flee`) to the nearest open door
+    /// of a safe zone with room: awake civilians walk down it. Empty: no
+    /// safe zone has room. Recomputed only when `shelter_for` (the towers
+    /// with room) changes, so it keeps the grid of that moment: a fence
+    /// broken later is not a way in until then.
+    pub shelter: Vec<i32>,
+    /// The towers `shelter` was computed for (None: recompute next tick).
+    pub(crate) shelter_for: Option<Vec<u32>>,
     /// Area attacks in progress (match tactical cards).
     pub effects: Vec<AreaEffect>,
     /// Traps on the map (match trap cards); they last the whole match.
@@ -623,6 +650,8 @@ impl Sim {
             fence_damage: vec![0.0; cells],
             fence_touched: Vec::with_capacity(cells),
             towers: Vec::new(),
+            shelter: Vec::new(),
+            shelter_for: None,
             effects: Vec::new(),
             spikes: Vec::new(),
             mines: Vec::new(),
@@ -1229,7 +1258,7 @@ impl Sim {
         self.bucket_start.fill(0);
         self.bucket_civ_end[..nb].fill(0);
         for i in 0..self.n {
-            if self.state[i] == DEAD || self.state[i] == ABSENT {
+            if self.state[i] == DEAD || self.state[i] == ABSENT || self.state[i] == SHELTERED {
                 self.agent_bucket[i] = NONE;
                 continue;
             }
@@ -1687,7 +1716,57 @@ impl Sim {
         }
     }
 
+    /// Recompute `shelter` if the safe zones with room changed since it was
+    /// computed: seeded at 0 on their open (`WALK`) doors, on the live grid.
+    fn update_shelter(&mut self) {
+        let open: Vec<u32> = (0..self.towers.len() as u32).filter(|&t| self.towers[t as usize].has_room()).collect();
+        if self.shelter_for.as_ref() == Some(&open) {
+            return;
+        }
+        self.shelter.clear();
+        if !open.is_empty() {
+            let g = &self.grid;
+            let mut doors: Vec<u32> = open.iter().flat_map(|&t| self.towers[t as usize].doors.iter().copied()).filter(|&c| g.kind[c as usize] == WALK).collect();
+            doors.sort_unstable();
+            doors.dedup();
+            self.shelter.resize(g.kind.len(), INF);
+            Dial::new(0).run(g, Mode::Flee, 0, &mut self.shelter, doors.into_iter().map(|c| (c, 0)), false);
+        }
+        self.shelter_for = Some(open);
+    }
+
+    /// The wave is over: everyone inside a safe zone comes out as a
+    /// civilian, spread over its open doors (`door_ring`; a building with no
+    /// open door lets them out at its centre, and the next
+    /// `push_agents_off_blocked_cells` moves them to open ground).
+    pub(crate) fn release_sheltered(&mut self) {
+        for t in 0..self.towers.len() {
+            if self.towers[t].capacity == 0 {
+                continue;
+            }
+            self.towers[t].crew = 0;
+            let inside: Vec<usize> = (0..self.n).filter(|&i| self.state[i] == SHELTERED && self.timer[i] as usize == t).collect();
+            let doors = self.door_ring(t);
+            for (k, &i) in inside.iter().enumerate() {
+                [self.x[i], self.y[i]] = if doors.is_empty() { [self.towers[t].x, self.towers[t].y] } else { self.grid.cell_center(doors[k * doors.len() / inside.len()] as usize) };
+                self.state[i] = CIVILIAN;
+                self.timer[i] = 0;
+            }
+        }
+        self.reset_shelter();
+    }
+
+    /// Forget the shelter field: it is recomputed on the next running tick
+    /// (a new wave: the grid may have changed in prep).
+    pub(crate) fn reset_shelter(&mut self) {
+        self.shelter.clear();
+        self.shelter_for = None;
+    }
+
     fn update_civilians(&mut self, running: bool) {
+        if running {
+            self.update_shelter();
+        }
         let cfg = &self.cfg;
         let wake = if running { self.wake_threshold() } else { -1 };
         let period = cfg.dormant_period_ticks.max(1);
@@ -1724,9 +1803,24 @@ impl Sim {
                     dy = self.vy[i];
                 }
             } else {
+                // Awake: to the nearest safe zone with room if one can be
+                // reached, in at its door; otherwise away from the zombies.
+                let to_shelter = self.shelter.get(c).is_some_and(|&v| v < INF);
+                if to_shelter && self.shelter[c] == 0 {
+                    if let Some(t) = self.towers.iter().position(|t| t.has_room() && t.doors.binary_search(&(c as u32)).is_ok()) {
+                        self.towers[t].crew += 1;
+                        self.state[i] = SHELTERED;
+                        self.timer[i] = t as u16;
+                        self.vx[i] = 0.0;
+                        self.vy[i] = 0.0;
+                        self.step_mul[i] = 0;
+                        continue;
+                    }
+                }
                 self.step_mul[i] = 1;
                 vmax = flee_v * slow;
-                match field::downhill_masked(self.grid.step_flee[c], &self.flee, c, &off) {
+                let field = if to_shelter { &self.shelter } else { &self.flee };
+                match field::downhill_masked(self.grid.step_flee[c], field, c, &off) {
                     Some(d) => {
                         dx = DIR_UNIT[d][0] * vmax;
                         dy = DIR_UNIT[d][1] * vmax;
@@ -1992,16 +2086,10 @@ impl Sim {
         self.lures.retain(|l| l.active(tick + 1));
     }
 
-    /// Tower `t`'s building falls, breached from cell `breach`: the card's
-    /// effect ends (`Tower::overrun`), half of the people inside run out by
-    /// the open doors at least `overrun_breach_m` from the breach (any open
-    /// door if none is that far), and the other half come out infected,
-    /// turning after `overrun_turn_s`, spread evenly around the building.
-    /// Agents past the sim's capacity are not added.
-    fn overrun(&mut self, t: usize, breach: usize) {
-        let tw = &mut self.towers[t];
-        tw.hp = 0.0;
-        let crew = std::mem::take(&mut tw.crew);
+    /// Tower `t`'s open (`WALK`) doors ordered around its building (a
+    /// trig-free pseudo-angle from the tower's point, then cell index).
+    fn door_ring(&self, t: usize) -> Vec<u32> {
+        let tw = &self.towers[t];
         let (cx, cy) = (tw.x, tw.y);
         let g = &self.grid;
         let mut doors: Vec<(f32, u32)> = tw
@@ -2016,33 +2104,56 @@ impl Sim {
                 (if dx < 0.0 { 2.0 - p } else if dy < 0.0 { 4.0 + p } else { p }, c)
             })
             .collect();
-        if doors.is_empty() {
+        doors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        doors.into_iter().map(|d| d.1).collect()
+    }
+
+    /// Tower `t`'s building falls, breached from cell `breach`: the card's
+    /// effect ends (`Tower::overrun`), half of the people inside run out by
+    /// the open doors at least `overrun_breach_m` from the breach (any open
+    /// door if none is that far), and the other half come out infected,
+    /// turning after `overrun_turn_s`, spread evenly around the building.
+    /// The people inside are a safe zone's sheltered civilians (their own
+    /// slots, in index order) or a garrison's crew (new agents; those past
+    /// the sim's capacity are not added).
+    fn overrun(&mut self, t: usize, breach: usize) {
+        let tw = &mut self.towers[t];
+        tw.hp = 0.0;
+        let crew = std::mem::take(&mut tw.crew);
+        let all = self.door_ring(t);
+        if all.is_empty() {
             return;
         }
-        doors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+        let g = &self.grid;
         let [bx, by] = g.cell_center(breach);
         let far2 = self.cfg.match_.overrun_breach_m * self.cfg.match_.overrun_breach_m;
-        let exits: Vec<u32> = doors
+        let exits: Vec<u32> = all
             .iter()
-            .map(|d| d.1)
+            .copied()
             .filter(|&c| {
                 let [x, y] = g.cell_center(c as usize);
                 (x - bx) * (x - bx) + (y - by) * (y - by) >= far2
             })
             .collect();
-        let all: Vec<u32> = doors.iter().map(|d| d.1).collect();
         let exits = if exits.is_empty() { all.clone() } else { exits };
+        let mut inside = (0..self.n).filter(|&i| self.state[i] == SHELTERED && self.timer[i] as usize == t).collect::<Vec<_>>().into_iter();
         let alive = crew / 2;
         // +1: the Infected phase of this same tick decrements it once.
         let turn = (self.cfg.ticks(self.cfg.match_.overrun_turn_s) + 1).min(u16::MAX as u32) as u16;
         for (list, k, state) in [(&exits, alive, CIVILIAN), (&all, crew - alive, INFECTED)] {
             for j in 0..k as usize {
                 let c = list[j * list.len() / k as usize] as usize;
-                if self.n == self.x.len() {
-                    return;
-                }
-                let a = self.n;
-                self.n += 1;
+                let a = match inside.next() {
+                    Some(a) => {
+                        self.stats.civilians -= 1; // counted again below if alive
+                        a
+                    }
+                    None if self.n == self.x.len() => return,
+                    None => {
+                        self.n += 1;
+                        self.n - 1
+                    }
+                };
                 [self.x[a], self.y[a]] = self.grid.cell_center(c);
                 self.vx[a] = 0.0;
                 self.vy[a] = 0.0;
@@ -2241,7 +2352,7 @@ impl Sim {
         let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
         let mut hits = Vec::new();
         for t in 0..self.towers.len() {
-            if self.tick < self.towers[t].active_from || self.towers[t].overrun() {
+            if self.tick < self.towers[t].active_from || self.towers[t].overrun() || self.towers[t].capacity > 0 {
                 continue;
             }
             let a = self.towers[t].agent;
@@ -2488,7 +2599,8 @@ impl Sim {
     /// - while running (`GamePhase::Running`; in setup every field is
     ///   recomputed at Start, and an ended game never steps again): the
     ///   published chase and flee fields, the swim field while it is on
-    ///   (its job shares the chase job's seeds), the threat field clamped to
+    ///   (its job shares the chase job's seeds), the shelter field while a
+    ///   safe zone has room, the threat field clamped to
     ///   `threat_limit() + 1` (values above it are never read exactly, and
     ///   the lazy job leaves them unfinished), and for each pending job its
     ///   seeds and the cells broken since it started. A job's result depends
@@ -2540,6 +2652,11 @@ impl Sim {
         h.i32s(self.flee.iter().copied());
         let top = self.threat_limit().saturating_add(1);
         h.i32s(self.threat.iter().map(|&v| v.min(top)));
+        // Only with a safe zone, so hashes without one are unchanged.
+        if !self.shelter.is_empty() || self.shelter_for.as_ref().is_some_and(|f| !f.is_empty()) {
+            h.u64(self.shelter_for.is_some() as u64);
+            h.i32s(self.shelter.iter().copied());
+        }
         for (pending, seeds, breaks) in [(self.chase_job, &self.chase_dial.seeds, &self.chase_breaks), (self.threat_job != ThreatJob::Idle, &self.threat_dial.seeds, &self.threat_breaks)] {
             h.u64(pending as u64);
             if !pending {
@@ -2563,7 +2680,7 @@ impl Sim {
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();
-        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes();
+        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes() + b(&self.shelter);
         let fields = fields + b(&self.flee_base) + b(&self.flee_counts) + b(&self.flee_zone) + self.frozen.iter().map(FrozenGrid::bytes).sum::<usize>();
         let fences = b(&self.fence_damage) + b(&self.fence_touched);
         let g = &self.grid;

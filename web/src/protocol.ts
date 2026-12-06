@@ -89,12 +89,13 @@ export interface Structure {
     | { type: "fence"; cells: number[]; cell_hp: number; length_m: number; gate?: boolean }
     | { type: "garrison"; buildings: number[] }
     | { type: "quarantine"; cells: number[]; length_m: number }
-    | { type: "buff"; building: number };
+    | { type: "buff"; building: number }
+    | { type: "shelter"; building: number };
 }
 
 /** The buildings a structure's building card is on (none for a fence or zone). */
 export function structureBuildings(s: Structure): number[] {
-  return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" ? [s.kind.building] : [];
+  return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" || s.kind.type === "shelter" ? [s.kind.building] : [];
 }
 
 /** sim-core `WaveResult` (hashes are lossy JS numbers: use attempts). */
@@ -140,9 +141,10 @@ export interface Pick {
 }
 
 /** Numbers per shooter in `placements.towers` (`WasmMatch::towers`):
- *  [building or -1 for a unit, x, y, range, kills, hp, max hp]. A garrison
- *  whose max hp > 0 and hp is 0 was overrun. */
-export const TOWER_STRIDE = 7;
+ *  [building or -1 for a unit, x, y, range, kills, hp, max hp, people
+ *  inside, capacity]. A garrison whose max hp > 0 and hp is 0 was overrun;
+ *  capacity > 0: a safe zone (it never fires). */
+export const TOWER_STRIDE = 9;
 
 export type Query =
   | { q: "pick"; x: number; y: number }

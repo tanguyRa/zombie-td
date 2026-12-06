@@ -484,6 +484,19 @@ pub enum StructureKind {
     Quarantine { cells: Vec<u32>, length_m: f32 },
     /// A garrison buff on one building.
     Buff { building: u32 },
+    /// A safe zone (safe house, fortified shelter) on one building.
+    Shelter { building: u32 },
+}
+
+impl StructureKind {
+    /// The buildings its building card is on (none for a fence or zone).
+    pub fn buildings(&self) -> &[u32] {
+        match self {
+            StructureKind::Garrison { buildings } => buildings,
+            StructureKind::Buff { building } | StructureKind::Shelter { building } => std::slice::from_ref(building),
+            StructureKind::Fence { .. } | StructureKind::Quarantine { .. } => &[],
+        }
+    }
 }
 
 /// Take `cells` away from the fence structures that hold them, remembering
@@ -1359,6 +1372,19 @@ impl Match {
                 self.check_buildings(&def.id, bs, 1)?;
                 structure = Some(StructureKind::Buff { building: bs[0] });
             }
+            (Effect::Shelter { capacity, hp_factor }, Target::Buildings(bs)) => {
+                self.check_buildings(&def.id, bs, 1)?;
+                let mc = &self.cfg.match_;
+                let sim = &mut self.state.sim;
+                let b = bs[0];
+                let info = &sim.grid.buildings[b as usize];
+                let band = mc.building_band(info.area_m2);
+                let mut t = Tower::shelter(b, info.centroid[0], info.centroid[1], (*capacity as f32 * mc.building_band_scale[band]).round() as u32);
+                (t.max_hp, t.hp) = (mc.building_hp[band] * hp_factor, mc.building_hp[band] * hp_factor);
+                t.doors = sim.building_doors(b);
+                sim.towers.push(t);
+                structure = Some(StructureKind::Shelter { building: b });
+            }
             (Effect::Unit { delay_s, scatter_m, speed_m_s, weapon }, Target::Point(p)) => {
                 if !self.point_revealed(p[0], p[1]) {
                     return Err(ActionError::OutsideRevealed);
@@ -1679,7 +1705,8 @@ impl Match {
     fn structure_damage(&self, st: &Structure) -> Option<(f32, f32)> {
         let (cells, cell_hp) = match &st.kind {
             StructureKind::Fence { cells, cell_hp, .. } => (cells, cell_hp),
-            StructureKind::Garrison { buildings } => {
+            StructureKind::Garrison { .. } | StructureKind::Shelter { .. } => {
+                let buildings = st.kind.buildings();
                 let ts = self.state.sim.towers.iter().filter(|t| !t.is_unit() && buildings.contains(&t.building));
                 return Some(ts.fold((0.0, 0.0), |(m, t0), t| (m + (t.max_hp - t.hp), t0 + t.max_hp)));
             }
@@ -1756,6 +1783,8 @@ impl Match {
                     t.crew = self.cfg.match_.garrison_crew;
                 }
             }
+            // Empty in prep: the people inside came out at the wave's end.
+            StructureKind::Shelter { building } => sim.towers.iter_mut().filter(|t| t.building == building).for_each(|t| t.hp = t.max_hp),
             _ => unreachable!(),
         }
         self.state.cards.supply -= cost;
@@ -1818,6 +1847,7 @@ impl Match {
                 }
             }
             StructureKind::Garrison { buildings } => sim.towers.retain(|t| !buildings.contains(&t.building)),
+            StructureKind::Shelter { building } => sim.towers.retain(|t| t.building != *building),
             StructureKind::Quarantine { cells, .. } => {
                 // Cells another zone also covers keep their junk.
                 sim.grid.set_junk(cells, false);
@@ -1892,6 +1922,7 @@ impl Match {
         let st = &mut self.state;
         st.wave = k;
         let sim = &mut st.sim;
+        sim.release_sheltered();
         sim.push_agents_off_blocked_cells();
         // Newcomers: buildings whose centroid is in this ring.
         let (origin, center, rings) = (sim.grid.origin, self.center, &self.rings);
@@ -2062,6 +2093,7 @@ impl Match {
         sim.grid.rebuild_step_masks();
         sim.field_cells = sim.grid.kind.iter().filter(|&&k| crate::field::passable(k, crate::field::Mode::Chase)).count();
         sim.tick = 0;
+        sim.reset_shelter();
         for t in sim.towers.iter_mut() {
             t.cooldown = 0;
         }
@@ -2387,13 +2419,9 @@ impl Match {
     pub fn building_band(&self, b: u32) -> Option<usize> {
         self.state.sim.grid.buildings.get(b as usize).map(|i| self.cfg.match_.building_band(i.area_m2))
     }
-    /// The building card's structure (garrison, buff) on building `b`.
+    /// The building card's structure (garrison, buff, safe zone) on building `b`.
     pub fn structure_of_building(&self, b: u32) -> Option<&Structure> {
-        self.state.cards.structures.iter().find(|s| match &s.kind {
-            StructureKind::Garrison { buildings } => buildings.contains(&b),
-            StructureKind::Buff { building } => *building == b,
-            StructureKind::Fence { .. } | StructureKind::Quarantine { .. } => false,
-        })
+        self.state.cards.structures.iter().find(|s| s.kind.buildings().contains(&b))
     }
     /// Placed length (meters) a fence along `points` would have, or why it
     /// can't be placed: lets the UI show "312 / 400 m" while dragging.
@@ -2484,6 +2512,10 @@ impl Match {
             eat(&t.hp.to_bits().to_le_bytes());
             eat(&t.max_hp.to_bits().to_le_bytes());
             eat(&t.crew.to_le_bytes());
+            // Safe zones only, so hashes without one are unchanged.
+            if t.capacity > 0 {
+                eat(&t.capacity.to_le_bytes());
+            }
             eat(&(t.doors.len() as u32).to_le_bytes());
             for c in &t.doors {
                 eat(&c.to_le_bytes());
@@ -2633,6 +2665,10 @@ impl Match {
                 }
                 StructureKind::Buff { building } => {
                     eat_dyn(&[4]);
+                    eat_dyn(&building.to_le_bytes());
+                }
+                StructureKind::Shelter { building } => {
+                    eat_dyn(&[5]);
                     eat_dyn(&building.to_le_bytes());
                 }
             }
