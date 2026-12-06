@@ -80,9 +80,13 @@ export class HandUi {
     const focusIndex = focused?.closest<HTMLElement>(".hcard")?.dataset.index;
     const focusKeep = !!focused?.classList.contains("c-keep");
     el.replaceChildren();
-    for (const c of s.cards) {
-      if (s.hidden === c.hand_index) continue;
+    // The fan's geometry (style.css): each card's offset from the middle card.
+    const shown = s.cards.filter((c) => s.hidden !== c.hand_index);
+    const omax = (shown.length - 1) / 2;
+    el.style.setProperty("--omax", String(omax));
+    shown.forEach((c, i) => {
       const b = document.createElement("div");
+      b.style.setProperty("--o", String(i - omax));
       b.className = `hcard ${c.kind} rarity-${c.rarity}${c.playable ? "" : " unplayable"}${s.selected === c.hand_index ? " selected" : ""}${s.readonly ? " readonly" : ""}`;
       b.dataset.card = c.card;
       b.dataset.index = String(c.hand_index);
@@ -105,7 +109,7 @@ export class HandUi {
         // Read-only: the record's keep marks, no controls.
         if (isKept) foot.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
         el.appendChild(b);
-        continue;
+        return;
       }
       const keep = document.createElement("button");
       keep.className = `c-keep${isKept ? " on" : ""}`;
@@ -118,6 +122,6 @@ export class HandUi {
       foot.appendChild(keep);
       el.appendChild(b);
       if (focusIndex === String(c.hand_index)) (focusKeep ? keep : b).focus();
-    }
+    });
   }
 }

@@ -108,7 +108,7 @@ body[data-screen="game"] > #explore { display: none; }
 .sel-name { font-weight: 600; }
 
 /* The match overlay (Peek): four corner panels on a full-screen map, the
-   hand between the bottom corners, compact floating panels at the top
+   hand fanned at the bottom edge, compact floating panels at the top
    centre, the menu under the top-left panel, the debug panel on the right. */
 svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .panel { position: absolute; z-index: 4; background: var(--slate); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--slate-line); border-radius: 12px; }
@@ -162,14 +162,34 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 #tip p { margin: 0; }
 [data-tip]:focus-visible { outline: 2px solid #f1c04a; outline-offset: 2px; }
 
-#hand { position: absolute; z-index: 4; left: 290px; right: 260px; bottom: 12px; display: flex; gap: 8px; justify-content: center; align-items: flex-end; pointer-events: none; }
+/* The fanned Peek hand (DECISIONS.md, Match overlay): cards on a shallow arc
+   around the bottom centre, only their tops showing at rest. The pointer in
+   the invisible zone along the bottom edge (::before, wider than the fan) or
+   keyboard focus on a card opens it; the card under the pointer straightens,
+   grows and comes to the front. hand.ts sets each card's offset from the
+   middle card (--o) and the outer cards' (--omax). The hand clips what is
+   off screen, so focusing a resting card never scrolls the page. */
+#hand { --cw: clamp(150px, 13vw, 184px); position: absolute; inset: 0; z-index: 3; overflow: clip; pointer-events: none; }
+#hand::before { content: ""; position: absolute; left: 50%; bottom: 0; height: 90px; pointer-events: auto; transform: translateX(-50%);
+  width: calc(2 * (var(--omax) * var(--cw) * 0.78 + var(--cw) / 2 + 60px)); }
+#hand:hover::before, #hand:has(:focus-visible)::before { height: calc(var(--cw) * 1.4 + 30px); }
 /* Poster cards: full-bleed picture in a thin frame tinted by kind, cost
    hexagon top left, phase top right, kind icon + name + rarity gem and the
    stat keywords over a dark fade at the bottom. The card is the size
    container: its own sizes are in px, its parts in cqw. */
-.hcard { --kc: #86a3bb; --rc: #9aa0a6; pointer-events: auto; position: relative; flex: 0 1 128px; min-width: 92px; aspect-ratio: 5 / 7;
+.hcard { --kc: #86a3bb; --rc: #9aa0a6; pointer-events: auto; position: absolute; left: 50%; bottom: 0; width: var(--cw); aspect-ratio: 5 / 7;
   container-type: inline-size; overflow: hidden; border-radius: 10px; background: #15181b; color: #f4f2ec; cursor: pointer; user-select: none;
-  border: 2px solid color-mix(in srgb, var(--kc) 60%, transparent); box-shadow: 0 8px 22px rgba(0,0,0,0.5); transition: transform 0.18s ease; }
+  border: 2px solid color-mix(in srgb, var(--kc) 60%, transparent); box-shadow: 0 8px 22px rgba(0,0,0,0.5);
+  --x: calc(var(--o) * var(--cw) * 0.78 - var(--cw) / 2); --rot: calc(var(--o) * 3.5deg);
+  transform-origin: 50% 100%; transition: transform 0.2s ease;
+  /* At rest: about 82px of the middle card shows, the outer ones a little less. */
+  transform: translateX(var(--x)) translateY(calc(var(--cw) * 1.4 - 82px + var(--o) * var(--o) * 3px)) rotate(var(--rot)); }
+/* Open: a flat arc whose outer cards' lowest corners sit 8px above the edge
+   (each card also lifted by its tilted corner's drop, |o| * cw * 0.031). */
+#hand:hover .hcard, #hand:has(:focus-visible) .hcard {
+  transform: translateX(var(--x)) translateY(calc((var(--o) * var(--o) - var(--omax) * var(--omax)) * 2px - 8px - max(var(--o), -1 * var(--o)) * var(--cw) * 0.031)) rotate(var(--rot)); }
+#hand .hcard:hover, #hand .hcard:focus-visible { z-index: 1; transform: translateX(var(--x)) translateY(-14px) scale(1.2); }
+@media (prefers-reduced-motion: reduce) { .hcard { transition: none; } }
 .hcard.armament { --kc: #a9bb5c; }
 .hcard.tactical { --kc: #ea6a43; }
 .hcard.rarity-uncommon { --rc: #3cc8b4; }
@@ -199,7 +219,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
   background: rgba(0,0,0,0.85); font: 700 8cqw/1 system-ui, sans-serif; color: #fff; }
 .hcard.unplayable { cursor: not-allowed; }
 .hcard.unplayable > :not(.c-badge) { filter: grayscale(0.85) brightness(0.55); }
-.hcard.selected { box-shadow: 0 0 0 3px #f1c04a, 0 0 24px rgba(241,192,74,0.55); transform: translateY(-8px); }
+.hcard.selected { box-shadow: 0 0 0 3px #f1c04a, 0 0 24px rgba(241,192,74,0.55); }
 .hcard .c-keep { justify-self: stretch; padding: 1cqw 3cqw; font-size: 7.5cqw; border-radius: 4cqw; }
 .hcard .c-keep.on { background: #5a4610; border-color: #9a7a20; color: #ffe08a; }
 .r-sub { margin: -6px 0 12px; color: var(--text-2); }

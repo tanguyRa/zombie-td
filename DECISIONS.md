@@ -2657,6 +2657,26 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `match.surplus_supply`), and the exile counter its count. The ticket's sample "about one zombie every
   1.0 s" for Rifles reads 1.5 s here: 34 damage needs 3 hits at 2 shots
   per second.
+- **Fanned Peek hand, in CSS.** The prototype's variant C geometry, with
+  `o = i - (n - 1) / 2` (set by `HandUi` as `--o`, and the outer cards'
+  as `--omax`) and card width `cw = clamp(150px, 13vw, 184px)` (5:7): `x =
+  o·cw·0.78` from the centre, rotation `o·3.5°` about the bottom centre.
+  At rest `y = cw·1.4 − 82px + o²·3px`, so about 82 px of the middle card
+  shows and every cost stays on screen. Open (pointer in an invisible
+  zone along the bottom edge 60 px wider than the fan each side, which
+  grows to the cards' height once open; or a card with keyboard focus,
+  `:focus-visible`, so a mouse click leaves no hand open behind it)
+  `y = (o² − omax²)·2px − 8px − |o|·cw·0.031`: the last term, not in the
+  prototype, lifts each card by its tilted bottom corner's drop
+  (`cw/2·sin(|o|·3.5°)`, linearised upwards), as the prototype's 8 px at
+  the bottom centre left the outer cards' corners off screen. The card
+  under the pointer or focus: rotation 0, scale 1.2 from the bottom edge,
+  `y = −14px`, in front; its neighbours do not move. Transitions 0.2 s,
+  none under reduced motion. The selected card keeps its gold outline
+  only (no lift, which would fight the fan's transforms). The hand is a
+  full-screen `overflow: clip` layer under the corner panels, so focusing
+  a resting card never scrolls the page and the zone never takes a click
+  meant for a corner panel.
 
 ## Golden games
 

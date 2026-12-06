@@ -97,9 +97,29 @@ export async function clickSim(page: Page, x: number, y: number) {
   await page.mouse.click(s.x, s.y);
 }
 
+/** Open the fanned hand: the pointer at the bottom edge, below its middle. */
+export async function openHand(page: Page) {
+  const vp = page.viewportSize()!;
+  await page.mouse.move(vp.width / 2, vp.height - 2);
+}
+
+/** Open the hand and put the pointer on a card (it straightens and comes to
+ *  the front), so its name and Keep button are on screen. */
+export async function pointAtCard(page: Page, handIndex: number) {
+  await openHand(page);
+  const card = page.locator(`#hand .hcard[data-index="${handIndex}"]`);
+  await card.hover();
+  return card;
+}
+
 /** Click a hand card (on its name, not on its Keep button). */
 export async function clickCard(page: Page, handIndex: number) {
-  await page.locator(`#hand .hcard[data-index="${handIndex}"] .c-name`).click();
+  await (await pointAtCard(page, handIndex)).locator(".c-name").click();
+}
+
+/** Click a hand card's Keep button. */
+export async function clickKeep(page: Page, handIndex: number) {
+  await (await pointAtCard(page, handIndex)).locator(".c-keep").click();
 }
 
 /** Do something in the UI that sends one action, and return its refusal
@@ -244,7 +264,7 @@ export function pageApi(page: Page, opts: { onWave?: (s: Status) => void; deadli
       keep: async (indices) => {
         // Toggle Keep on each wanted card (none are marked yet in prep).
         for (const i of indices) {
-          const e = await uiAction(page, () => page.locator(`#hand .hcard[data-index="${i}"] .c-keep`).click());
+          const e = await uiAction(page, () => clickKeep(page, i));
           if (e) return e;
           await expect(page.locator(`#hand .hcard[data-index="${i}"] .c-keep`)).toHaveClass(/\bon\b/);
         }

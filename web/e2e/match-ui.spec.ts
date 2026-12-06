@@ -3,7 +3,7 @@
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
 import type { Page } from "@playwright/test";
-import { centreOn, clickCard, clickSim, CORNERS, expectApart, openLevel, openMenu, runTo, uiAction } from "./ui";
+import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, openHand, openLevel, openMenu, runTo, uiAction } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -193,6 +193,86 @@ test("tooltips: card keywords with the card's numbers on hover and focus, corner
   // A counter shows its tip on keyboard focus too.
   await page.locator("#h-deck-row").focus();
   expect((await shownTip(page)).text).toBe("Deck: 15 cards left to draw.");
+});
+
+/** Each hand card's on-screen box (transforms included), in hand order. */
+const cardBoxes = (page: Page) =>
+  page.locator("#hand .hcard").evaluateAll((els) =>
+    els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    }),
+  );
+type Box = { x: number; y: number; w: number; h: number };
+const inside = (b: Box, vp: { width: number; height: number }) => b.x >= 0 && b.y >= 0 && b.x + b.w <= vp.width && b.y + b.h <= vp.height;
+
+test("the fanned hand: costs show at rest, whole cards when open, a hovered card leaves its neighbours", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  const vp = page.viewportSize()!;
+  const cards = page.locator("#hand .hcard");
+  await expect(cards).toHaveCount(5);
+  // The pointer away from the hand.
+  await page.mouse.move(vp.width / 2, vp.height / 2);
+
+  // At rest: every card's cost is on screen, first and last included; the
+  // cards themselves mostly are not.
+  await expect
+    .poll(() => page.locator("#hand .hcard .c-cost").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)))
+    .toEqual([true, true, true, true, true]);
+  expect((await cardBoxes(page)).some((b) => inside(b, vp))).toBe(false);
+  // The fan is centred.
+  const rest = await cardBoxes(page);
+  expect((rest[0].x + rest[4].x + rest[4].w) / 2).toBeCloseTo(vp.width / 2, -1);
+
+  // The pointer at the bottom edge opens it: every card whole on screen.
+  await openHand(page);
+  await expect.poll(async () => (await cardBoxes(page)).map((b) => inside(b, vp))).toEqual([true, true, true, true, true]);
+  // The open hand stays off the corner panels.
+  for (let i = 0; i < 5; i++) await expectApart(page, [...CORNERS, `#hand .hcard[data-index="${i}"]`]);
+
+  // The card under the pointer grows; its neighbours stay where they are
+  // (measured with the pointer on the last card, then on the second).
+  const settledOn = async (i: number) => {
+    await cards.nth(i).hover();
+    // Straight and 1.2× its width.
+    await expect.poll(() => cards.nth(i).evaluate((e) => e.getBoundingClientRect().width / (e as HTMLElement).offsetWidth)).toBeCloseTo(1.2, 2);
+    await page.waitForTimeout(300);
+    return cardBoxes(page);
+  };
+  const onLast = await settledOn(4);
+  const onSecond = await settledOn(1);
+  for (const i of [0, 2, 3]) expect(onSecond[i]).toEqual(onLast[i]);
+  expect(inside(onSecond[1], vp)).toBe(true);
+
+  // Leaving the hand and the zone drops it back to rest.
+  await page.mouse.move(vp.width / 2, vp.height / 2);
+  await expect.poll(async () => (await cardBoxes(page)).some((b) => inside(b, vp))).toBe(false);
+});
+
+test("the fanned hand: keyboard focus opens it, Enter selects, Esc cancels", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  const vp = page.viewportSize()!;
+  await page.mouse.move(vp.width / 2, vp.height / 2);
+  // Tab from card 0's Keep button back to card 0: keyboard focus.
+  await page.locator('#hand .hcard[data-index="0"] .c-keep').focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.locator('#hand .hcard[data-index="0"]')).toBeFocused();
+  await expect.poll(async () => (await cardBoxes(page)).map((b) => inside(b, vp))).toEqual([true, true, true, true, true]);
+  // The page did not scroll to the focused card.
+  expect(await page.evaluate(() => [scrollX, scrollY, document.body.scrollTop, document.documentElement.scrollTop])).toEqual([0, 0, 0, 0]);
+  await page.keyboard.press("Enter");
+  expect(await hook(page, (h) => h.selection?.card)).toBe("hunting_rifles");
+  await expect(page.locator('#hand .hcard[data-index="0"]')).toHaveClass(/\bselected\b/);
+  await page.keyboard.press("Escape");
+  expect(await hook(page, (h) => h.selection)).toBeNull();
+});
+
+test("the fanned hand: no transitions under reduced motion", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  const duration = () => page.locator('#hand .hcard[data-index="0"]').evaluate((e) => getComputedStyle(e).transitionDuration);
+  expect(await duration()).toBe("0.2s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await duration()).toBe("0s");
 });
 
 test("overlay: corner panels apart at 1280×800, the menu, the debug panel, targeting off the corners", async ({ page }) => {
@@ -434,10 +514,10 @@ test("tactical cards: refused in prep with a message, played mid-wave with a cli
 
   // Keep both tactical cards with the Keep buttons; a third is refused.
   const tac = hand.filter((c) => c.kind === "tactical").map((c) => c.hand_index);
-  for (const i of tac) expect(await uiAction(page, () => page.locator(`#hand .hcard[data-index="${i}"] .c-keep`).click())).toBeNull();
+  for (const i of tac) expect(await uiAction(page, () => clickKeep(page, i))).toBeNull();
   for (const i of tac) await expect(page.locator(`#hand .hcard[data-index="${i}"] .c-keep`)).toHaveText("Kept for next wave");
   const other = hand.find((c) => c.kind !== "tactical")!.hand_index;
-  expect(await uiAction(page, () => page.locator(`#hand .hcard[data-index="${other}"] .c-keep`).click())).toBe("keep at most 2 cards");
+  expect(await uiAction(page, () => clickKeep(page, other))).toBe("keep at most 2 cards");
   expect(await hook(page, (h) => h.hand.filter((c) => c.keep).map((c) => c.hand_index))).toEqual(tac);
 
   // Mid-wave: Grenades on the zombies, through the UI.
