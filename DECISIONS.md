@@ -2636,6 +2636,27 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   style.css's `--kc`, as deck.gl needs RGB). Nothing is sent; the ring
   goes with the pointer leaving the map, Esc, or the play. A replay draws
   none (read-only: nothing is targeted).
+- **Keyword tooltips: a glossary table in the card face module, one shared
+  tooltip.** `GLOSSARY` in `web/src/ui/cardface.ts` holds every stat
+  keyword and card part (cost, prep and wave, the three kinds, the four
+  rarities, the card keywords Consumable and Surplus): name, icon, a short text for contexts with no card, and
+  `long(card, numbers)`, the rule in plain words with that card's numbers
+  worked out (hits per zombie = ⌈zombie HP / damage⌉, damage per second,
+  one zombie every hits / fire rate s, ~cell HP / zombie fence DPS s per
+  segment, burn total = damage × pulses, how far zombies run during a
+  strike's delay; toughness words ≤150 low, ≤500 medium, ≤2,000 high,
+  above very high). The numbers (`GameNumbers`) come from
+  config.default.json and cards.json's deck rules, never from the UI code.
+  The hand writes each icon's tooltip into `data-tip*` attributes with a
+  tab stop, and the HUD sets the corner panels' texts; `ui/tooltip.ts`
+  shows any `[data-tip]` on hover and keyboard focus, above its target,
+  flipped below near the top edge, clamped 8 px inside the viewport. The
+  native `title` tooltips of the corner panels became `data-tip`, so only
+  one tooltip ever shows. Each card keyword name on a Poster card
+  (`.c-keywords`) carries its tooltip (Surplus's supply from
+  `match.surplus_supply`), and the exile counter its count. The ticket's sample "about one zombie every
+  1.0 s" for Rifles reads 1.5 s here: 34 damage needs 3 hits at 2 shots
+  per second.
 
 ## Golden games
 

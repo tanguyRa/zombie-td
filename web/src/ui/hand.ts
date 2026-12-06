@@ -1,11 +1,12 @@
 // The hand during a match: one Poster card per hand card (picture, cost,
 // phase, kind, name, rarity, card keywords, stat keywords, the optional
-// sentence, and a badge when it can't be played now), its keep control, and
-// the read-only replay variant. It only draws the state it is given and reports clicks
-// through callbacks: what a selection or a keep mark does is main.ts's.
+// sentence, and a badge when it can't be played now) with a glossary
+// tooltip on every icon and card keyword, its keep control, and the read-only replay variant. It only draws
+// the state it is given and reports clicks through callbacks: what a
+// selection or a keep mark does is main.ts's.
 
 import type { HandCard, MatchPhase } from "../protocol";
-import { KEYWORDS, cardFace, unplayableBadge, type CardDef } from "./cardface";
+import { GLOSSARY, cardFace, unplayableBadge, type CardDef, type GameNumbers, type GlossaryId } from "./cardface";
 import { cardArt } from "./cardart";
 import { icon } from "./icons";
 
@@ -35,20 +36,30 @@ export interface HandCallbacks {
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
+/** A card part's tooltip (tooltip.ts) from the glossary, with the card's
+ *  own numbers, and a tab stop so keyboard focus shows it too. */
+function tipAttrs(id: GlossaryId, def: CardDef, n: GameNumbers, value = ""): string {
+  const g = GLOSSARY[id];
+  return ` tabindex="0" data-tip-icon="${g.icon}" data-tip-name="${esc(g.name)}" data-tip-value="${esc(value)}" data-tip="${esc(g.long(def, n))}"`;
+}
+
 /** The Poster face of a hand card, as HTML. Visually hidden texts keep the
- *  kind, rarity and keyword names readable from the DOM. */
-function poster(c: HandCard, def: CardDef, phase: MatchPhase): string {
+ *  kind, rarity and keyword names readable from the DOM; every icon carries
+ *  its glossary tooltip. */
+function poster(c: HandCard, def: CardDef, phase: MatchPhase, n: GameNumbers): string {
   const art = cardArt(c.card, `a${c.hand_index}-`);
   const face = cardFace(def);
-  const stats = face.stats.map(([k, v]) => `<span class="c-stat" data-kw="${k}">${icon(k)}<b>${esc(v)}</b><span class="sr"> ${KEYWORDS[k]}</span></span>`).join("");
+  const stats = face.stats
+    .map(([k, v]) => `<span class="c-stat" data-kw="${k}"${tipAttrs(k, def, n, v)}>${icon(k)}<b>${esc(v)}</b><span class="sr"> ${GLOSSARY[k].name}</span></span>`)
+    .join("");
   const badge = c.playable ? "" : `<span class="c-badge">${esc(unplayableBadge(face.phase, phase))}</span>`;
   return (
     (art ?? `<div class="c-art-fallback">${icon(c.kind)}</div>`) +
-    `<span class="c-cost">${c.cost}</span>` +
-    `<span class="c-phase" data-phase="${face.phase}">${icon(face.phase)}<span class="sr">${face.phase}</span></span>` +
-    `<div class="c-foot"><div class="c-title"><span class="c-kind">${icon(c.kind)}<span class="sr">${c.kind}</span></span>` +
-    `<span class="c-name">${esc(c.name)}</span><span class="c-rarity">${icon("rarity")}<span class="sr">${c.rarity}</span></span></div>` +
-    (face.keywords.length ? `<div class="c-keywords">${esc(face.keywords.join(" · "))}</div>` : "") +
+    `<span class="c-cost"${tipAttrs("cost", def, n, String(c.cost))}>${c.cost}</span>` +
+    `<span class="c-phase" data-phase="${face.phase}"${tipAttrs(face.phase, def, n)}>${icon(face.phase)}<span class="sr">${face.phase}</span></span>` +
+    `<div class="c-foot"><div class="c-title"><span class="c-kind"${tipAttrs(c.kind, def, n)}>${icon(c.kind)}<span class="sr">${c.kind}</span></span>` +
+    `<span class="c-name">${esc(c.name)}</span><span class="c-rarity"${tipAttrs(c.rarity, def, n)}>${icon("rarity")}<span class="sr">${c.rarity}</span></span></div>` +
+    (def.keywords?.length ? `<div class="c-keywords">${def.keywords.map((k) => `<span${tipAttrs(k, def, n)}>${esc(GLOSSARY[k].name)}</span>`).join(" · ")}</div>` : "") +
     `<div class="c-stats">${stats}</div>${face.line ? `<div class="c-line">${esc(face.line)}</div>` : ""}</div>` +
     badge
   );
@@ -58,6 +69,8 @@ export class HandUi {
   constructor(
     private readonly el: HTMLElement,
     private readonly cb: HandCallbacks,
+    /** The game numbers the keyword tooltips work out from. */
+    private readonly numbers: GameNumbers,
   ) {}
 
   render(s: HandState) {
@@ -76,7 +89,7 @@ export class HandUi {
       b.setAttribute("role", "button");
       b.setAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
       b.tabIndex = 0;
-      b.innerHTML = poster(c, s.def(c.card), s.phase);
+      b.innerHTML = poster(c, s.def(c.card), s.phase, this.numbers);
       b.addEventListener("click", () => this.cb.select(c.hand_index));
       // Enter or Space on the focused card selects it (and Space does not
       // also reach the window's pause shortcut).

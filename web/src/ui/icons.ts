@@ -1,10 +1,12 @@
 // One inline SVG sprite of 24×24 line icons, stroked with currentColor:
-// one per card stat keyword (cardface.ts), kind, phase, supply and rarity.
+// one per card stat keyword (cardface.ts), kind, phase, supply, rarity and
+// exile (the Consumable keyword and the exile counter).
 // `SPRITE` goes into the page once; `icon(id)` draws one by reference.
 
 export const ICONS: Record<string, string> = {
-  // Supply, phases, kinds, rarity.
+  // Supply, exile, phases, kinds, rarity.
   supply: '<path d="M4 8.5 12 4l8 4.5v8L12 21l-8-4.5z"/><path d="M4 8.5 12 13l8-4.5M12 13v8"/><path d="m8 6.3 8 4.5" opacity=".6"/>',
+  exile: '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/>',
   prep: '<path d="M14.5 4.5a4 4 0 0 0-5 5L4 15l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2-.5-.5-2z"/>',
   wave: '<path d="M7 18v-5a5 5 0 0 1 10 0v5"/><path d="M5 18h14v2H5zM12 3v2M4.2 6.2l1.4 1.4M19.8 6.2l-1.4 1.4"/>',
   fortification: '<path d="M3 7h18v13H3z"/><path d="M3 11.5h18M3 16h18M8 7v4.5M15 7v4.5M11.5 11.5V16M5 16v4M18 16v4"/>',

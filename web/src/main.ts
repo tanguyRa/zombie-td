@@ -7,14 +7,16 @@ import { BitmapLayer, LineLayer, PathLayer, PolygonLayer, ScatterplotLayer, Soli
 import parisUrl from "../../levels/paris-marais.json?url";
 import suburbUrl from "../../levels/suburb.json?url";
 import cardsJson from "../../cards.json?raw";
+import config from "../../config.default.json";
 import { Place, createExplore } from "./explore";
 import { MapSession, blockCache } from "./mapsession";
 import type { ReplaySource } from "./replay";
 import { ReplayUi } from "./ui/replayui";
 import { setText } from "./ui/dom";
 import { HandUi } from "./ui/hand";
-import { cardFace, type CardDef } from "./ui/cardface";
+import { cardFace, gameNumbers, type CardDef } from "./ui/cardface";
 import { SPRITE } from "./ui/icons";
+import { installTooltip } from "./ui/tooltip";
 import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
 import type { Drawn } from "./testhook";
@@ -62,7 +64,10 @@ const PRESETS: Place[] = [
 
 // Card definitions for the hand's faces and the targeting hints (the rules
 // themselves are checked by the core).
-const CARDS = new Map<string, CardDef>((JSON.parse(cardsJson).cards as CardDef[]).map((c) => [c.id, c]));
+const CARDS_FILE = JSON.parse(cardsJson);
+const CARDS = new Map<string, CardDef>((CARDS_FILE.cards as CardDef[]).map((c) => [c.id, c]));
+/** The game numbers the tooltips work their texts out from. */
+const NUMBERS = gameNumbers(config, CARDS_FILE.deck_rules);
 /** A garrison card's building count (1 otherwise). */
 function buildingsOf(card: string): number {
   const e = CARDS.get(card)?.effect;
@@ -981,7 +986,8 @@ async function toggleKeep(i: number) {
 // The hand's DOM (ui/hand.ts): fed the hand and the selection, reports
 // card and keep clicks.
 document.body.insertAdjacentHTML("afterbegin", SPRITE);
-const handUi = new HandUi($("hand"), { select: selectCard, toggleKeep: (i) => void toggleKeep(i) });
+installTooltip();
+const handUi = new HandUi($("hand"), { select: selectCard, toggleKeep: (i) => void toggleKeep(i) }, NUMBERS);
 
 function renderHand() {
   handUi.render({
@@ -1807,7 +1813,7 @@ const hud = new MatchHud({
     clearSelection();
     void phaseAct({ type: "mulligan" });
   },
-});
+}, NUMBERS);
 
 function updateControls() {
   const district = session?.gate.waiting != null;

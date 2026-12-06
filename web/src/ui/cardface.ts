@@ -2,8 +2,10 @@
 // definition. The phase it is played in, its kind, rarity and cost, its
 // stats as [keyword, display value] in a fixed order per effect type, and
 // the optional one-sentence `line`, its card keywords (Consumable, Surplus)
-// by name, and its reach for the targeting ring. The hand and the map only
-// draw what this returns.
+// by name, and its reach for the targeting ring. The glossary explains
+// every keyword and card part, with the card's own numbers worked out from
+// the game numbers (config.default.json, cards.json deck rules). The hand
+// and the map only draw what this returns.
 
 import type { CardKeyword, CardKind, MatchPhase } from "../protocol";
 
@@ -36,27 +38,254 @@ export interface CardDef {
   effect: EffectDef;
 }
 
-/** The stat keywords a card can show, with their names. Each id is also an
- *  icon in the sprite (icons.ts). */
-export const KEYWORDS = {
-  length: "Length",
-  toughness: "Toughness",
-  buildings: "Buildings",
-  range: "Range",
-  damage: "Damage",
-  fire_rate: "Fire rate",
-  dead_zone: "Dead zone",
-  splash: "Splash",
-  delay: "Delay",
-  area: "Area",
-  burn: "Burn",
-  scatter: "Scatter",
-  route: "Route",
-} as const;
-export type Keyword = keyof typeof KEYWORDS;
+/** The stat keywords a card can show, in no particular order. Each is a
+ *  glossary entry and an icon in the sprite (icons.ts). */
+export const KEYWORDS = ["length", "toughness", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route"] as const;
+export type Keyword = (typeof KEYWORDS)[number];
+type Rarity = CardDef["rarity"];
+
+/** The game numbers the tooltips work out a card's consequences from. */
+export interface GameNumbers {
+  zombieHp: number;
+  /** Damage a zombie deals to a fence segment per second. */
+  zombieFenceDps: number;
+  /** Zombie speed, m/s. */
+  zombieSpeed: number;
+  supplyBaseIncome: number;
+  /** Supply a Surplus card gives when discarded unplayed. */
+  surplusSupply: number;
+  /** Civilians saved per extra supply point, by wave. */
+  supplyCiviliansPerPoint: number[];
+  deckSize: number;
+  maxCopies: Record<Rarity, number>;
+  maxLegendaries: number;
+}
+
+/** The game numbers from config.default.json and cards.json's deck rules. */
+export function gameNumbers(
+  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number } },
+  deck: { deck_size: number; max_copies: Record<Rarity, number>; max_legendaries: number },
+): GameNumbers {
+  return {
+    zombieHp: config.zombie_hp,
+    zombieFenceDps: config.zombie_fence_dps,
+    zombieSpeed: config.zombie_speed,
+    supplyBaseIncome: config.match.supply_base_income,
+    surplusSupply: config.match.surplus_supply,
+    supplyCiviliansPerPoint: config.match.supply_civilians_per_point,
+    deckSize: deck.deck_size,
+    maxCopies: deck.max_copies,
+    maxLegendaries: deck.max_legendaries,
+  };
+}
+
+/** A fence segment's toughness in words. */
+export function toughnessWord(hp: number): string {
+  return hp <= 150 ? "low" : hp <= 500 ? "medium" : hp <= 2000 ? "high" : "very high";
+}
+
+/** How supply is earned, for the cost tooltip and the supply counter. */
+export function supplyRule(n: GameNumbers): string {
+  const per = n.supplyCiviliansPerPoint;
+  return (
+    `Winning a wave earns ${n.supplyBaseIncome} supply, plus 1 for every ${fmt(per[0])} civilians still alive ` +
+    `(the batch grows each wave, up to ${fmt(per[per.length - 1])} in wave ${per.length}). Unspent supply carries over.`
+  );
+}
+
+const fmt = (v: number) => v.toLocaleString("en-US");
+const plural = (v: number, one: string, many = `${one}s`) => `${fmt(v)} ${v === 1 ? one : many}`;
+const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" ? c.effect.weapon : null);
+/** Hits for one zombie at this damage per hit. */
+const hits = (damage: number, n: GameNumbers) => Math.ceil(n.zombieHp / damage);
+
+/** The ids the glossary explains: stat keywords, cost, phases, kinds,
+ *  rarities, card keywords. */
+export type GlossaryId = Keyword | "cost" | CardPhase | CardKind | Rarity | CardKeyword;
+
+/** A glossary entry: its name, icon, a short text for contexts with no card,
+ *  and the long text with a card's own numbers. */
+export interface GlossaryEntry {
+  name: string;
+  icon: string;
+  short: string;
+  long: (c: CardDef, n: GameNumbers) => string;
+}
+
+const rarity = (name: string, r: Rarity): GlossaryEntry => ({
+  name,
+  icon: "rarity",
+  short: "How many copies a deck may hold.",
+  long: (_c, n) =>
+    `${name}: up to ${plural(n.maxCopies[r], "copy", "copies")} in a ${n.deckSize}-card deck` +
+    (r === "legendary" ? `, and at most ${n.maxLegendaries} legendaries per deck.` : "."),
+});
 
 /** The card keywords' names. */
 export const CARD_KEYWORDS: Record<CardKeyword, string> = { consumable: "Consumable", surplus: "Surplus" };
+
+/** The keyword glossary: every stat keyword and card part, by id. */
+export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
+  cost: {
+    name: "Cost",
+    icon: "supply",
+    short: "Supply spent to play the card.",
+    long: (c, n) => `Costs ${fmt(c.cost)} supply. ${supplyRule(n)}`,
+  },
+  prep: {
+    name: "Prep",
+    icon: "prep",
+    short: "Played before the wave starts.",
+    long: () => "Play it during prep, before the wave starts. What you build stays on the map for the rest of the match.",
+  },
+  wave: {
+    name: "Wave",
+    icon: "wave",
+    short: "Played while a wave runs.",
+    long: () => "Play it only while a wave is running: pick a point on the map and it arrives there after its delay. It can't be played in prep.",
+  },
+  fortification: {
+    name: "Fortification",
+    icon: "fortification",
+    short: "Fences and barriers drawn on the map.",
+    long: () => "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
+  },
+  armament: {
+    name: "Armament",
+    icon: "armament",
+    short: "Weapons for buildings.",
+    long: () => "Pick buildings to arm. Each one fires at zombies in range for the rest of the match.",
+  },
+  tactical: {
+    name: "Tactical",
+    icon: "tactical",
+    short: "One-off strikes and units during a wave.",
+    long: (c) =>
+      `A one-off call for help during a wave: a strike, a soldier or a vehicle. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+  },
+  common: rarity("Common", "common"),
+  uncommon: rarity("Uncommon", "uncommon"),
+  rare: rarity("Rare", "rare"),
+  legendary: rarity("Legendary", "legendary"),
+  consumable: {
+    name: CARD_KEYWORDS.consumable,
+    icon: "exile",
+    short: "Exiled once played.",
+    long: () => "Once played, the card is exiled instead of discarded: it never comes back to the deck this match (unless you retry the wave).",
+  },
+  surplus: {
+    name: CARD_KEYWORDS.surplus,
+    icon: "supply",
+    short: "Gives supply when discarded unplayed.",
+    long: (_c, n) => `Discarded unplayed when the next prep opens (not played, not kept), it gives ${plural(n.surplusSupply, "supply", "supply")}.`,
+  },
+  length: {
+    name: "Length",
+    icon: "length",
+    short: "How much fence you can draw.",
+    long: (c) => (c.effect.type === "fence" ? `Up to ${fmt(c.effect.length_m)} m of fence, placed corner by corner.` : ""),
+  },
+  toughness: {
+    name: "Toughness",
+    icon: "toughness",
+    short: "Hit points of each fence segment.",
+    long: (c, n) => {
+      if (c.effect.type !== "fence") return "";
+      const hp = c.effect.cell_hp;
+      return (
+        `Each segment has ${fmt(hp)} HP (${toughnessWord(hp)}). A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, ` +
+        `so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to break through.`
+      );
+    },
+  },
+  buildings: {
+    name: "Buildings",
+    icon: "buildings",
+    short: "How many buildings get this weapon.",
+    long: (c) => (c.effect.type === "garrison" ? `Arms ${plural(c.effect.buildings, "building")}: click each one on the map.` : ""),
+  },
+  range: {
+    name: "Range",
+    icon: "range",
+    short: "How far it shoots.",
+    long: (c) => `Fires at zombies up to ${fmt(weaponOf(c)?.range_m ?? 0)} m away.`,
+  },
+  damage: {
+    name: "Damage",
+    icon: "damage",
+    short: "Damage per hit.",
+    long: (c, n) => {
+      const d = weaponOf(c)?.damage ?? (c.effect.type === "strike" ? c.effect.damage : 0);
+      if (d >= 1000) return "Kills every zombie it hits.";
+      return `${fmt(d)} damage per hit. Zombies have ${fmt(n.zombieHp)} HP, so one needs ${plural(hits(d, n), "hit")}.`;
+    },
+  },
+  fire_rate: {
+    name: "Fire rate",
+    icon: "fire_rate",
+    short: "Shots per second.",
+    long: (c, n) => {
+      const w = weaponOf(c);
+      if (!w) return "";
+      return (
+        `${w.fire_rate} ${w.fire_rate === 1 ? "shot" : "shots"} per second: ${fmt(Math.round(w.damage * w.fire_rate))} damage per second, ` +
+        `about one zombie every ${(hits(w.damage, n) / w.fire_rate).toFixed(1)} s.`
+      );
+    },
+  },
+  dead_zone: {
+    name: "Dead zone",
+    icon: "dead_zone",
+    short: "Can't hit anything too close.",
+    long: (c) => `Can't fire at zombies closer than ${fmt(weaponOf(c)?.min_range_m ?? 0)} m. Cover it with another weapon or a fence.`,
+  },
+  splash: {
+    name: "Splash",
+    icon: "splash",
+    short: "Hits everything around the impact.",
+    long: (c) => `Each shell hits every zombie within ${fmt(weaponOf(c)?.splash_m ?? 0)} m of where it lands.`,
+  },
+  delay: {
+    name: "Delay",
+    icon: "delay",
+    short: "Time before it arrives.",
+    long: (c, n) => {
+      const e = c.effect;
+      if (e.type === "unit") return `Arrives ${fmt(e.delay_s)} s after you pick the point.`;
+      if (e.type !== "strike") return "";
+      return `Lands ${fmt(e.delay_s)} s after you pick the point. Zombies run ${fmt(n.zombieSpeed)} m/s, about ${fmt(Math.round(n.zombieSpeed * e.delay_s))} m in that time: aim where they will be.`;
+    },
+  },
+  area: {
+    name: "Area",
+    icon: "area",
+    short: "Size of the area hit.",
+    long: (c) => (c.effect.type === "strike" ? `Hits everything within ${fmt(c.effect.radius_m)} m of the point.` : ""),
+  },
+  burn: {
+    name: "Burn",
+    icon: "burn",
+    short: "Keeps hurting for a while.",
+    long: (c) => {
+      const e = c.effect;
+      if (e.type !== "strike") return "";
+      const every = e.interval_s === 1 ? "second" : `${fmt(e.interval_s)} s`;
+      return `The area burns for ${fmt(e.pulses * e.interval_s)} s, dealing ${fmt(e.damage)} damage every ${every} to anything inside (${fmt(e.damage * e.pulses)} in total).`;
+    },
+  },
+  scatter: {
+    name: "Scatter",
+    icon: "scatter",
+    short: "Lands near, not on, the point.",
+    long: (c) => (c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then fights on.` : ""),
+  },
+  route: {
+    name: "Route",
+    icon: "route",
+    short: "Moves along a route.",
+    long: (c) => (c.effect.type === "unit" ? `Drives along a route at ${fmt(c.effect.speed_m_s ?? 0)} m/s, firing at zombies in range on the way.` : ""),
+  },
+};
 
 /** When a card can be played: prep, or while a wave runs. */
 export type CardPhase = "prep" | "wave";

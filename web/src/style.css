@@ -154,6 +154,13 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 /* The map's zoom, locate and attribution controls clear the Start wave button. */
 body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 #debug h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); margin: 0; }
+/* The shared tooltip (ui/tooltip.ts): above its target, kept inside the viewport. */
+#tip { position: fixed; z-index: 50; max-width: 280px; padding: 10px 12px; border-radius: 10px; background: #f4f2ec; color: #16181a; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); pointer-events: none; font: 400 14px/1.4 var(--body); }
+#tip[hidden] { display: none; }
+#tip h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; font: 700 16px/1.1 var(--cond); }
+#tip h4 b { margin-left: auto; padding-left: 10px; color: #5b6168; }
+#tip p { margin: 0; }
+[data-tip]:focus-visible { outline: 2px solid #f1c04a; outline-offset: 2px; }
 
 #hand { position: absolute; z-index: 4; left: 290px; right: 260px; bottom: 12px; display: flex; gap: 8px; justify-content: center; align-items: flex-end; pointer-events: none; }
 /* Poster cards: full-bleed picture in a thin frame tinted by kind, cost

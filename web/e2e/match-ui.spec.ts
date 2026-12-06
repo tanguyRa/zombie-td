@@ -45,7 +45,7 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#h-zom")).toHaveText("0");
   // The ring gauge: the saved share, its full detail in the tooltip.
   await expect(page.locator("#h-saved")).toHaveText("100%");
-  await expect(page.locator("#h-gauge-tip")).toHaveText(`Civilians alive: 100.0% · ${st.stats.civilians.toLocaleString("en-US")}/${st.stats.civilians.toLocaleString("en-US")}. The wave is lost below 15% of them (the red mark).`);
+  await expect(page.locator("#h-gauge")).toHaveAttribute("data-tip", `Civilians alive: 100.0% · ${st.stats.civilians.toLocaleString("en-US")}/${st.stats.civilians.toLocaleString("en-US")}. The wave is lost below 15% of them (the red mark).`);
   expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100, 3);
   // The defeat line shows over the full fill, at 15%.
   const prepTick = await defeatTick(page);
@@ -103,7 +103,8 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect(page.locator("#h-discard")).toHaveText(String(run.discard_count));
   const share = run.stats.civilians / run.wave_start_civilians;
   await expect(page.locator("#h-saved")).toHaveText(`${Math.floor(100 * share)}%`);
-  await expect(page.locator("#h-gauge-tip")).toHaveText(
+  await expect(page.locator("#h-gauge")).toHaveAttribute(
+    "data-tip",
     `Civilians alive: ${(100 * share).toFixed(1)}% · ${run.stats.civilians.toLocaleString("en-US")}/${run.wave_start_civilians.toLocaleString("en-US")}. The wave is lost below ${run.defeat_threshold} civilians (15%, the red mark).`,
   );
   expect(await arcLength(page, "h-saved-arc")).toBeCloseTo(100 * share, 3);
@@ -119,6 +120,79 @@ test("HUD and hand show the match state", async ({ page }) => {
   expect(await hook(page, (h) => h.tick)).toBe(t0 + 200);
   await page.locator("#pause").click();
   await expect.poll(() => hook(page, (h) => h.tick)).toBeGreaterThan(t0 + 200);
+});
+
+/** The shared tooltip's text, once shown, and whether it sits fully inside the viewport. */
+async function shownTip(page: Page) {
+  const tip = page.locator("#tip");
+  await expect(tip).toBeVisible();
+  const box = (await tip.boundingBox())!;
+  const vp = page.viewportSize()!;
+  return { text: await tip.textContent(), inside: box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height };
+}
+
+test("tooltips: card keywords with the card's numbers on hover and focus, corner gauges and counters", async ({ page }) => {
+  await openLevel(page, MARAIS, 1);
+  // Seed 1's hand: hunting rifles, light fence, rifles, rifles, mortar.
+  const cards = page.locator("#hand .hcard");
+  await expect(cards).toHaveCount(5);
+  const mortar = cards.nth(4);
+
+  // Hover: the mortar's damage, worked out from zombie HP (100).
+  await mortar.locator('.c-stat[data-kw="damage"]').hover();
+  expect(await shownTip(page)).toEqual({ text: "Damage6060 damage per hit. Zombies have 100 HP, so one needs 2 hits.", inside: true });
+  // Leaving it hides the tooltip.
+  await page.mouse.move(640, 300);
+  await expect(page.locator("#tip")).toBeHidden();
+
+  // Keyboard: Tab from the mortar's range to its damage shows the same.
+  await mortar.locator('.c-stat[data-kw="range"]').focus();
+  await page.keyboard.press("Tab");
+  await expect(mortar.locator('.c-stat[data-kw="damage"]')).toBeFocused();
+  expect((await shownTip(page)).text).toBe("Damage6060 damage per hit. Zombies have 100 HP, so one needs 2 hits.");
+  await page.keyboard.press("Tab");
+  expect((await shownTip(page)).text).toBe("Fire rate0.5/s0.5 shots per second: 30 damage per second, about one zombie every 4.0 s.");
+
+  // The cards at either end of the hand: the light fence's toughness and
+  // the first card's cost, their tooltips fully inside the viewport.
+  await cards.nth(1).locator('.c-stat[data-kw="toughness"]').hover();
+  expect(await shownTip(page)).toEqual({
+    text: "Toughness300Each segment has 300 HP (medium). A zombie claws at 10 HP per second, so a lone zombie needs ~30 s to break through.",
+    inside: true,
+  });
+  await cards.nth(0).locator(".c-cost").hover();
+  expect(await shownTip(page)).toMatchObject({ text: expect.stringMatching(/^Cost2Costs 2 supply\. Winning a wave earns 6 supply/), inside: true });
+  for (const sel of [".c-rarity", ".c-phase", ".c-kind"]) {
+    await mortar.locator(sel).hover();
+    expect((await shownTip(page)).inside, sel).toBe(true);
+  }
+
+  // The corner gauges and counters.
+  const st = (await hook(page, (h) => h.status))!;
+  const civ = st.stats.civilians.toLocaleString("en-US");
+  const corner: [string, string | RegExp][] = [
+    ["#h-gauge", `Civilians alive: 100.0% · ${civ}/${civ}. The wave is lost below 15% of them (the red mark).`],
+    ["#h-wave-row", /^Wave 1 of 8\./],
+    ["#c-pop .cnt.civ", /^Civilians alive/],
+    ["#c-pop .cnt.inf", /^Infected/],
+    ["#c-pop .cnt.zom", /^Zombies/],
+    ["#h-supply-row", /^Supply: 14, what cards cost to play\. Winning a wave earns 6 supply/],
+    ["#mulligan", /costs 1 supply\.$/],
+    ["#h-deck-row", "Deck: 15 cards left to draw."],
+    ["#h-discard-row", "Discard: 0 cards. Shuffled back into the deck when it runs out."],
+    ["#h-exile-row", "Exiled: 0 cards. Consumable cards played this match, gone from the deck."],
+    ["#h-fatigue-row", /^Civilian stamina/],
+  ];
+  for (const [sel, text] of corner) {
+    await page.locator(sel).hover();
+    const t = await shownTip(page);
+    if (typeof text === "string") expect(t.text, sel).toBe(text);
+    else expect(t.text, sel).toMatch(text);
+    expect(t.inside, sel).toBe(true);
+  }
+  // A counter shows its tip on keyboard focus too.
+  await page.locator("#h-deck-row").focus();
+  expect((await shownTip(page)).text).toBe("Deck: 15 cards left to draw.");
 });
 
 test("overlay: corner panels apart at 1280×800, the menu, the debug panel, targeting off the corners", async ({ page }) => {
@@ -240,6 +314,9 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Barbed wire shows its keyword.
   expect(hand[1].keywords).toEqual(["surplus"]);
   await expect(page.locator('#hand .hcard[data-index="1"] .c-keywords')).toHaveText("Surplus");
+  // Its tooltip, with the supply from the config.
+  await page.locator('#hand .hcard[data-index="1"] .c-keywords span').hover();
+  expect(await shownTip(page)).toEqual({ text: "SurplusDiscarded unplayed when the next prep opens (not played, not kept), it gives 1 supply.", inside: true });
   const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
 
   // The 100 m Heavy stockade: the card leaves the hand and its cost is held

@@ -1,12 +1,18 @@
 // The card face module (src/ui/cardface.ts): what a Poster card shows for
-// every card in cards.json, and the badge on a card that can't be played.
+// every card in cards.json, the glossary's tooltips with each card's own
+// numbers, and the badge on a card that can't be played.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { KEYWORDS, cardFace, unplayableBadge, type CardDef } from "../../src/ui/cardface";
+import { GLOSSARY, KEYWORDS, cardFace, gameNumbers, toughnessWord, unplayableBadge, type CardDef, type GlossaryId } from "../../src/ui/cardface";
 import { ICONS } from "../../src/ui/icons";
 import { REPO } from "./fixtures";
 
-const CARDS = (JSON.parse(readFileSync(`${REPO}cards.json`, "utf8")) as { cards: CardDef[] }).cards;
+const CARDS_FILE = JSON.parse(readFileSync(`${REPO}cards.json`, "utf8"));
+const CARDS = CARDS_FILE.cards as CardDef[];
+const CONFIG = JSON.parse(readFileSync(`${REPO}config.default.json`, "utf8"));
+const NUMBERS = gameNumbers(CONFIG, CARDS_FILE.deck_rules);
+const card = (id: string) => CARDS.find((c) => c.id === id)!;
+const tip = (id: GlossaryId, c: CardDef, n = NUMBERS) => GLOSSARY[id].long(c, n);
 
 // Hand-written from cards.json: [keyword, display value] in card order.
 const EXPECTED: Record<string, [string, string][]> = {
@@ -89,8 +95,152 @@ describe("card face", () => {
   });
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {
-    for (const k of Object.keys(KEYWORDS)) expect(ICONS, k).toHaveProperty(k);
+    for (const k of KEYWORDS) expect(ICONS, k).toHaveProperty(k);
     for (const k of ["fortification", "armament", "tactical", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
+  });
+});
+
+// Hand-computed from cards.json and config.default.json (zombie HP 100,
+// fence damage 10 HP/s, zombie speed 7.5 m/s): every keyword of every card.
+const TIPS: Record<string, Record<string, string>> = {
+  light_fence: {
+    length: "Up to 400 m of fence, placed corner by corner.",
+    toughness: "Each segment has 300 HP (medium). A zombie claws at 10 HP per second, so a lone zombie needs ~30 s to break through.",
+  },
+  barbed_wire: {
+    length: "Up to 200 m of fence, placed corner by corner.",
+    toughness: "Each segment has 120 HP (low). A zombie claws at 10 HP per second, so a lone zombie needs ~12 s to break through.",
+  },
+  heavy_stockade: {
+    length: "Up to 100 m of fence, placed corner by corner.",
+    toughness: "Each segment has 2,400 HP (very high). A zombie claws at 10 HP per second, so a lone zombie needs ~240 s to break through.",
+  },
+  concrete_barriers: {
+    length: "Up to 300 m of fence, placed corner by corner.",
+    toughness: "Each segment has 1,800 HP (high). A zombie claws at 10 HP per second, so a lone zombie needs ~180 s to break through.",
+  },
+  rifles: {
+    buildings: "Arms 3 buildings: click each one on the map.",
+    range: "Fires at zombies up to 40 m away.",
+    damage: "34 damage per hit. Zombies have 100 HP, so one needs 3 hits.",
+    fire_rate: "2 shots per second: 68 damage per second, about one zombie every 1.5 s.",
+  },
+  hunting_rifles: {
+    buildings: "Arms 2 buildings: click each one on the map.",
+    range: "Fires at zombies up to 55 m away.",
+    damage: "50 damage per hit. Zombies have 100 HP, so one needs 2 hits.",
+    fire_rate: "1 shot per second: 50 damage per second, about one zombie every 2.0 s.",
+  },
+  militia: {
+    buildings: "Arms 4 buildings: click each one on the map.",
+    range: "Fires at zombies up to 25 m away.",
+    damage: "34 damage per hit. Zombies have 100 HP, so one needs 3 hits.",
+    fire_rate: "1 shot per second: 34 damage per second, about one zombie every 3.0 s.",
+  },
+  machine_gun_nest: {
+    buildings: "Arms 1 building: click each one on the map.",
+    range: "Fires at zombies up to 35 m away.",
+    damage: "25 damage per hit. Zombies have 100 HP, so one needs 4 hits.",
+    fire_rate: "8 shots per second: 200 damage per second, about one zombie every 0.5 s.",
+  },
+  mortar: {
+    buildings: "Arms 2 buildings: click each one on the map.",
+    range: "Fires at zombies up to 90 m away.",
+    damage: "60 damage per hit. Zombies have 100 HP, so one needs 2 hits.",
+    fire_rate: "0.5 shots per second: 30 damage per second, about one zombie every 4.0 s.",
+    dead_zone: "Can't fire at zombies closer than 20 m. Cover it with another weapon or a fence.",
+    splash: "Each shell hits every zombie within 8 m of where it lands.",
+  },
+  sniper_nest: {
+    buildings: "Arms 1 building: click each one on the map.",
+    range: "Fires at zombies up to 120 m away.",
+    damage: "100 damage per hit. Zombies have 100 HP, so one needs 1 hit.",
+    fire_rate: "0.67 shots per second: 67 damage per second, about one zombie every 1.5 s.",
+  },
+  grenades: {
+    delay: "Lands 1 s after you pick the point. Zombies run 7.5 m/s, about 8 m in that time: aim where they will be.",
+    area: "Hits everything within 8 m of the point.",
+    damage: "100 damage per hit. Zombies have 100 HP, so one needs 1 hit.",
+  },
+  paratrooper: {
+    delay: "Arrives 10 s after you pick the point.",
+    scatter: "Lands somewhere within 15 m of the point you pick, then fights on.",
+    range: "Fires at zombies up to 30 m away.",
+    fire_rate: "5 shots per second: 170 damage per second, about one zombie every 0.6 s.",
+  },
+  napalm: {
+    delay: "Lands 3 s after you pick the point. Zombies run 7.5 m/s, about 23 m in that time: aim where they will be.",
+    area: "Hits everything within 20 m of the point.",
+    damage: "25 damage per hit. Zombies have 100 HP, so one needs 4 hits.",
+    burn: "The area burns for 12 s, dealing 25 damage every second to anything inside (300 in total).",
+  },
+  airstrike: {
+    delay: "Lands 5 s after you pick the point. Zombies run 7.5 m/s, about 38 m in that time: aim where they will be.",
+    area: "Hits everything within 40 m of the point.",
+    damage: "Kills every zombie it hits.",
+  },
+  armored_convoy: {
+    delay: "Arrives 5 s after you pick the point.",
+    route: "Drives along a route at 5 m/s, firing at zombies in range on the way.",
+    range: "Fires at zombies up to 40 m away.",
+    fire_rate: "8 shots per second: 272 damage per second, about one zombie every 0.4 s.",
+  },
+};
+
+describe("keyword tooltips", () => {
+  for (const c of CARDS)
+    it(`${c.id}: every stat keyword explains itself with the card's numbers`, () => {
+      const f = cardFace(c);
+      expect(Object.fromEntries(f.stats.map(([k]) => [k, tip(k, c)]))).toEqual(TIPS[c.id]);
+    });
+
+  it("cost, phase, kind and rarity explain themselves from the config and deck rules", () => {
+    const rifles = card("rifles");
+    expect(tip("cost", rifles)).toBe(
+      "Costs 3 supply. Winning a wave earns 6 supply, plus 1 for every 150 civilians still alive (the batch grows each wave, up to 800 in wave 8). Unspent supply carries over.",
+    );
+    expect(tip("prep", rifles)).toMatch(/^Play it during prep/);
+    expect(tip("wave", rifles)).toMatch(/can't be played in prep/);
+    for (const k of ["fortification", "armament", "tactical"] as const) expect(tip(k, rifles)).not.toBe("");
+    expect(tip("common", rifles)).toBe("Common: up to 3 copies in a 20-card deck.");
+    expect(tip("uncommon", rifles)).toBe("Uncommon: up to 2 copies in a 20-card deck.");
+    expect(tip("rare", rifles)).toBe("Rare: up to 1 copy in a 20-card deck.");
+    expect(tip("legendary", rifles)).toBe("Legendary: up to 1 copy in a 20-card deck, and at most 2 legendaries per deck.");
+  });
+
+  it("card keywords explain themselves, Surplus with the config's supply", () => {
+    expect(GLOSSARY.consumable.name).toBe("Consumable");
+    expect(GLOSSARY.surplus.name).toBe("Surplus");
+    expect(tip("consumable", card("airstrike"))).toMatch(/^Once played, the card is exiled instead of discarded/);
+    expect(tip("tactical", card("airstrike"))).toMatch(/Then the card goes to the exile\.$/);
+    expect(tip("tactical", card("grenades"))).toMatch(/Then the card goes to the discard pile\.$/);
+    expect(tip("surplus", card("barbed_wire"))).toBe("Discarded unplayed when the next prep opens (not played, not kept), it gives 1 supply.");
+    const richer = gameNumbers({ ...CONFIG, match: { ...CONFIG.match, surplus_supply: 2 } }, CARDS_FILE.deck_rules);
+    expect(tip("surplus", card("barbed_wire"), richer)).toMatch(/it gives 2 supply\.$/);
+  });
+
+  it("toughness words at their boundaries", () => {
+    expect([150, 151, 500, 501, 2000, 2001].map(toughnessWord)).toEqual(["low", "medium", "medium", "high", "high", "very high"]);
+  });
+
+  it("numbers come from the config: zombie HP, fence damage, zombie speed", () => {
+    const tougher = gameNumbers({ ...CONFIG, zombie_hp: 200, zombie_fence_dps: 20, zombie_speed: 5 }, CARDS_FILE.deck_rules);
+    expect(tip("damage", card("mortar"), tougher)).toBe("60 damage per hit. Zombies have 200 HP, so one needs 4 hits.");
+    expect(tip("fire_rate", card("mortar"), tougher)).toBe("0.5 shots per second: 30 damage per second, about one zombie every 8.0 s.");
+    expect(tip("toughness", card("light_fence"), tougher)).toMatch(/claws at 20 HP per second, so a lone zombie needs ~15 s/);
+    expect(tip("delay", card("airstrike"), tougher)).toMatch(/Zombies run 5 m\/s, about 25 m/);
+  });
+
+  it("every glossary id has a name, an icon in the sprite, and short and long texts", () => {
+    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
+    expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
+    for (const id of ids) {
+      const g = GLOSSARY[id];
+      expect(g.name, id).not.toBe("");
+      expect(ICONS, id).toHaveProperty(g.icon);
+      expect(g.short, id).not.toBe("");
+      expect(typeof g.long, id).toBe("function");
+    }
   });
 });
 

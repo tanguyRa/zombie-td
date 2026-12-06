@@ -31,32 +31,30 @@
     <!-- The match overlay (Peek layout): four corner panels over a full-screen
          map, a menu, a debug panel hidden by default, and compact floating
          targeting and inspect panels at the top centre. -->
-    <!-- The overlay's own icons; supply comes from the card sprite (ui/icons.ts). -->
+    <!-- The overlay's own icons; supply and exile come from the card sprite (ui/icons.ts). -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="i-civ" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3" /><path d="M6 21v-3a6 6 0 0 1 12 0v3" /></symbol>
       <symbol id="i-infected" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5" /><path d="M12 9.5V4M9.8 13.3 5 16M14.2 13.3 19 16" /><circle cx="12" cy="4" r="1.6" /><circle cx="5" cy="16" r="1.6" /><circle cx="19" cy="16" r="1.6" /></symbol>
       <symbol id="i-zombie" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3" /><path d="M6 21v-3a6 6 0 0 1 9-5.2M17 12l4 1M17 15.5l4 .5" /></symbol>
       <symbol id="i-deck" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="16" rx="2" /><path d="M4 7v12a2 2 0 0 0 2 2h10" /></symbol>
       <symbol id="i-discard" viewBox="0 0 24 24"><rect x="5" y="6" width="11" height="15" rx="2" transform="rotate(-10 10 13)" /><rect x="9" y="3" width="11" height="15" rx="2" transform="rotate(8 14 10)" /></symbol>
-      <symbol id="i-exile" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M9.5 9.5l5 5M14.5 9.5l-5 5" /></symbol>
       <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 9h13l-3-3M20 15H7l3 3" /></symbol>
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
     </svg>
 
     <div id="c-wave" class="panel corner">
-      <svg id="h-gauge" class="ring" viewBox="0 0 46 46" role="img">
-        <title id="h-gauge-tip"></title>
+      <svg id="h-gauge" class="ring" viewBox="0 0 46 46" role="img" tabindex="0">
         <circle cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-bg" />
         <circle id="h-saved-arc" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-fill" stroke-dasharray="0 100" />
         <circle id="h-line" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-line" stroke-dasharray="1 100" stroke-dashoffset="-14.5" />
         <text id="h-saved" x="23" y="27.5" text-anchor="middle">–</text>
       </svg>
       <div class="wave-text">
-        <b>Wave <span id="h-wave">–</span></b>
+        <b id="h-wave-row" tabindex="0">Wave <span id="h-wave">–</span></b>
         <small><span id="phase" class="phase">Loading</span> <span id="h-time" class="time">0:00</span></small>
-        <small id="h-fatigue-row" title="Civilian stamina: civilians tire as the wave goes on and their speed falls (zombies never tire)">Stamina <span id="h-fatigue">–</span></small>
+        <small id="h-fatigue-row" tabindex="0" data-tip="Civilian stamina: civilians tire as the wave goes on and their speed falls (zombies never tire)">Stamina <span id="h-fatigue">–</span></small>
       </div>
-      <button id="menu" class="icon-btn" title="Menu" aria-label="Menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#i-menu" /></svg></button>
+      <button id="menu" class="icon-btn" data-tip="Menu: retry the wave, restart the match, back to the map" aria-label="Menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#i-menu" /></svg></button>
     </div>
 
     <div id="menu-panel" class="panel float-panel" hidden>
@@ -72,23 +70,23 @@
     </div>
 
     <div id="c-pop" class="panel corner">
-      <span class="cnt civ" title="Civilians alive"><svg class="i"><use href="#i-civ" /></svg><span id="h-civ">–</span></span>
-      <span class="cnt inf" title="Infected: bitten, they turn soon"><svg class="i"><use href="#i-infected" /></svg><span id="h-inf">–</span></span>
-      <span class="cnt zom" title="Zombies on the map"><svg class="i"><use href="#i-zombie" /></svg><span id="h-zom">–</span></span>
+      <span class="cnt civ" tabindex="0" data-tip="Civilians alive: blue on the map. Keep them alive to win the wave."><svg class="i"><use href="#i-civ" /></svg><span id="h-civ">–</span></span>
+      <span class="cnt inf" tabindex="0" data-tip="Infected: bitten civilians, yellow on the map. They turn into zombies soon."><svg class="i"><use href="#i-infected" /></svg><span id="h-inf">–</span></span>
+      <span class="cnt zom" tabindex="0" data-tip="Zombies on the map, in red."><svg class="i"><use href="#i-zombie" /></svg><span id="h-zom">–</span></span>
       <span class="sep"></span>
       <button id="pause">Pause</button>
       <div class="seg" aria-label="Speed"><button id="speed-1">1×</button><button id="speed-2">2×</button><button id="speed-4">4×</button></div>
     </div>
 
     <div id="c-supply" class="panel corner">
-      <span class="res" title="Supply: what cards cost to play. Earned each wave (base income plus civilians saved); unspent supply carries over."><svg class="i"><use href="#i-supply" /></svg><span id="h-supply">–</span></span>
-      <button id="mulligan" title="Once per wave, before playing a card: draw a new hand"><svg class="i"><use href="#i-swap" /></svg><span id="mulligan-label">Mulligan</span></button>
+      <span id="h-supply-row" class="res" tabindex="0"><svg class="i"><use href="#i-supply" /></svg><span id="h-supply">–</span></span>
+      <button id="mulligan"><svg class="i"><use href="#i-swap" /></svg><span id="mulligan-label">Mulligan</span></button>
     </div>
 
     <div id="c-piles">
-      <span class="panel corner mini" title="Deck: cards left to draw"><svg class="i"><use href="#i-deck" /></svg><span id="h-deck">–</span></span>
-      <span class="panel corner mini" title="Discard: shuffled back into the deck when it runs out"><svg class="i"><use href="#i-discard" /></svg><span id="h-discard">–</span></span>
-      <span class="panel corner mini" title="Exiled: Consumable cards played this match, gone from the deck"><svg class="i"><use href="#i-exile" /></svg><span id="h-exile">–</span></span>
+      <span id="h-deck-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#i-deck" /></svg><span id="h-deck">–</span></span>
+      <span id="h-discard-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#i-discard" /></svg><span id="h-discard">–</span></span>
+      <span id="h-exile-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#i-exile" /></svg><span id="h-exile">–</span></span>
       <button id="start" class="fab">Start wave</button>
     </div>
 

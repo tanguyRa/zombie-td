@@ -1,11 +1,13 @@
 // The match overlay's corner panels (wave, phase and time, the saved ring
 // gauge, stamina, counts, supply, deck and discard, the debug readouts) and
 // the match controls (Start wave, Pause, speed, Mulligan, and Retry wave and
-// Restart match in the menu). It only draws the match status it is given and
+// Restart match in the menu), with their tooltips (`data-tip`, tooltip.ts).
+// It only draws the match status it is given and
 // reports the player's clicks through callbacks: main.ts sends the actions.
 
 import type { MatchPhase, MatchStatus, Perf } from "../protocol";
 import { setText } from "./dom";
+import { supplyRule, type GameNumbers } from "./cardface";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -48,7 +50,11 @@ export interface ControlsCallbacks {
 }
 
 export class MatchHud {
-  constructor(cb: ControlsCallbacks) {
+  constructor(
+    cb: ControlsCallbacks,
+    /** The game numbers the supply tooltip explains. */
+    private readonly numbers: GameNumbers,
+  ) {
     $("start").addEventListener("click", cb.start);
     $("pause").addEventListener("click", cb.pause);
     for (const s of [1, 2, 4]) $(`speed-${s}`).addEventListener("click", () => cb.speed(s));
@@ -78,6 +84,9 @@ export class MatchHud {
     $<HTMLButtonElement>("restart").disabled = s.busy || !p;
     setText($("mulligan-label"), `Mulligan (${s.mulliganCost ?? 1} supply)`);
     $<HTMLButtonElement>("mulligan").disabled = s.busy || !s.mulliganAvailable;
+    $("mulligan").dataset.tip =
+      `Mulligan: shuffle your hand back into the deck and draw a new one. Once per wave, before you play a card; costs ${s.mulliganCost ?? 1} supply.` +
+      (s.mulliganAvailable ? "" : " Not available now.");
     setText($("phase"), !p ? "Loading" : s.perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p]);
     $("phase").dataset.phase = p ?? "";
     // The wave's clock: not in prep (the wave has not started).
@@ -87,6 +96,7 @@ export class MatchHud {
   renderHud({ status: s, perf, held }: HudState) {
     const set = (id: string, v: string) => setText($(id), v);
     set("h-wave", `${s.wave}/${s.waves}`);
+    $("h-wave-row").dataset.tip = `Wave ${s.wave} of ${s.waves}. Each wave the play area grows and the outbreak is bigger.`;
     set("h-time", fmtTime(s.phase === "prep" ? 0 : s.wave_tick));
     set("h-civ", s.stats.civilians.toLocaleString());
     set("h-inf", s.stats.infected.toLocaleString());
@@ -96,6 +106,10 @@ export class MatchHud {
     set("h-deck", String(s.deck_count));
     set("h-discard", String(s.discard_count));
     set("h-exile", String(s.exile_count));
+    $("h-supply-row").dataset.tip = `Supply: ${s.supply}, what cards cost to play. ${supplyRule(this.numbers)}`;
+    $("h-deck-row").dataset.tip = `Deck: ${s.deck_count} cards left to draw.`;
+    $("h-discard-row").dataset.tip = `Discard: ${s.discard_count} cards. Shuffled back into the deck when it runs out.`;
+    $("h-exile-row").dataset.tip = `Exiled: ${s.exile_count} cards. Consumable cards played this match, gone from the deck.`;
     set("h-retries", String(s.retries));
     // Saved: civilians now over the wave's starting civilians (in prep: who
     // will start it), against the defeat line.
@@ -110,13 +124,14 @@ export class MatchHud {
     arc.setAttribute("stroke-dasharray", `${Math.min(100, 100 * share)} 100`);
     arc.classList.toggle("low", share < line * 1.5);
     $("h-line").setAttribute("stroke-dashoffset", String(0.5 - 100 * line));
-    set(
-      "h-gauge-tip",
+    const gauge = $("h-gauge");
+    const gaugeTip =
       start > 0
         ? `Civilians alive: ${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}. ` +
-            (s.phase === "prep" ? "The wave is lost below 15% of them (the red mark)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red mark).`)
-        : "",
-    );
+          (s.phase === "prep" ? "The wave is lost below 15% of them (the red mark)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red mark).`)
+        : "";
+    gauge.dataset.tip = gaugeTip;
+    gauge.setAttribute("aria-label", gaugeTip);
     set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);
     if (perf) set("h-sim", `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms`);
   }
