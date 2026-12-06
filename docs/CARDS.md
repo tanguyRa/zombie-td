@@ -2,7 +2,7 @@
 
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
 holds what is implemented today (fences, garrisons, garrison buffs,
-strikes, units, traps, lures). Match rules (deck size, hand, supply,
+strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
 phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
@@ -185,11 +185,11 @@ building's band:
 
 | Card | Rarity | Cost | Unit | Behaviour |
 |---|---|---|---|---|
-| Police patrol | common | 2 | 2 officers, pistols (25 m, 34, 1/s) | **Guard**: stays within 30 m of its point. |
-| Infantry squad | uncommon | 4 | 4 soldiers, rifles (40 m, 34, 2/s) | **Hunt**: goes after the nearest zombie. |
-| Escort team | uncommon | 3 | 3 soldiers, rifles | **Protect**: follows the largest group of fleeing civilians nearby. |
+| Police patrol *(existing)* | common | 2 | 2 officers, pistols (25 m, 34, 1/s) | **Guard**: stays within 30 m of its point. |
+| Infantry squad *(existing)* | uncommon | 4 | 4 soldiers, rifles (40 m, 34, 2/s) | **Hunt**: goes after the nearest zombie. |
+| Escort team *(existing)* | uncommon | 3 | 3 soldiers, rifles | **Protect**: follows the fleeing civilians within 60 m. |
 | River patrol | rare | 4 | Boat, machine gun (35 m, 25, 8/s) | **Guard** a stretch of water. Water maps only. |
-| Armored patrol *(was Armored convoy)* | legendary | 6 | Armored car, heavy machine gun (40 m, 34, 8/s) | Loops a drawn route at 5 m/s. Can't be bitten; zombies can wreck it. |
+| Armored patrol *(existing, was Armored convoy)* | legendary | 6 | Armored car, 1000 HP, heavy machine gun (40 m, 34, 8/s) | Loops a drawn route at 5 m/s. Can't be bitten; zombies can wreck it. |
 
 ### Safe areas (P)
 

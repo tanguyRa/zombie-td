@@ -23,7 +23,8 @@ export type EffectDef =
   | { type: "gate"; gates: number; width_m: number; cell_hp: number }
   | { type: "garrison"; buildings: number; weapon: WeaponDef }
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
-  | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef }
+  | { type: "unit"; delay_s: number; scatter_m?: number; speed_m_s: number; weapon: WeaponDef }
+  | { type: "troop"; units: number; behaviour: "hunt" | "guard" | "protect" | "patrol"; radius_m?: number; scatter_m?: number; speed_m_s: number; hp?: number; weapon: WeaponDef }
   | { type: "spikes"; length_m: number; damage: number; slow_s: number }
   | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number }
   | { type: "lure"; radius_m: number; hp?: number; duration_s?: number }
@@ -49,7 +50,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "units", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -109,7 +110,7 @@ const fmt = (v: number) => v.toLocaleString("en-US");
 const plural = (v: number, one: string, many = `${one}s`) => `${fmt(v)} ${v === 1 ? one : many}`;
 /** A bonus fraction as a percentage ("15%"). */
 const pct = (f = 0) => `${Math.round(f * 100)}%`;
-const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" ? c.effect.weapon : null);
+const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" || c.effect.type === "troop" ? c.effect.weapon : null);
 /** Hits for one zombie at this damage per hit. */
 const hits = (damage: number, n: GameNumbers) => Math.ceil(n.zombieHp / damage);
 
@@ -184,7 +185,13 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "tactical",
     short: "One-off strikes and units during a wave.",
     long: (c) =>
-      `A one-off call for help during a wave: a strike, a soldier, a vehicle or a lure. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+      `A one-off call for help during a wave: a strike, a soldier or a lure. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+  },
+  troop: {
+    name: "Troop",
+    icon: "troop",
+    short: "Soldiers or a vehicle on the map all wave.",
+    long: () => "Play it during prep: it deploys when the wave starts and stays on the map until the wave ends. The card decides what it does; you pick where.",
   },
   lure: {
     name: "Lure",
@@ -240,9 +247,10 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "toughness",
     short: "Hit points of each fence segment.",
     long: (c, n) => {
-      if (c.effect.type === "lure") {
+      if (c.effect.type === "lure" || c.effect.type === "troop") {
+        const [what, verb] = c.effect.type === "lure" ? ["bait", "destroy"] : ["car", "wreck"];
         const hp = c.effect.hp ?? 0;
-        return `The bait has ${fmt(hp)} HP. A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to destroy it.`;
+        return `The ${what} has ${fmt(hp)} HP. A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to ${verb} it.`;
       }
       if (c.effect.type !== "fence" && c.effect.type !== "gate") return "";
       const hp = c.effect.cell_hp;
@@ -266,6 +274,15 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "buildings",
     short: "How many buildings get this weapon.",
     long: (c) => (c.effect.type === "garrison" ? `Arms ${plural(c.effect.buildings, "building")}: click each one on the map.` : ""),
+  },
+  units: {
+    name: "Units",
+    icon: "units",
+    short: "How many soldiers it deploys.",
+    long: (c) =>
+      c.effect.type === "troop"
+        ? `${plural(c.effect.units, "soldier")} land within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick when the wave starts, and stay all wave. Zombies can bite them.`
+        : "",
   },
   range: {
     name: "Range",
@@ -332,6 +349,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       c.effect.type === "strike" ? `Hits everything within ${fmt(c.effect.radius_m)} m of the point.`
       : c.effect.type === "mines" ? `Each mine that bursts hits everyone within ${fmt(c.effect.radius_m)} m of it, people included.`
       : c.effect.type === "garrison_buff" ? `Reaches the garrisons within ${fmt(c.effect.radius_m)} m of its building, more on a big building (it scales with the building's size).`
+      : c.effect.type === "troop" && c.effect.behaviour === "guard" ? `Each stays within ${fmt(c.effect.radius_m ?? 0)} m of the point you pick, going after the zombies that come near.`
+      : c.effect.type === "troop" && c.effect.behaviour === "protect" ? `Each follows the fleeing civilians within ${fmt(c.effect.radius_m ?? 0)} m of it, firing as it goes.`
       : "",
   },
   burn: {
@@ -350,7 +369,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "scatter",
     short: "Lands near, not on, the point.",
     long: (c) =>
-      c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then hunts the nearest zombie at ${fmt(c.effect.speed_m_s ?? 0)} m/s. Zombies can bite it.`
+      c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then hunts the nearest zombie at ${fmt(c.effect.speed_m_s)} m/s. Zombies can bite it.`
       : c.effect.type === "mines" ? `The ${fmt(c.effect.mines)} mines land somewhere within ${fmt(c.effect.scatter_m)} m of the point you pick.`
       : "",
   },
@@ -358,7 +377,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Route",
     icon: "route",
     short: "Moves along a route.",
-    long: (c) => (c.effect.type === "unit" ? `Drives along a route at ${fmt(c.effect.speed_m_s ?? 0)} m/s, firing at zombies in range on the way.` : ""),
+    long: (c) => (c.effect.type === "troop" ? `Loops the route you draw at ${fmt(c.effect.speed_m_s)} m/s from the wave start, firing at zombies in range on the way.` : ""),
   },
   pull: {
     name: "Pull",
@@ -432,7 +451,13 @@ export function cardFace(c: CardDef): CardFace {
       if (e.pulses > 1) s.push(["burn", `${e.pulses * e.interval_s} s`]);
       break;
     case "unit":
-      s.push(["delay", `${e.delay_s} s`], e.follows_path ? ["route", `${e.speed_m_s} m/s`] : ["scatter", `${e.scatter_m ?? 0} m`]);
+      s.push(["delay", `${e.delay_s} s`], ["scatter", `${e.scatter_m ?? 0} m`]);
+      weapon(e.weapon, false);
+      break;
+    case "troop":
+      if (e.behaviour === "patrol") s.push(["route", `${e.speed_m_s} m/s`], ["toughness", String(e.hp ?? 0)]);
+      else s.push(["units", `×${e.units}`]);
+      if (e.behaviour === "guard" || e.behaviour === "protect") s.push(["area", `${e.radius_m ?? 0} m`]);
       weapon(e.weapon, false);
       break;
     case "spikes":

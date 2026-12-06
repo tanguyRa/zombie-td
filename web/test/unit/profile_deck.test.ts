@@ -56,10 +56,10 @@ describe("mirrorValidateDeck = sim-core validate_deck (t3_cards.rs cases)", () =
   });
 
   it("legendaries: 1 copy each, at most 2 per deck", () => {
-    expect(v(withExtra([["airstrike", 1], ["armored_convoy", 1]]))).toEqual([]);
+    expect(v(withExtra([["airstrike", 1], ["armored_patrol", 1]]))).toEqual([]);
     expect(v(withExtra([["airstrike", 2]]))).toEqual([{ error: "too_many_copies", card: "airstrike", rarity: "legendary", copies: 2, max: 1 }]);
     const three: CardsTable = { ...db, cards: [...db.cards, { ...db.cards.find((c) => c.id === "airstrike")!, id: "orbital", name: "Orbital" }] };
-    expect(v(withExtra([["airstrike", 1], ["armored_convoy", 1], ["orbital", 1]]), three)).toEqual([{ error: "too_many_legendaries", count: 3, max: 2 }]);
+    expect(v(withExtra([["airstrike", 1], ["armored_patrol", 1], ["orbital", 1]]), three)).toEqual([{ error: "too_many_legendaries", count: 3, max: 2 }]);
   });
 
   it("every problem is reported, in Rust's order, with Rust's messages", () => {

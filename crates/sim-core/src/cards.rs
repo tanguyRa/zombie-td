@@ -31,8 +31,8 @@ impl std::fmt::Display for Rarity {
     }
 }
 
-/// When a card can be played: fortifications, armaments, buffs, traps,
-/// lures and logistics in prep, tactical cards while the wave runs.
+/// When a card can be played: fortifications, armaments, buffs, troops,
+/// traps, lures and logistics in prep, tactical cards while the wave runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -41,6 +41,8 @@ pub enum CardKind {
     /// A building card that improves the garrisons around it.
     Buff,
     Tactical,
+    /// Soldiers or a vehicle deployed at the wave start, on the map all wave.
+    Troop,
     Trap,
     Lure,
     /// Works the deck and the hand (draws), not the map.
@@ -54,6 +56,7 @@ impl std::fmt::Display for CardKind {
             CardKind::Armament => "armament",
             CardKind::Buff => "buff",
             CardKind::Tactical => "tactical",
+            CardKind::Troop => "troop",
             CardKind::Trap => "trap",
             CardKind::Lure => "lure",
             CardKind::Logistics => "logistics",
@@ -115,8 +118,22 @@ impl WeaponDef {
     }
 }
 
+/// What a troop does all wave (docs/CARDS.md, "Troop"); the card decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behaviour {
+    /// Go after the nearest zombie (paratrooper, infantry squad).
+    Hunt,
+    /// Hunt, but never step farther than the card's radius from its point.
+    Guard,
+    /// Follow the fleeing civilians within the card's radius.
+    Protect,
+    /// A vehicle looping a drawn route.
+    Patrol,
+}
+
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
-/// `garrison`, `unit`, `strike`, `spikes`, `mines`, `lure`, `draw`,
+/// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `lure`, `draw`,
 /// `draw_first`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -133,18 +150,31 @@ pub enum Effect {
     Gate { gates: u32, width_m: f32, cell_hp: f32 },
     /// Garrison up to `buildings` revealed buildings with `weapon`.
     Garrison { buildings: u32, weapon: WeaponDef },
-    /// A unit that starts acting `delay_s` after the play: a soldier landing
-    /// at a point (scattered by up to `scatter_m`) who hunts zombies at
-    /// `speed_m_s` and can be bitten, or a vehicle driving along a polyline
-    /// at `speed_m_s` when `follows_path`. Gone at the end of the wave.
+    /// A soldier landing `delay_s` after the play near a point (scattered
+    /// by up to `scatter_m`), who hunts zombies at `speed_m_s` and can be
+    /// bitten. Gone at the end of the wave.
     Unit {
         delay_s: f32,
         #[serde(default)]
         scatter_m: f32,
-        #[serde(default)]
-        follows_path: bool,
-        #[serde(default)]
         speed_m_s: f32,
+        weapon: WeaponDef,
+    },
+    /// Played in prep, deployed at the wave start, gone at its end:
+    /// `units` soldiers near a point (scattered by up to `scatter_m`) moving
+    /// at `speed_m_s` by `behaviour` (`radius_m`: how far a guard strays
+    /// from its point, how far an escort looks for fleeing civilians), or,
+    /// to patrol, one vehicle with `hp` looping a polyline.
+    Troop {
+        units: u32,
+        behaviour: Behaviour,
+        #[serde(default)]
+        radius_m: f32,
+        #[serde(default)]
+        scatter_m: f32,
+        speed_m_s: f32,
+        #[serde(default)]
+        hp: f32,
         weapon: WeaponDef,
     },
     /// `pulses` pulses of `damage` to every zombie within `radius_m` of a
@@ -192,8 +222,8 @@ impl Effect {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
             Effect::Garrison { .. } | Effect::GarrisonBuff { .. } => TargetKind::Buildings,
-            Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
+            Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
+            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
         }
     }
@@ -204,6 +234,7 @@ impl Effect {
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::GarrisonBuff { .. } => CardKind::Buff,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
+            Effect::Troop { .. } => CardKind::Troop,
             Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
             Effect::Lure { .. } => CardKind::Lure,
@@ -340,8 +371,14 @@ impl CardDb {
                 Effect::Quarantine { length_m, width_m } => *length_m > 0.0 && *width_m > 0.0,
                 Effect::Gate { gates, width_m, cell_hp } => *gates > 0 && *width_m > 0.0 && *cell_hp > 0.0,
                 Effect::Garrison { buildings, weapon } => *buildings > 0 && weapon.fire_rate > 0.0 && weapon.range_m > weapon.min_range_m,
-                Effect::Unit { delay_s, speed_m_s, weapon, scatter_m, .. } => {
-                    *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && *speed_m_s > 0.0
+                Effect::Unit { delay_s, speed_m_s, weapon, scatter_m } => *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && *speed_m_s > 0.0,
+                Effect::Troop { units, behaviour, radius_m, scatter_m, speed_m_s, hp, weapon } => {
+                    let by_behaviour = match behaviour {
+                        Behaviour::Hunt => true,
+                        Behaviour::Guard | Behaviour::Protect => *radius_m > 0.0,
+                        Behaviour::Patrol => *units == 1 && *hp > 0.0,
+                    };
+                    by_behaviour && *units > 0 && *scatter_m >= 0.0 && *speed_m_s > 0.0 && weapon.fire_rate > 0.0
                 }
                 Effect::Strike { delay_s, radius_m, pulses, interval_s, .. } => *delay_s >= 0.0 && *radius_m > 0.0 && *pulses > 0 && *interval_s > 0.0,
                 Effect::Spikes { length_m, slow_s, .. } => *length_m > 0.0 && *slow_s >= 0.0,

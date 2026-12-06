@@ -56,7 +56,7 @@ function cases(): { name: string; deck: string[] }[] {
     { name: "3 uncommons", deck: withExtra([["mortar", 3]]) },
     { name: "1 rare each", deck: withExtra([["sniper_nest", 1], ["napalm", 1]]) },
     { name: "2 rares", deck: withExtra([["sniper_nest", 2]]) },
-    { name: "2 legendaries", deck: withExtra([["airstrike", 1], ["armored_convoy", 1]]) },
+    { name: "2 legendaries", deck: withExtra([["airstrike", 1], ["armored_patrol", 1]]) },
     { name: "2 copies of a legendary", deck: withExtra([["airstrike", 2]]) },
     { name: "every problem", deck: [...withExtra([["airstrike", 2], ["sniper_nest", 2]]), "rifles"] },
     { name: "empty", deck: [] },

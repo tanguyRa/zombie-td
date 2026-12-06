@@ -9,7 +9,7 @@ import type { BuildingChunk } from "./map/chunks";
 // meters (grid origin at a corner).
 
 export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_won";
-export type CardKind = "fortification" | "armament" | "buff" | "tactical" | "trap" | "lure" | "logistics";
+export type CardKind = "fortification" | "armament" | "buff" | "tactical" | "troop" | "trap" | "lure" | "logistics";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
 export type TargetKind = "buildings" | "polyline" | "point" | "points" | "none";

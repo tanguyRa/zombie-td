@@ -106,15 +106,22 @@ fn cards_json_has_the_v1_cards() {
         }
         e => panic!("{e:?}"),
     }
-    assert!(matches!(get("paratrooper").effect, Effect::Unit { delay_s, follows_path: false, .. } if delay_s == 10.0));
+    assert!(matches!(get("paratrooper").effect, Effect::Unit { delay_s, .. } if delay_s == 10.0));
     assert_eq!(get("paratrooper").kind, CardKind::Tactical);
     for id in ["sniper_nest", "napalm", "concrete_barriers"] {
         assert_eq!(get(id).rarity, Rarity::Rare, "{id}");
     }
-    for id in ["airstrike", "armored_convoy"] {
+    for id in ["airstrike", "armored_patrol"] {
         assert_eq!(get(id).rarity, Rarity::Legendary, "{id}");
     }
-    assert!(matches!(get("armored_convoy").effect.target_kind(), TargetKind::Polyline));
+    // Troops: played in prep; the armored patrol replaced the convoy.
+    assert!(db.get("armored_convoy").is_none());
+    assert!(matches!(get("armored_patrol").effect.target_kind(), TargetKind::Polyline));
+    for (id, rarity, cost, units) in [("police_patrol", Rarity::Common, 2, 2), ("infantry_squad", Rarity::Uncommon, 4, 4), ("escort_team", Rarity::Uncommon, 3, 3), ("armored_patrol", Rarity::Legendary, 6, 1)] {
+        let c = get(id);
+        assert_eq!((c.kind, c.rarity, c.cost), (CardKind::Troop, rarity, cost), "{id}");
+        assert!(matches!(c.effect, Effect::Troop { units: u, .. } if u == units), "{id}");
+    }
     // The starter deck: 20 commons and uncommons, legal.
     let s = db.starter_deck(STARTER_DECK).unwrap();
     assert_eq!(s.name, "Civil Defence Issue");
@@ -158,14 +165,14 @@ fn deck_rules_are_enforced_with_clear_errors() {
     assert_eq!(db.validate_deck(&with(&[("sniper_nest", 1), ("napalm", 1)])), Ok(()));
     assert_eq!(db.validate_deck(&with(&[("sniper_nest", 2)])), Err(vec![DeckError::TooManyCopies { card: "sniper_nest".into(), rarity: Rarity::Rare, copies: 2, max: 1 }]));
     // Legendaries: 1 copy each, at most 2 per deck.
-    assert_eq!(db.validate_deck(&with(&[("airstrike", 1), ("armored_convoy", 1)])), Ok(()));
+    assert_eq!(db.validate_deck(&with(&[("airstrike", 1), ("armored_patrol", 1)])), Ok(()));
     assert_eq!(
         db.validate_deck(&with(&[("airstrike", 2)])),
         Err(vec![DeckError::TooManyCopies { card: "airstrike".into(), rarity: Rarity::Legendary, copies: 2, max: 1 }])
     );
     let mut three = db.clone();
     three.cards.push(sim_core::cards::CardDef { id: "orbital".into(), name: "Orbital".into(), ..three.get("airstrike").unwrap().clone() });
-    assert_eq!(three.validate_deck(&with(&[("airstrike", 1), ("armored_convoy", 1), ("orbital", 1)])), Err(vec![DeckError::TooManyLegendaries { count: 3, max: 2 }]));
+    assert_eq!(three.validate_deck(&with(&[("airstrike", 1), ("armored_patrol", 1), ("orbital", 1)])), Err(vec![DeckError::TooManyLegendaries { count: 3, max: 2 }]));
     // Every problem is reported, with readable messages.
     let mut many = with(&[("airstrike", 2), ("sniper_nest", 2)]);
     many.push("rifles".into());
@@ -1178,6 +1185,252 @@ fn a_bitten_paratrooper_turns_into_a_zombie_and_is_never_a_civilian() {
     check(&m);
 }
 
+/// An open cell near the level centre.
+fn open_near_centre(m: &Match) -> [f32; 2] {
+    let [cx, cy] = m.center();
+    let g = &m.sim().grid;
+    g.cell_center((g.cell_of(cx, cy)..).find(|&c| g.kind[c] == WALK).unwrap())
+}
+
+/// An open cell between `lo` and `hi` meters (straight line) from `p`.
+fn open_between(m: &Match, p: [f32; 2], lo: f32, hi: f32) -> [f32; 2] {
+    let g = &m.sim().grid;
+    (0..g.kind.len())
+        .filter(|&c| g.kind[c] == WALK)
+        .map(|c| g.cell_center(c))
+        .find(|q| {
+            let d2 = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+            d2 > lo * lo && d2 < hi * hi
+        })
+        .unwrap()
+}
+
+/// Plays the troop `card` (in prep) at `target`; returns its soldiers' agents.
+fn deploy(m: &mut Match, card: &str, target: Target) -> Vec<usize> {
+    let before = m.sim().towers.len();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(m, card), target }).unwrap();
+    m.sim().towers[before..].iter().map(|t| t.agent as usize).collect()
+}
+
+#[test]
+fn a_troop_is_played_in_prep_and_deploys_at_the_wave_start_for_the_whole_wave() {
+    let mut m = match_with(frozen_cfg(), ids(&[("police_patrol", 20)]), 33);
+    let p = open_near_centre(&m);
+    assert_eq!(m.phase(), Phase::Prep);
+    let supply = m.supply();
+    let agents = deploy(&mut m, "police_patrol", Target::Point(p));
+    assert_eq!(m.supply(), supply - 2);
+    assert_eq!(agents.len(), 2, "2 officers");
+    let spots: Vec<[f32; 2]> = agents.iter().map(|&a| [m.sim().x[a], m.sim().y[a]]).collect();
+    for (k, &a) in agents.iter().enumerate() {
+        assert_eq!(m.sim().state[a], ABSENT, "not on the map in prep");
+        assert!(dist(&m, a, p) <= 5.0 + 1.5, "within the scatter (+ a cell)");
+        assert_eq!(m.sim().grid.kind[m.sim().grid.cell_of(spots[k][0], spots[k][1])], WALK);
+    }
+    // Prep goes on (its ticks count) before the wave starts.
+    for _ in 0..50 {
+        m.step();
+    }
+    assert!(agents.iter().all(|&a| m.sim().state[a] == ABSENT));
+    let z = {
+        let q = open_between(&m, p, 150.0, 200.0);
+        one_frozen_zombie(&mut m, q)
+    };
+    m.step();
+    for (k, &a) in agents.iter().enumerate() {
+        assert_eq!(m.sim().state[a], SOLDIER, "deployed on the first tick");
+        assert!(dist(&m, a, spots[k]) < 1.0, "where it was played");
+    }
+    // Still there late in the wave, then gone with the next prep.
+    for _ in 0..20 * 60 {
+        m.step();
+    }
+    assert!(agents.iter().all(|&a| m.sim().state[a] == SOLDIER));
+    m.debug_sim_mut().force_kill(z);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert!(m.sim().towers.iter().all(|t| !t.is_unit()));
+    assert!(agents.iter().all(|&a| m.sim().state[a] == ABSENT));
+    // A troop can't be called in during a wave.
+    {
+        let q = open_between(&m, p, 150.0, 200.0);
+        one_frozen_zombie(&mut m, q)
+    };
+    let h = hand_index_of(&m, "police_patrol");
+    assert!(matches!(m.apply(Action::PlayCard { hand_index: h, target: Target::Point(p) }), Err(ActionError::CardWrongPhase { .. })));
+}
+
+#[test]
+fn an_infantry_squad_hunts_the_nearest_zombie() {
+    let mut m = match_with(frozen_cfg(), ids(&[("infantry_squad", 20)]), 33);
+    let p = open_near_centre(&m);
+    let agents = deploy(&mut m, "infantry_squad", Target::Point(p));
+    assert_eq!(agents.len(), 4);
+    let far = open_between(&m, p, 55.0, 60.0);
+    one_frozen_zombie(&mut m, far);
+    m.step();
+    assert!(agents.iter().all(|&a| dist(&m, a, far) > 40.0), "deployed out of range");
+    for _ in 0..20 * 40 {
+        m.step();
+        if m.phase() != Phase::Running {
+            break;
+        }
+    }
+    assert_eq!(m.phase(), Phase::WaveWon, "the squad walked up and shot the zombie");
+    assert!(agents.iter().any(|&a| dist(&m, a, far) <= 40.0 + 1.0));
+}
+
+#[test]
+fn a_police_patrol_never_strays_more_than_its_radius_from_its_point() {
+    let mut m = match_with(frozen_cfg(), ids(&[("police_patrol", 20)]), 33);
+    let p = open_near_centre(&m);
+    let agents = deploy(&mut m, "police_patrol", Target::Point(p));
+    // Out of reach: 30 m of guard radius + 25 m of pistol range is less.
+    let far = open_between(&m, p, 65.0, 70.0);
+    let z = one_frozen_zombie(&mut m, far);
+    m.step();
+    let start: Vec<f32> = agents.iter().map(|&a| dist(&m, a, far)).collect();
+    for _ in 0..20 * 40 {
+        m.step();
+        for &a in &agents {
+            assert!(dist(&m, a, p) <= 30.0 + 1.5, "strayed {} m", dist(&m, a, p));
+        }
+    }
+    assert!(agents.iter().zip(&start).any(|(&a, &d0)| dist(&m, a, far) < d0 - 5.0), "walked toward the zombie");
+    assert_eq!((m.phase(), m.sim().state[z]), (Phase::Running, ZOMBIE), "out of the guards' reach");
+}
+
+#[test]
+fn an_escort_team_follows_the_fleeing_civilians_nearby() {
+    let mut cfg = frozen_cfg();
+    let mut m = match_with(cfg.clone(), ids(&[("escort_team", 20)]), 33);
+    let p = open_near_centre(&m);
+    let agents = deploy(&mut m, "escort_team", Target::Point(p));
+    // Far from the only zombie, every civilian is asleep: the escort holds.
+    {
+        let q = open_between(&m, p, 150.0, 200.0);
+        one_frozen_zombie(&mut m, q)
+    };
+    m.step();
+    let spots: Vec<[f32; 2]> = agents.iter().map(|&a| [m.sim().x[a], m.sim().y[a]]).collect();
+    for _ in 0..40 {
+        m.step();
+    }
+    for (k, &a) in agents.iter().enumerate() {
+        assert!(dist(&m, a, spots[k]) < 0.5, "no one to escort: holds");
+    }
+    // Same match with every civilian awake: the escort heads for the middle
+    // of those within 60 m.
+    cfg.wake_radius_m = 1000.0;
+    let mut m = match_with(cfg, ids(&[("escort_team", 20)]), 33);
+    let agents = deploy(&mut m, "escort_team", Target::Point(p));
+    {
+        let q = open_between(&m, p, 150.0, 200.0);
+        one_frozen_zombie(&mut m, q)
+    };
+    m.step();
+    let a = agents[0];
+    let centre = |m: &Match| {
+        let s = m.sim();
+        let near: Vec<usize> = (0..s.n).filter(|&j| s.state[j] == sim_core::sim::CIVILIAN && dist(m, a, [s.x[j], s.y[j]]) <= 60.0).collect();
+        let k = near.len() as f32;
+        [near.iter().map(|&j| s.x[j]).sum::<f32>() / k, near.iter().map(|&j| s.y[j]).sum::<f32>() / k]
+    };
+    let c0 = centre(&m);
+    let d0 = dist(&m, a, c0);
+    assert!(d0 > 8.0, "not already among them: {d0}");
+    for _ in 0..40 {
+        m.step();
+    }
+    // 2 s at 4 m/s, toward where they were (they flee meanwhile).
+    let d1 = dist(&m, a, c0);
+    assert!(d1 < d0 - 5.0, "went for the fleeing civilians: {d0} -> {d1}");
+}
+
+#[test]
+fn a_bitten_troop_soldier_turns_and_is_never_a_civilian() {
+    let mut cfg = frozen_cfg();
+    cfg.bite_radius_m = 0.8;
+    cfg.zombie_hp = 10_000; // survives the shots
+    let delay = cfg.infection_delay_ticks as usize;
+    let mut m = match_with(cfg, ids(&[("infantry_squad", 20)]), 33);
+    let p = open_near_centre(&m);
+    let agents = deploy(&mut m, "infantry_squad", Target::Point(p));
+    let a = agents[0];
+    let z = one_frozen_zombie(&mut m, p);
+    let civilians = m.sim().stats.civilians;
+    {
+        let sim = m.debug_sim_mut();
+        sim.x[z] = sim.x[a] + 0.3;
+        sim.y[z] = sim.y[a];
+    }
+    m.step();
+    m.step();
+    assert_eq!(m.sim().state[a], INFECTED, "bitten");
+    for _ in 0..delay {
+        m.step();
+    }
+    assert_eq!(m.sim().state[a], ZOMBIE, "turned");
+    assert_eq!(m.sim().stats.civilians, civilians, "soldiers are not civilians");
+}
+
+#[test]
+fn an_armored_patrol_loops_its_route_from_the_wave_start() {
+    let mut m = match_with(frozen_cfg(), ids(&[("armored_patrol", 20)]), 35);
+    let [cx, cy] = m.center();
+    let h = hand_index_of(&m, "armored_patrol");
+    assert_eq!(
+        m.apply(Action::PlayCard { hand_index: h, target: Target::Point([cx, cy]) }),
+        Err(ActionError::WrongTarget { card: "armored_patrol".into(), expected: TargetKind::Polyline })
+    );
+    let route = vec![[cx - 45.0, cy + 30.0], [cx - 45.0, cy - 30.0]];
+    m.apply(Action::PlayCard { hand_index: h, target: Target::Polyline(route.clone()) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    let car = &m.sim().towers[k];
+    assert_eq!((car.agent, car.hp, car.max_hp), (sim_core::sim::NONE, 1000.0, 1000.0), "a vehicle: no agent to bite");
+    for _ in 0..30 {
+        m.step(); // prep: it waits
+    }
+    assert_eq!((m.sim().towers[k].x, m.sim().towers[k].y), (route[0][0], route[0][1]));
+    one_frozen_zombie(&mut m, [cx + 100.0, cy]);
+    let y = |m: &Match| m.sim().towers[k].y;
+    // 5 m/s: 60 m out in 12 s, 60 m back in 12 s, then out again.
+    for _ in 0..40 {
+        m.step();
+    }
+    assert!((route[0][1] - y(&m) - 10.0).abs() < 0.1, "10 m after 2 s: {}", route[0][1] - y(&m));
+    for _ in 0..200 + 240 + 40 {
+        m.step();
+    }
+    assert!((route[0][1] - y(&m) - 10.0).abs() < 0.5, "back past its start and out again: {}", route[0][1] - y(&m));
+}
+
+#[test]
+fn zombies_clawing_at_an_armored_patrol_wreck_it_at_zero_hp() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 10_000; // survives the machine gun
+    let mut m = match_with(cfg, ids(&[("armored_patrol", 20)]), 35);
+    let s = open_near_centre(&m);
+    let route = vec![s, [s[0], s[1] - 60.0]];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(route.clone()) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    // A zombie at the car's start, within reach: it claws at 10 HP/s.
+    one_frozen_zombie(&mut m, s);
+    m.debug_sim_mut().towers[k].hp = 2.0;
+    for _ in 0..4 {
+        m.step();
+    }
+    let car = m.sim().towers[k].clone();
+    assert_eq!(car.hp, 0.0, "wrecked at 0 HP");
+    assert!(car.overrun());
+    for _ in 0..100 {
+        m.step();
+    }
+    let after = &m.sim().towers[k];
+    assert_eq!((after.x, after.y, after.shots), (car.x, car.y, car.shots), "a wreck neither moves nor fires");
+}
+
 #[test]
 fn strikes_hit_an_area_after_their_delay() {
     let mut m = match_with(frozen_cfg(), ids(&[("grenades", 10), ("napalm", 10)]), 34);
@@ -1221,8 +1474,8 @@ fn strikes_hit_an_area_after_their_delay() {
 }
 
 #[test]
-fn airstrike_and_convoy() {
-    let mut m = match_with(frozen_cfg(), ids(&[("airstrike", 10), ("armored_convoy", 10)]), 35);
+fn airstrike_kills_everything_in_its_area_after_five_seconds() {
+    let mut m = match_with(frozen_cfg(), ids(&[("airstrike", 20)]), 35);
     let [cx, cy] = m.center();
     let z = one_frozen_zombie(&mut m, [cx + 30.0, cy]);
     let other = {
@@ -1231,31 +1484,14 @@ fn airstrike_and_convoy() {
         sim.force_zombie(i, cx - 45.0, cy - 100.0);
         i
     };
-    // Convoy: drives the route at 5 m/s once its 5 s delay is over.
-    let c = hand_index_of(&m, "armored_convoy");
-    assert_eq!(m.apply(Action::PlayCard { hand_index: c, target: Target::Point([cx, cy]) }), Err(ActionError::WrongTarget { card: "armored_convoy".into(), expected: TargetKind::Polyline }));
-    let route = vec![[cx - 45.0, cy + 60.0], [cx - 45.0, cy - 60.0]];
-    m.apply(Action::PlayCard { hand_index: c, target: Target::Polyline(route.clone()) }).unwrap();
-    let k = m.sim().towers.len() - 1;
-    for _ in 0..100 {
-        m.step();
-    }
-    assert_eq!((m.sim().towers[k].x, m.sim().towers[k].y), (route[0][0], route[0][1]));
-    for _ in 0..40 {
-        m.step();
-    }
-    let y = m.sim().towers[k].y;
-    assert!((route[0][1] - y - 10.0).abs() < 1e-3, "10 m after 2 s: {}", route[0][1] - y);
-    // Airstrike: everything within 40 m dies after 5 s.
-    let a = hand_index_of(&m, "airstrike");
-    m.apply(Action::PlayCard { hand_index: a, target: Target::Point([cx, cy]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx, cy]) }).unwrap();
     for _ in 0..100 {
         m.step();
     }
     assert_eq!(m.sim().state[z], ZOMBIE);
     m.step();
     assert_eq!(m.sim().state[z], sim_core::sim::DEAD);
-    let _ = other;
+    assert_eq!(m.sim().state[other], ZOMBIE, "outside 40 m");
 }
 
 // ------------------------------------------------------------------ upkeep

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
+use crate::cards::{Behaviour, CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
@@ -81,7 +81,7 @@ impl std::fmt::Display for Phase {
 pub enum Target {
     /// Building indices (armaments: up to the card's count, distinct).
     Buildings(Vec<u32>),
-    /// A polyline (fences, convoy routes).
+    /// A polyline (fences, patrol routes).
     Polyline(Vec<[f32; 2]>),
     /// A point (paratroopers, strikes).
     Point([f32; 2]),
@@ -1331,25 +1331,48 @@ impl Match {
                 self.check_buildings(&def.id, bs, 1)?;
                 structure = Some(StructureKind::Buff { building: bs[0] });
             }
-            (Effect::Unit { delay_s, scatter_m, follows_path, speed_m_s, weapon }, t) => {
-                let pts: Vec<[f32; 2]> = match t {
-                    Target::Point(p) => vec![*p],
-                    Target::Polyline(p) if *follows_path && !p.is_empty() => p.clone(),
-                    _ => return Err(ActionError::WrongTarget { card: def.id.clone(), expected }),
-                };
+            (Effect::Unit { delay_s, scatter_m, speed_m_s, weapon }, Target::Point(p)) => {
+                if !self.point_revealed(p[0], p[1]) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                let [x, y] = if *scatter_m > 0.0 { self.scatter(*p, *scatter_m)? } else { *p };
+                let sim = &mut self.state.sim;
+                let from = sim.tick + self.cfg.ticks(*delay_s);
+                let mut unit = Tower::unit(x, y, weapon.weapon(&self.cfg), from, Vec::new(), speed_m_s * self.cfg.dt());
+                // A soldier on foot: an agent.
+                unit.agent = sim.add_soldier(x, y).ok_or_else(|| ActionError::Placement { reason: "no room for another soldier".into() })?;
+                sim.towers.push(unit);
+            }
+            // Played in prep, so `active_from` 0: they deploy on the wave's
+            // first tick (`start_wave` resets the tick) and go at its end.
+            (Effect::Troop { behaviour: Behaviour::Patrol, speed_m_s, hp, weapon, .. }, Target::Polyline(pts)) if !pts.is_empty() => {
                 if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
                     return Err(ActionError::OutsideRevealed);
                 }
-                let [x, y] = if !*follows_path && *scatter_m > 0.0 { self.scatter(pts[0], *scatter_m)? } else { pts[0] };
-                let sim = &mut self.state.sim;
-                let from = sim.tick + self.cfg.ticks(*delay_s);
-                let speed = speed_m_s * self.cfg.dt();
-                let mut unit = Tower::unit(x, y, weapon.weapon(&self.cfg), from, pts[1..].to_vec(), speed);
-                // A unit dropped at a point is a soldier on foot: an agent.
-                if !*follows_path {
-                    unit.agent = sim.add_soldier(x, y).ok_or_else(|| ActionError::Placement { reason: "no room for another soldier".into() })?;
+                // The route back to its first point closes the loop.
+                let mut path = pts[1..].to_vec();
+                path.push(pts[0]);
+                let mut car = Tower::unit(pts[0][0], pts[0][1], weapon.weapon(&self.cfg), 0, path, speed_m_s * self.cfg.dt());
+                (car.behaviour, car.hp, car.max_hp) = (Behaviour::Patrol, *hp, *hp);
+                self.state.sim.towers.push(car);
+            }
+            (Effect::Troop { units, behaviour, radius_m, scatter_m, speed_m_s, weapon, .. }, Target::Point(p)) if *behaviour != Behaviour::Patrol => {
+                if !self.point_revealed(p[0], p[1]) {
+                    return Err(ActionError::OutsideRevealed);
                 }
-                sim.towers.push(unit);
+                if self.state.sim.n + *units as usize > self.state.sim.x.len() {
+                    return Err(ActionError::Placement { reason: "no room for more soldiers".into() });
+                }
+                let spots = (0..*units).map(|_| self.scatter(*p, *scatter_m)).collect::<Result<Vec<_>, _>>()?;
+                let sim = &mut self.state.sim;
+                for [x, y] in spots {
+                    let mut unit = Tower::unit(x, y, weapon.weapon(&self.cfg), 0, Vec::new(), speed_m_s * self.cfg.dt());
+                    (unit.behaviour, unit.home, unit.radius_m) = (*behaviour, *p, *radius_m);
+                    unit.agent = sim.add_soldier(x, y).expect("room checked");
+                    // `start_wave` puts every agent back at its spawn spot.
+                    (sim.spawn_x[unit.agent as usize], sim.spawn_y[unit.agent as usize]) = (x, y);
+                    sim.towers.push(unit);
+                }
             }
             (Effect::Strike { delay_s, radius_m, damage, pulses, interval_s }, Target::Point([x, y])) => {
                 if !self.point_revealed(*x, *y) {
@@ -2381,6 +2404,13 @@ impl Match {
             if t.agent != NONE {
                 eat(&t.agent.to_le_bytes());
             }
+            // Troops only (paratroopers and garrisons hunt), likewise.
+            if t.behaviour != Behaviour::Hunt {
+                eat(&[t.behaviour as u8]);
+                for v in [t.home[0], t.home[1], t.radius_m] {
+                    eat(&v.to_bits().to_le_bytes());
+                }
+            }
             eat(&t.hp.to_bits().to_le_bytes());
             eat(&t.max_hp.to_bits().to_le_bytes());
             eat(&t.crew.to_le_bytes());
@@ -2611,6 +2641,7 @@ mod tests {
             ("building max hp", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().max_hp += 1.0),
             ("crew", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().crew += 1),
             ("doors", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().doors.push(7)),
+            ("troop behaviour", |m| m.state.sim.towers[0].behaviour = Behaviour::Guard),
         ];
         for (name, edit) in edits {
             let mut m = running();

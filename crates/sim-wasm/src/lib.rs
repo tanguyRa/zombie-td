@@ -698,12 +698,23 @@ impl WasmMatch {
     pub fn mines(&self) -> Vec<f32> {
         self.m.sim().mines.iter().flat_map(|m| [m.x, m.y]).collect()
     }
-    /// Shooters as [building, or -1 for a vehicle, -2 for a soldier, x, y,
-    /// range_m, kills, hp, max_hp] groups (hp: a garrison's building HP; 0
-    /// and 0 for units). A soldier is drawn as its agent.
+    /// Shooters as [building, or -1 for a unit drawn as a marker, -2 for a
+    /// soldier drawn as its agent, x, y, range_m, kills, hp, max_hp] groups
+    /// (hp: a garrison's building HP or a patrol vehicle's; 0 and 0 for
+    /// soldiers). A soldier not on the map yet (a troop in prep, a
+    /// paratrooper before landing) is a marker at its spot.
     pub fn towers(&self) -> Vec<f32> {
-        let b = |t: &sim_core::sim::Tower| if t.agent != sim_core::sim::NONE { -2.0 } else if t.is_unit() { -1.0 } else { t.building as f32 };
-        self.m.sim().towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32, t.hp, t.max_hp]).collect()
+        let sim = self.m.sim();
+        let b = |t: &sim_core::sim::Tower| {
+            if t.agent != sim_core::sim::NONE && sim.state[t.agent as usize] != sim_core::sim::ABSENT {
+                -2.0
+            } else if t.is_unit() {
+                -1.0
+            } else {
+                t.building as f32
+            }
+        };
+        sim.towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32, t.hp, t.max_hp]).collect()
     }
 
     /// Active lures (bait, car alarms) as [x, y, radius_m] triples.

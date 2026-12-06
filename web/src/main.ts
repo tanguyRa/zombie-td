@@ -200,7 +200,7 @@ interface Selection {
   picked: number[]; // buildings
   /** Checkpoint: the gate points clicked so far. */
   gates: number[][];
-  /** Convoy route: the polyline being dragged. Fence: the corners clicked
+  /** Patrol route: the polyline being dragged. Fence: the corners clicked
    *  so far (the outline closes back to the first corner from 3 corners). */
   draft: number[][] | null;
   /** Placed length of what is drawn now (for a fence: the corners plus the
@@ -788,7 +788,7 @@ function removeFenceCorner(s: Selection) {
   void measureFence(s);
 }
 
-// Line drag for polyline cards (fortifications, convoy routes): map panning
+// Line drag for polyline cards (fortifications, patrol routes): map panning
 // is disabled while such a card is selected.
 let lastLengthQuery = 0;
 let trailingMeasure = 0;
@@ -899,7 +899,7 @@ function selectCard(i: number) {
   inspected = null;
   updateInspect();
   sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
-  // Convoy routes are dragged (no panning meanwhile); fence corners are
+  // Patrol routes are dragged (no panning meanwhile); fence corners are
   // clicks, so a drag still pans the map.
   if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
   else map.dragPan.enable();
@@ -1264,7 +1264,7 @@ function placementData() {
         hp.set(towers[i], [towers[i + 5], towers[i + 6]]);
         // An overrun garrison no longer fires: no range circle.
         if (towers[i + 5] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
-      } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers (-2) are agents
+      } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers on the map (-2) are agents
     }
     pdCache.t = towers;
     pdCache.s = structures;
@@ -1656,6 +1656,7 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
   armament: [0xa9, 0xbb, 0x5c],
   buff: [0x3f, 0xb8, 0xb0],
   tactical: [0xea, 0x6a, 0x43],
+  troop: [0x28, 0xc8, 0x6e],
   trap: [0xc9, 0xa0, 0x4a],
   lure: [0xe0, 0xb2, 0x3c],
   logistics: [0xb0, 0x8c, 0xd8],

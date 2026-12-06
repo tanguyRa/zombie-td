@@ -198,6 +198,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 .hcard.armament { --kc: #a9bb5c; }
 .hcard.buff { --kc: #3fb8b0; }
 .hcard.tactical { --kc: #ea6a43; }
+.hcard.troop { --kc: #28c86e; }
 .hcard.trap { --kc: #c9a04a; }
 .hcard.lure { --kc: #e0b23c; }
 .hcard.logistics { --kc: #b08cd8; }

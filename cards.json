@@ -120,10 +120,10 @@
       "effect": { "type": "strike", "delay_s": 5.0, "radius_m": 40.0, "damage": 1000, "pulses": 1, "interval_s": 1.0 }
     },
     {
-      "id": "armored_convoy", "name": "Armored convoy", "rarity": "legendary", "kind": "tactical", "cost": 6,
-      "text": "During a wave: an armored car with a heavy machine gun drives along a route after 5 s.",
-      "line": "Drives a route, firing as it goes.",
-      "effect": { "type": "unit", "delay_s": 5.0, "scatter_m": 0.0, "follows_path": true, "speed_m_s": 5.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 8.0 } }
+      "id": "armored_patrol", "name": "Armored patrol", "rarity": "legendary", "kind": "troop", "cost": 6,
+      "text": "From the wave start: an armored car with a heavy machine gun loops a route all wave. Can't be bitten; zombies can wreck it.",
+      "line": "Loops its route all wave. Zombies can wreck it.",
+      "effect": { "type": "troop", "units": 1, "behaviour": "patrol", "speed_m_s": 5.0, "hp": 1000.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 8.0 } }
     },
     {
       "id": "bait", "name": "Bait", "rarity": "common", "kind": "lure", "cost": 1,
@@ -155,6 +155,24 @@
       "id": "ammo_depot", "name": "Ammo depot", "rarity": "uncommon", "kind": "buff", "cost": 2,
       "text": "On a building: garrisons within 60 m get +25% fire rate.",
       "effect": { "type": "garrison_buff", "radius_m": 60.0, "fire_rate_bonus": 0.25 }
+    },
+    {
+      "id": "police_patrol", "name": "Police patrol", "rarity": "common", "kind": "troop", "cost": 2,
+      "text": "From the wave start: 2 officers with pistols guard a point all wave, never straying more than 30 m from it. Can be bitten.",
+      "line": "Guards its point all wave.",
+      "effect": { "type": "troop", "units": 2, "behaviour": "guard", "radius_m": 30.0, "scatter_m": 5.0, "speed_m_s": 4.0, "weapon": { "range_m": 25.0, "damage": 34, "fire_rate": 1.0 } }
+    },
+    {
+      "id": "infantry_squad", "name": "Infantry squad", "rarity": "uncommon", "kind": "troop", "cost": 4,
+      "text": "From the wave start: 4 soldiers with rifles hunt the nearest zombie all wave. Can be bitten.",
+      "line": "Hunts the nearest zombie all wave.",
+      "effect": { "type": "troop", "units": 4, "behaviour": "hunt", "scatter_m": 5.0, "speed_m_s": 4.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 2.0 } }
+    },
+    {
+      "id": "escort_team", "name": "Escort team", "rarity": "uncommon", "kind": "troop", "cost": 3,
+      "text": "From the wave start: 3 soldiers with rifles follow the fleeing civilians within 60 m all wave. Can be bitten.",
+      "line": "Follows the fleeing civilians nearby all wave.",
+      "effect": { "type": "troop", "units": 3, "behaviour": "protect", "radius_m": 60.0, "scatter_m": 5.0, "speed_m_s": 4.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 2.0 } }
     }
   ]
 }

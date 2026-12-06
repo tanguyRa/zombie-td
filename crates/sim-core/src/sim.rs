@@ -1,6 +1,7 @@
 //! The simulation: struct-of-arrays agents, spatial hash, flow fields, rules,
 //! towers and fences, advanced by a fixed-order tick.
 
+use crate::cards::Behaviour;
 use crate::config::Config;
 use crate::field::{self, Dial, FieldGrid, Mode, DIR_UNIT, INF};
 use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WATER};
@@ -128,9 +129,9 @@ pub struct Weapon {
 }
 
 /// A shooter: a garrisoned building, or a unit (`building == NO_BUILDING`)
-/// such as a paratrooper or a convoy vehicle. A soldier unit is also an
-/// agent (`agent`): it moves and can be bitten as one, and shoots from
-/// where it stands while it is a `SOLDIER`.
+/// such as a paratrooper, a troop's soldier or a patrol vehicle. A soldier
+/// unit is also an agent (`agent`): it moves by its `behaviour` and can be
+/// bitten as one, and shoots from where it stands while it is a `SOLDIER`.
 #[derive(Clone, Debug)]
 pub struct Tower {
     pub building: u32,
@@ -142,15 +143,22 @@ pub struct Tower {
     pub weapon: Weapon,
     /// Sim tick from which it acts (a paratrooper landing). 0: at once.
     pub active_from: u32,
-    /// Waypoints still ahead, sim coordinates (a convoy). Empty: static.
+    /// Waypoints still ahead, sim coordinates (a patrol vehicle, which
+    /// moves each one reached to the back: it loops). Empty: static.
     pub path: Vec<[f32; 2]>,
     /// Meters per tick along `path`, or a soldier's speed.
     pub speed_m_tick: f32,
     /// The soldier's agent slot. `NONE`: not a person (garrison, vehicle).
     pub agent: u32,
+    /// How a soldier moves (`Hunt` for everything else).
+    pub behaviour: Behaviour,
+    /// A guard's point and how far it strays from it; an escort's radius.
+    pub home: [f32; 2],
+    pub radius_m: f32,
     /// A match garrison's building HP: zombies at its doors break it down,
-    /// and at 0 the building is overrun (`Tower::overrun`). `max_hp` 0: the
-    /// tower can't be attacked (units, single-wave towers).
+    /// and at 0 the building is overrun (`Tower::overrun`); a patrol
+    /// vehicle's HP, wrecked at 0 (also `overrun`). `max_hp` 0: the tower
+    /// can't be attacked (soldiers, single-wave towers).
     pub hp: f32,
     pub max_hp: f32,
     /// People inside (the garrison's crew); 0 once overrun.
@@ -220,16 +228,16 @@ impl Lure {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
     }
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
     }
-    /// Its building was overrun: the card's effect has ended.
+    /// Its building was overrun (or the vehicle wrecked): the card's effect has ended.
     pub fn overrun(&self) -> bool {
         self.max_hp > 0.0 && self.hp <= 0.0
     }
@@ -1688,10 +1696,14 @@ impl Sim {
         self.stats.dormant = if running { dormant } else { 0 };
     }
 
-    /// Soldiers land at their unit's `active_from`, then hunt: they walk
-    /// down the threat field toward the nearest zombie (by path) and stop
-    /// once one is within their weapon's range. Beyond the threat field's
-    /// exact part (`threat_limit`) they hold their ground.
+    /// Soldiers land at their unit's `active_from`, then move by their
+    /// `behaviour`. Hunters walk down the threat field toward the nearest
+    /// zombie (by path) and stop once one is within their weapon's range;
+    /// beyond the threat field's exact part (`threat_limit`) they hold their
+    /// ground. Guards hunt too, but hold rather than step onto a cell
+    /// farther than their radius from their point. Escorts head for the
+    /// middle of the fleeing (awake) civilians within their radius, and
+    /// hold when there are none.
     fn update_soldiers(&mut self) {
         let keep = self.cfg.velocity_keep;
         let blend = 1.0 - keep;
@@ -1709,18 +1721,67 @@ impl Sim {
             if self.state[i] != SOLDIER {
                 continue;
             }
-            let (speed, range) = (tw.speed_m_tick / self.cfg.dt(), tw.weapon.range_m);
+            let (step, range, behaviour, [hx, hy], r) = (tw.speed_m_tick, tw.weapon.range_m, tw.behaviour, tw.home, tw.radius_m);
+            let speed = step / self.cfg.dt();
             self.step_mul[i] = 1;
-            let c = self.grid.cell_of(self.x[i], self.y[i]);
-            let in_range = self.nearest_of_state(self.x[i], self.y[i], range, ZOMBIE, usize::MAX).is_some();
-            let (dx, dy) = match field::downhill_masked(self.grid.step_flee[c], &self.threat, c, &off) {
-                Some(d) if !in_range && self.threat[c] <= limit => (DIR_UNIT[d][0] * speed, DIR_UNIT[d][1] * speed),
-                _ => (0.0, 0.0),
+            let (x, y) = (self.x[i], self.y[i]);
+            let c = self.grid.cell_of(x, y);
+            let (dx, dy) = if behaviour == Behaviour::Protect {
+                match self.fleeing_centre(x, y, r) {
+                    Some((mx, my)) => {
+                        let d = ((mx - x) * (mx - x) + (my - y) * (my - y)).sqrt();
+                        if d > step {
+                            ((mx - x) * speed / d, (my - y) * speed / d)
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    }
+                    None => (0.0, 0.0),
+                }
+            } else {
+                let in_range = self.nearest_of_state(x, y, range, ZOMBIE, usize::MAX).is_some();
+                match field::downhill_masked(self.grid.step_flee[c], &self.threat, c, &off) {
+                    Some(d) if !in_range && self.threat[c] <= limit => {
+                        let [nx, ny] = self.grid.cell_center((c as isize + off[d]) as usize);
+                        if behaviour == Behaviour::Guard && (nx - hx) * (nx - hx) + (ny - hy) * (ny - hy) > r * r {
+                            (0.0, 0.0)
+                        } else {
+                            (DIR_UNIT[d][0] * speed, DIR_UNIT[d][1] * speed)
+                        }
+                    }
+                    _ => (0.0, 0.0),
+                }
             };
             let (vx, vy) = clamp_speed(keep * self.vx[i] + blend * dx, keep * self.vy[i] + blend * dy, speed);
             self.vx[i] = vx;
             self.vy[i] = vy;
         }
+    }
+
+    /// The mean position (hash-time) of the awake civilians within `r` of
+    /// (x, y), in bucket order; None if there are none.
+    fn fleeing_centre(&self, x: f32, y: f32, r: f32) -> Option<(f32, f32)> {
+        let wake = self.wake_threshold();
+        let bm = self.bucket_m;
+        let bx0 = (((x - r) / bm).max(0.0)) as usize;
+        let by0 = (((y - r) / bm).max(0.0)) as usize;
+        let bx1 = (((x + r) / bm) as usize).min(self.hash_w - 1);
+        let by1 = (((y + r) / bm) as usize).min(self.hash_h - 1);
+        let (mut sx, mut sy, mut n) = (0.0f32, 0.0f32, 0u32);
+        for by in by0..=by1 {
+            for bx in bx0..=bx1 {
+                let b = by * self.hash_w + bx;
+                for k in self.bucket_start[b] as usize..self.bucket_civ_end[b] as usize {
+                    let (px, py) = (self.hx[k], self.hy[k]);
+                    let j = self.agent_ids[k] as usize;
+                    if self.state[j] != CIVILIAN || (px - x) * (px - x) + (py - y) * (py - y) > r * r || self.threat[self.grid.cell_of(px, py)] > wake {
+                        continue;
+                    }
+                    (sx, sy, n) = (sx + px, sy + py, n + 1);
+                }
+            }
+        }
+        (n > 0).then(|| (sx / n as f32, sy / n as f32))
     }
 
     fn update_zombies(&mut self) {
@@ -1732,6 +1793,8 @@ impl Sim {
         let dt = self.cfg.dt();
         let tick = self.tick;
         let reach2 = self.cfg.lure_reach_m * self.cfg.lure_reach_m;
+        // Patrol vehicles on the road (only units have HP).
+        let cars: Vec<usize> = (0..self.towers.len()).filter(|&t| self.towers[t].is_unit() && self.towers[t].attackable() && tick >= self.towers[t].active_from).collect();
         for i in 0..self.n {
             if self.state[i] != ZOMBIE {
                 continue;
@@ -1784,6 +1847,29 @@ impl Sim {
                 if reachable && d2 > 0.0 {
                     let inv = speed / d2.sqrt();
                     desired = Some(((self.x[j] - x) * inv, (self.y[j] - y) * inv));
+                }
+            }
+            // Otherwise a vehicle it sees (within the seek radius, open
+            // ground between) draws it like prey; within reach it stops and
+            // claws at it, wrecking it at 0 HP.
+            if desired.is_none() {
+                let mut best: Option<(usize, f32)> = None;
+                for &t in &cars {
+                    let tw = &self.towers[t];
+                    let d2 = (tw.x - x) * (tw.x - x) + (tw.y - y) * (tw.y - y);
+                    if tw.attackable() && d2 <= seek_r * seek_r && best.is_none_or(|(_, b)| d2 < b) && self.grid.clear_line(x, y, tw.x, tw.y) {
+                        best = Some((t, d2));
+                    }
+                }
+                if let Some((t, d2)) = best {
+                    let tw = &mut self.towers[t];
+                    if d2 <= reach2 {
+                        tw.hp = (tw.hp - dps_tick).max(0.0);
+                        desired = Some((0.0, 0.0));
+                    } else {
+                        let inv = speed / d2.sqrt();
+                        desired = Some(((tw.x - x) * inv, (tw.y - y) * inv));
+                    }
                 }
             }
             // Otherwise the nearest active lure that covers it, with open
@@ -2125,7 +2211,7 @@ impl Sim {
                 if d <= tw.speed_m_tick {
                     tw.x = px;
                     tw.y = py;
-                    tw.path.remove(0);
+                    tw.path.rotate_left(1);
                 } else {
                     let k = tw.speed_m_tick / d;
                     tw.x += dx * k;

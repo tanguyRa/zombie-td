@@ -69,7 +69,7 @@ const ART: Record<string, (p: string) => string> = {
     <g fill="#14080a"><path d="M70 50 150 36l8 4-30 10 22 22-10 2-30-20-36 6z"/><path d="M38 102l60-10 6 3-22 7 16 16-8 1-22-14-28 4z" opacity=".8"/></g>
     ${[[96, 74], [104, 92], [112, 112]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="3" ry="7" fill="#14080a" transform="rotate(-20 ${x} ${y})"/>`).join("")}
     <circle cx="110" cy="210" r="90" fill="url(#${p}g)"/>${roofs(196, "#14080a")}<circle cx="110" cy="200" r="34" fill="#fff6d0" opacity=".85"/>`,
-  armored_convoy: (p) => `<defs>${sky(p + "s", "#1d222b", "#56606a", "#a8a28a")}${glow(p + "g", "#ffe7a0")}</defs><rect width="200" height="260" fill="url(#${p}s)"/>
+  armored_patrol: (p) => `<defs>${sky(p + "s", "#1d222b", "#56606a", "#a8a28a")}${glow(p + "g", "#ffe7a0")}</defs><rect width="200" height="260" fill="url(#${p}s)"/>
     ${roofs(140, "#262b33")}<path d="M0 260 0 200h200v60z" fill="#2c3036"/><path d="M0 232h200" stroke="#d8c870" stroke-width="2" stroke-dasharray="14 10"/>
     <g transform="translate(10 150)"><path d="M10 50 24 26h50l8-12h56l14 14h12l12 22v18H10z" fill="#3e4a36"/><path d="M84 14h50l10 12H78z" fill="#4c5a42"/><rect x="96" y="4" width="26" height="12" rx="3" fill="#35402e"/><rect x="120" y="7" width="54" height="5" fill="#1b2018"/>
     <path d="M24 26h50l-6 14H30z" fill="#9fb3c2" opacity=".5"/>${[40, 96, 150].map((x) => `<circle cx="${x}" cy="70" r="15" fill="#121418"/><circle cx="${x}" cy="70" r="6" fill="#4a4f55"/>`).join("")}</g>

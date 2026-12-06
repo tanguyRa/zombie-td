@@ -32,7 +32,7 @@ const EXPECTED: Record<string, [string, string][]> = {
   paratrooper: [["delay", "10 s"], ["scatter", "15 m"], ["range", "30 m"], ["fire_rate", "5/s"]],
   napalm: [["delay", "3 s"], ["area", "20 m"], ["damage", "25"], ["burn", "12 s"]],
   airstrike: [["delay", "5 s"], ["area", "40 m"], ["damage", "∞"]],
-  armored_convoy: [["delay", "5 s"], ["route", "5 m/s"], ["range", "40 m"], ["fire_rate", "8/s"]],
+  armored_patrol: [["route", "5 m/s"], ["toughness", "1000"], ["range", "40 m"], ["fire_rate", "8/s"]],
   spike_strip: [["length", "30 m"], ["damage", "20"]],
   landmines: [["area", "8 m"], ["damage", "150"], ["scatter", "10 m"]],
   bait: [["pull", "80 m"], ["toughness", "300"]],
@@ -41,6 +41,9 @@ const EXPECTED: Record<string, [string, string][]> = {
   quartermaster: [["draw", "1"]],
   observation_post: [["area", "60 m"], ["range", "+15%"]],
   ammo_depot: [["area", "60 m"], ["fire_rate", "+25%"]],
+  police_patrol: [["units", "×2"], ["area", "30 m"], ["range", "25 m"], ["fire_rate", "1/s"]],
+  infantry_squad: [["units", "×4"], ["range", "40 m"], ["fire_rate", "2/s"]],
+  escort_team: [["units", "×3"], ["area", "60 m"], ["range", "40 m"], ["fire_rate", "2/s"]],
 };
 
 const LINES: Record<string, string> = {
@@ -48,7 +51,10 @@ const LINES: Record<string, string> = {
   sniper_nest: "One shot, one kill.",
   paratrooper: "Lands near the point and hunts.",
   airstrike: "Every undead in the area dies.",
-  armored_convoy: "Drives a route, firing as it goes.",
+  armored_patrol: "Loops its route all wave. Zombies can wreck it.",
+  police_patrol: "Guards its point all wave.",
+  infantry_squad: "Hunts the nearest zombie all wave.",
+  escort_team: "Follows the fleeing civilians nearby all wave.",
   spike_strip: "Slows each zombie crossing it for 2 s.",
   landmines: "3 mines. Each bursts once, hurting people too.",
   quartermaster: "Draws the first fortification from the top of the deck.",
@@ -74,7 +80,7 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   paratrooper: { radius: 30, deadZone: 0 },
   napalm: { radius: 20, deadZone: 0 },
   airstrike: { radius: 40, deadZone: 0 },
-  armored_convoy: { radius: 40, deadZone: 0 },
+  armored_patrol: { radius: 40, deadZone: 0 },
   spike_strip: null,
   landmines: { radius: 10, deadZone: 0 },
   bait: { radius: 80, deadZone: 0 },
@@ -83,6 +89,9 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   quartermaster: null,
   observation_post: { radius: 60, deadZone: 0 },
   ammo_depot: { radius: 60, deadZone: 0 },
+  police_patrol: { radius: 25, deadZone: 0 },
+  infantry_squad: { radius: 40, deadZone: 0 },
+  escort_team: { radius: 40, deadZone: 0 },
 };
 
 // Card keywords, by name, from cards.json.
@@ -121,7 +130,7 @@ describe("card face", () => {
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {
     for (const k of KEYWORDS) expect(ICONS, k).toHaveProperty(k);
-    for (const k of ["fortification", "armament", "buff", "tactical", "trap", "lure", "logistics", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
+    for (const k of ["fortification", "armament", "buff", "tactical", "troop", "trap", "lure", "logistics", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
   });
 });
 
@@ -212,9 +221,9 @@ const TIPS: Record<string, Record<string, string>> = {
     area: "Hits everything within 40 m of the point.",
     damage: "Kills every zombie it hits.",
   },
-  armored_convoy: {
-    delay: "Arrives 5 s after you pick the point.",
-    route: "Drives along a route at 5 m/s, firing at zombies in range on the way.",
+  armored_patrol: {
+    route: "Loops the route you draw at 5 m/s from the wave start, firing at zombies in range on the way.",
+    toughness: "The car has 1,000 HP. A zombie claws at 10 HP per second, so a lone zombie needs ~100 s to wreck it.",
     range: "Fires at zombies up to 40 m away.",
     fire_rate: "8 shots per second: 272 damage per second, about one zombie every 0.4 s.",
   },
@@ -249,6 +258,23 @@ const TIPS: Record<string, Record<string, string>> = {
     area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
     fire_rate: "Garrisons in the area fire 25% faster.",
   },
+  police_patrol: {
+    units: "2 soldiers land within 5 m of the point you pick when the wave starts, and stay all wave. Zombies can bite them.",
+    area: "Each stays within 30 m of the point you pick, going after the zombies that come near.",
+    range: "Fires at zombies up to 25 m away.",
+    fire_rate: "1 shot per second: 34 damage per second, about one zombie every 3.0 s.",
+  },
+  infantry_squad: {
+    units: "4 soldiers land within 5 m of the point you pick when the wave starts, and stay all wave. Zombies can bite them.",
+    range: "Fires at zombies up to 40 m away.",
+    fire_rate: "2 shots per second: 68 damage per second, about one zombie every 1.5 s.",
+  },
+  escort_team: {
+    units: "3 soldiers land within 5 m of the point you pick when the wave starts, and stay all wave. Zombies can bite them.",
+    area: "Each follows the fleeing civilians within 60 m of it, firing as it goes.",
+    range: "Fires at zombies up to 40 m away.",
+    fire_rate: "2 shots per second: 68 damage per second, about one zombie every 1.5 s.",
+  },
 };
 
 describe("keyword tooltips", () => {
@@ -265,7 +291,7 @@ describe("keyword tooltips", () => {
     );
     expect(tip("prep", rifles)).toMatch(/^Play it during prep/);
     expect(tip("wave", rifles)).toMatch(/can't be played in prep/);
-    for (const k of ["fortification", "armament", "buff", "tactical", "trap", "lure", "logistics"] as const) expect(tip(k, rifles)).not.toBe("");
+    for (const k of ["fortification", "armament", "buff", "tactical", "troop", "trap", "lure", "logistics"] as const) expect(tip(k, rifles)).not.toBe("");
     expect(tip("common", rifles)).toBe("Common: up to 3 copies in a 20-card deck.");
     expect(tip("uncommon", rifles)).toBe("Uncommon: up to 2 copies in a 20-card deck.");
     expect(tip("rare", rifles)).toBe("Rare: up to 1 copy in a 20-card deck.");
@@ -297,7 +323,7 @@ describe("keyword tooltips", () => {
   });
 
   it("every glossary id has a name, an icon in the sprite, and short and long texts", () => {
-    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "buff", "tactical", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
+    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "buff", "tactical", "troop", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
     expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
     for (const id of ids) {
       const g = GLOSSARY[id];

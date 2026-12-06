@@ -3508,3 +3508,78 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   future starter deck can't make a later garrison play fail. The
   defence bot plays only armaments and fortifications, so its "taken"
   (towers) is unchanged.
+
+## Troops
+
+- **A troop kind and effect** (`docs/CARDS.md`, "Troop"): `CardKind::Troop`
+  ("troop", played in prep) and `Effect::Troop {units, behaviour,
+  radius_m, scatter_m, speed_m_s, hp, weapon}`. `behaviour` is `hunt`,
+  `guard`, `protect` or `patrol` (`cards::Behaviour`): the card decides it,
+  the player only picks where. Police patrol (common, 2: 2 officers,
+  guard 30 m, pistols), Infantry squad (uncommon, 4: 4 soldiers, hunt,
+  rifles), Escort team (uncommon, 3: 3 soldiers, protect 60 m, rifles) are
+  appended to `cards.json`; soldiers walk at 4 m/s (the paratrooper's
+  speed) and land within 5 m of the point. Armored patrol (legendary, 6:
+  patrol, 5 m/s, 1,000 HP, heavy machine gun) takes Armored convoy's place
+  in `cards.json`, so no other card's index moves. The convoy is gone, and
+  with it `Effect::Unit`'s `follows_path`: a unit is now the paratrooper
+  only (a point, always an agent). Starter deck unchanged; the test decks
+  and `deck_cases.json` that held the convoy hold the patrol. A profile
+  deck saved with the convoy now reads "unknown card".
+- **Deployed at the wave start:** a troop is played in prep with
+  `active_from` 0 (prep ticks count up; `start_wave` resets the tick), so
+  soldiers land and the car starts on the wave's first tick, whenever in
+  prep it was played. Soldiers take agent slots at the play like a
+  paratrooper (`add_soldier`, all or none: "no room for more soldiers"),
+  `ABSENT` through prep, and their spawn spot is set too, since
+  `start_wave` puts every agent back at its spawn spot. Spots come from
+  `scatter` (the card effects stream), as mines do in prep. They leave
+  with the other units when the next prep opens. Soldiers are bitten and
+  turn as in "Soldiers".
+- **Behaviours** (`Sim::update_soldiers`; a soldier's tower holds
+  `behaviour`, `home` and `radius_m`, `Hunt` for garrisons and
+  paratroopers):
+  - Hunt: the paratrooper's walk down the threat field (unchanged).
+  - Guard: the same walk, but it holds rather than step toward a cell
+    whose centre is farther than its radius from the point played. So it
+    goes after zombies near its point and never chases one away; a guard
+    pushed outside holds where it stands. Simpler than walking it home.
+  - Protect: it heads in a straight line for the mean position of the
+    awake civilians (`threat <= wake`, as for dormancy) within its radius,
+    and holds when there are none. The mean leans to the largest group,
+    which is the ticket's "largest group of fleeing civilians nearby"
+    without clustering. Straight steering slides along walls like any
+    agent; good enough for a crowd that is usually in the same street.
+- **The armored car loops** its route: the drawn polyline closed back to
+  its first point, each waypoint reached moved to the back of `path`
+  (straight lines, ignoring buildings, like the convoy). It has no agent,
+  so it is never bitten or pushed.
+- **Wrecking the car:** zombies treat it like prey they see: one with no
+  prey to steer to that sees a car within `zombie_seek_radius_m` with open
+  ground between walks to it, and within `lure_reach_m` stops and claws at
+  its type's structure damage (walker 10/s, heavy 30/s), ahead of lures.
+  At 0 HP the car is wrecked: `Tower::overrun` (max_hp > 0, hp 0), so it
+  neither moves nor fires and stays where it stopped until the wave ends.
+  It reuses the garrison's `hp`/`max_hp`; units had 0 there. The lure's
+  reach is reused for the claw distance rather than a new tunable.
+- **Swimmers and troops** (on top of swimmers, #32): a swimmer in the
+  water never goes for the armored car: the car's pull needs open ground
+  from the zombie's own cell (`clear_line`, as for lures), so it follows
+  the swim field until it climbs out, then sees the car like any walker
+  and claws at the walker's rate. Soldiers meet swimmers as people do
+  ("Threat and swimmers"): they never enter water, shoot a swimmer within
+  range of the bank, and can be bitten by one at the water's edge.
+- **UI:** troop cards are green (`#28c86e`, the soldiers' map colour) with
+  a soldier icon; the card face shows `units` (new stat keyword, with an
+  icon), the guard or escort radius as `area`, and for the patrol `route`
+  and `toughness` (the car's HP). `WasmMatch::towers` reports a soldier
+  whose agent is not on the map yet (a troop in prep, a paratrooper before
+  landing) as a unit marker (-1), so a troop played in prep shows where
+  it will deploy; on the map it is its agent (-2) as before.
+- **Hashes:** `Match::state_hash` eats a tower's behaviour, home and
+  radius only when it isn't `Hunt`, so runs without troops keep their
+  hashes. The cards hash changed, so `SIM_RULES_VERSION` is 16, on top of
+  swimmers' 15; the golden record was regenerated (`GOLDEN_HASHES` entry:
+  final `2adbcffeb17f5f43` and config unchanged, cards
+  `2c47474bb27dc16f`). No troop is in the starter deck, so no
+  other fixture hash moved.

@@ -144,7 +144,7 @@ export interface TestHook {
   readonly structures: Structure[];
   readonly results: WaveResult[];
   readonly attempts: WaveAttempt[];
-  /** Shooters: building (or -1 for a vehicle, -2 for a soldier), position, range, kills, building HP. */
+  /** Shooters: building (or -1 for a unit marker: a vehicle, or a soldier not on the map yet; -2 for a soldier on the map), position, range, kills, HP. */
   readonly towers: { building: number; x: number; y: number; range: number; kills: number; hp: number; maxHp: number }[];
   /** Active lures (bait, car alarms): position and pull radius. */
   readonly lures: { x: number; y: number; radius: number }[];
