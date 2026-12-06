@@ -75,7 +75,8 @@ impl std::fmt::Display for Phase {
 
 /// What a card is played on. Serialised externally tagged:
 /// `{"buildings": [3, 4]}`, `{"polyline": [[x, y], ...]}`, `{"point": [x, y]}`,
-/// `{"points": [[x, y], ...]}` (sim coordinates), or `"none"`.
+/// `{"points": [[x, y], ...]}` (sim coordinates), `{"order": [2, 0, 1]}`,
+/// `{"discard": 3}`, or `"none"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
@@ -89,6 +90,11 @@ pub enum Target {
     Points(Vec<[f32; 2]>),
     /// No target (logistics cards).
     None,
+    /// The looked-at top cards of the deck, new next card first, each as
+    /// its index in that top (0 = the next card): a permutation of them.
+    Order(Vec<u32>),
+    /// A discard index (oldest first).
+    Discard(u32),
 }
 
 impl Target {
@@ -99,6 +105,8 @@ impl Target {
             Target::Point(_) => TargetKind::Point,
             Target::Points(_) => TargetKind::Points,
             Target::None => TargetKind::None,
+            Target::Order(_) => TargetKind::Order,
+            Target::Discard(_) => TargetKind::Discard,
         }
     }
 }
@@ -197,6 +205,10 @@ pub enum ActionError {
     NoSuchFence { fence_id: u32 },
     /// The structure has no damage.
     NothingToRepair { fence_id: u32 },
+    /// The order is not the top `cards` cards of the deck, each once.
+    BadOrder { card: String, cards: u32 },
+    /// No card at this discard index.
+    NotInDiscard { index: u32 },
 }
 
 impl std::fmt::Display for ActionError {
@@ -228,6 +240,8 @@ impl std::fmt::Display for ActionError {
             ActionError::NoSuchStructure { .. } => write!(f, "that structure is gone"),
             ActionError::NoSuchFence { .. } => write!(f, "that fence is gone"),
             ActionError::NothingToRepair { .. } => write!(f, "that structure is not damaged"),
+            ActionError::BadOrder { card, cards } => write!(f, "{card} must put back the top {cards} cards of the deck, each once"),
+            ActionError::NotInDiscard { .. } => write!(f, "that card is not in the discard"),
         }
     }
 }
@@ -429,6 +443,10 @@ pub struct HandCardView {
     pub keep: bool,
     /// Right phase and enough supply now (the target is checked on play).
     pub playable: bool,
+    /// Card ids the player chooses among: the top of the deck, next card
+    /// first (`order` target), or the discard, oldest first (`discard`
+    /// target). Empty for other cards.
+    pub choices: Vec<String>,
 }
 
 /// Something a card left on the map. Ids are unique within a match (never
@@ -1210,6 +1228,16 @@ impl Match {
         &self.cards.cards[card as usize]
     }
 
+    /// The cards a card with `effect` chooses among (`HandCardView::choices`).
+    fn choices(&self, effect: &Effect) -> Vec<u16> {
+        let cs = &self.state.cards;
+        match effect {
+            Effect::Reorder { cards } => cs.deck.iter().rev().take(*cards as usize).copied().collect(),
+            Effect::Recover => cs.discard.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Phase and supply checks for the card at `hand_index` (not the target).
     pub fn can_play(&self, hand_index: u32) -> Result<(), ActionError> {
         let phase = self.state.phase;
@@ -1438,6 +1466,26 @@ impl Match {
                     let card = cs.deck.remove(i);
                     cs.hand.push(HandCard { card, keep: false });
                 }
+            }
+            (Effect::Reorder { .. }, Target::Order(order)) => {
+                let top = self.choices(&def.effect);
+                let mut seen = vec![false; top.len()];
+                let ok = order.len() == top.len() && order.iter().all(|&i| seen.get_mut(i as usize).is_some_and(|s| !std::mem::replace(s, true)));
+                if !ok {
+                    return Err(ActionError::BadOrder { card: def.id.clone(), cards: top.len() as u32 });
+                }
+                // The deck's next card is its last: the new top goes on last.
+                let deck = &mut self.state.cards.deck;
+                deck.truncate(deck.len() - top.len());
+                deck.extend(order.iter().rev().map(|&i| top[i as usize]));
+            }
+            (Effect::Recover, Target::Discard(index)) => {
+                let cs = &mut self.state.cards;
+                if *index as usize >= cs.discard.len() {
+                    return Err(ActionError::NotInDiscard { index: *index });
+                }
+                let card = cs.discard.remove(*index as usize);
+                cs.hand.push(HandCard { card, keep: false });
             }
             _ => return Err(ActionError::WrongTarget { card: def.id.clone(), expected }),
         }
@@ -2260,6 +2308,7 @@ impl Match {
                     keywords: d.keywords.clone(),
                     keep: h.keep,
                     playable: self.can_play(i as u32).is_ok(),
+                    choices: self.choices(&d.effect).into_iter().map(|c| self.card_def(c).id.clone()).collect(),
                 }
             })
             .collect()

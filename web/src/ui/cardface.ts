@@ -32,6 +32,8 @@ export type EffectDef =
   | { type: "lure"; radius_m: number; hp?: number; duration_s?: number }
   | { type: "draw"; cards: number }
   | { type: "draw_first"; kind: CardKind }
+  | { type: "reorder"; cards: number }
+  | { type: "recover" }
 
   | { type: "garrison_buff"; radius_m: number; range_bonus?: number; fire_rate_bonus?: number };
 
@@ -212,8 +214,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
   logistics: {
     name: "Logistics",
     icon: "logistics",
-    short: "Works your deck: draws cards.",
-    long: () => "Play it during prep: it draws cards into your hand instead of putting anything on the map.",
+    short: "Works your deck, discard and hand.",
+    long: () => "Play it during prep: it draws cards, orders your deck or takes back a discarded card instead of putting anything on the map.",
   },
   common: rarity("Common", "common"),
   uncommon: rarity("Uncommon", "uncommon"),
@@ -500,7 +502,7 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" ? null
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" ? null
     : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };

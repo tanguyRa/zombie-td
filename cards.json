@@ -147,6 +147,18 @@
       "effect": { "type": "draw_first", "kind": "fortification" }
     },
     {
+      "id": "logistics_officer", "name": "Logistics officer", "rarity": "common", "kind": "logistics", "cost": 1,
+      "text": "Look at the top 3 cards of your deck and put them back in any order.", "keywords": ["surplus"],
+      "line": "Puts the top 3 cards of the deck back in your order.",
+      "effect": { "type": "reorder", "cards": 3 }
+    },
+    {
+      "id": "scavenge", "name": "Scavenge", "rarity": "uncommon", "kind": "logistics", "cost": 1,
+      "text": "Return a card from your discard pile to your hand.",
+      "line": "Takes a card of your choice back from the discard.",
+      "effect": { "type": "recover" }
+    },
+    {
       "id": "observation_post", "name": "Observation post", "rarity": "common", "kind": "buff", "cost": 2,
       "text": "On a building: garrisons within 60 m get +15% range.",
       "effect": { "type": "garrison_buff", "radius_m": 60.0, "range_bonus": 0.15 }

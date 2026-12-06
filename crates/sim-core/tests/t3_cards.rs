@@ -2923,6 +2923,80 @@ fn quartermaster_skips_traps_and_lures_and_draws_a_checkpoint_or_quarantine_zone
 }
 
 #[test]
+fn logistics_officer_and_scavenge_in_cards_json() {
+    let db = CardDb::default_cards();
+    let lo = db.get("logistics_officer").unwrap();
+    assert_eq!((lo.kind, lo.rarity, lo.cost, &lo.effect, &lo.keywords), (CardKind::Logistics, Rarity::Common, 1, &Effect::Reorder { cards: 3 }, &vec![Keyword::Surplus]));
+    assert_eq!(lo.effect.target_kind(), TargetKind::Order);
+    let sc = db.get("scavenge").unwrap();
+    assert_eq!((sc.kind, sc.rarity, sc.cost, &sc.effect), (CardKind::Logistics, Rarity::Uncommon, 1, &Effect::Recover));
+    assert_eq!(sc.effect.target_kind(), TargetKind::Discard);
+}
+
+#[test]
+fn logistics_officer_shows_the_top_three_and_puts_them_back_in_the_chosen_order() {
+    let deck = ids(&[("logistics_officer", 5), ("rifles", 5), ("light_fence", 5), ("grenades", 5)]);
+    let mut m = (1..200u64).map(|seed| match_with(common::cfg(), deck.clone(), seed)).find(|m| m.hand_ids().contains(&"logistics_officer")).unwrap();
+    let lo = hand_index_of(&m, "logistics_officer");
+    let before = owned(m.debug_deck_ids());
+    assert_eq!(owned(m.hand()[lo as usize].choices.iter().map(String::as_str).collect()), before[..3], "the top 3, next first");
+    let others: Vec<_> = m.hand().iter().filter(|h| h.card != "logistics_officer").map(|h| h.choices.clone()).collect();
+    assert!(others.iter().all(Vec::is_empty), "other cards show no choices");
+    let (hand, supply) = (m.hand_ids().len(), m.supply());
+    // Not an order of the top 3: refused, nothing spent.
+    for bad in [vec![0, 1], vec![0, 1, 1], vec![0, 1, 3], vec![0, 1, 2, 3]] {
+        assert_eq!(m.apply(Action::PlayCard { hand_index: lo, target: Target::Order(bad) }), Err(ActionError::BadOrder { card: "logistics_officer".into(), cards: 3 }));
+    }
+    assert_eq!((m.hand_ids().len(), m.supply()), (hand, supply));
+    m.apply(Action::PlayCard { hand_index: lo, target: Target::Order(vec![2, 0, 1]) }).unwrap();
+    let want: Vec<String> = [&before[2], &before[0], &before[1]].into_iter().chain(&before[3..]).cloned().collect();
+    assert_eq!(owned(m.debug_deck_ids()), want);
+    assert_eq!((m.hand_ids().len(), m.discard_ids(), m.supply()), (hand - 1, vec!["logistics_officer"], supply - 1));
+}
+
+#[test]
+fn logistics_officer_with_a_short_deck_orders_what_is_left_without_a_reshuffle() {
+    let deck = ids(&[("logistics_officer", 2), ("radio_hq", 18)]);
+    let mut m = (1..200u64).map(|seed| match_with(common::cfg(), deck.clone(), seed)).find(|m| m.hand_ids().contains(&"logistics_officer")).unwrap();
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    // Radio HQs draw the deck down to one card (15 - 2 - 2 ...).
+    while m.deck_count() > 1 {
+        m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "radio_hq"), target: Target::None }).unwrap();
+    }
+    let lo = hand_index_of(&m, "logistics_officer");
+    let deck = owned(m.debug_deck_ids());
+    assert_eq!(m.hand()[lo as usize].choices, deck);
+    assert_eq!(m.apply(Action::PlayCard { hand_index: lo, target: Target::Order(vec![0, 1, 2]) }), Err(ActionError::BadOrder { card: "logistics_officer".into(), cards: 1 }));
+    m.apply(Action::PlayCard { hand_index: lo, target: Target::Order(vec![0]) }).unwrap();
+    assert_eq!((owned(m.debug_deck_ids()), m.reshuffles()), (deck, 0), "the discard is not shuffled in to look at 3");
+}
+
+#[test]
+fn scavenge_returns_the_chosen_discard_card_to_the_hand() {
+    let deck = ids(&[("scavenge", 5), ("radio_hq", 15)]);
+    let mut m = (1..200u64).map(|seed| match_with(common::cfg(), deck.clone(), seed)).find(|m| m.hand_ids().contains(&"scavenge") && m.hand_ids().iter().filter(|&&c| c == "radio_hq").count() >= 2).unwrap();
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    let s = hand_index_of(&m, "scavenge");
+    // Empty discard: nothing to take, nothing spent.
+    assert!(m.hand()[s as usize].choices.is_empty());
+    assert_eq!(m.apply(Action::PlayCard { hand_index: s, target: Target::Discard(0) }), Err(ActionError::NotInDiscard { index: 0 }));
+    // Two radio HQs played: the discard holds them.
+    for _ in 0..2 {
+        m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "radio_hq"), target: Target::None }).unwrap();
+    }
+    let s = hand_index_of(&m, "scavenge");
+    let discard = owned(m.discard_ids());
+    assert_eq!(m.hand()[s as usize].choices, discard, "the discard, oldest first");
+    assert_eq!(m.apply(Action::PlayCard { hand_index: s, target: Target::Discard(2) }), Err(ActionError::NotInDiscard { index: 2 }));
+    let (hand, supply) = (m.hand_ids().len(), m.supply());
+    m.apply(Action::PlayCard { hand_index: s, target: Target::Discard(0) }).unwrap();
+    assert_eq!(m.hand_ids().len(), hand, "one played, one back");
+    assert_eq!(m.hand_ids().last(), Some(&"radio_hq"));
+    assert_eq!((m.discard_ids(), m.supply()), (vec!["radio_hq", "scavenge"], supply - 1));
+    assert_eq!(all_cards(&m).len(), 20);
+}
+
+#[test]
 fn gas_trap_and_fuel_ditch_in_cards_json() {
     let db = CardDb::default_cards();
     let gas = db.get("gas_trap").unwrap();

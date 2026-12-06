@@ -85,6 +85,10 @@ pub enum TargetKind {
     Points,
     /// No target: the card acts on the deck and the hand.
     None,
+    /// The top cards of the deck in a new order (logistics officer).
+    Order,
+    /// One card of the discard (scavenge).
+    Discard,
 }
 
 impl std::fmt::Display for TargetKind {
@@ -96,6 +100,8 @@ impl std::fmt::Display for TargetKind {
             TargetKind::Point => "a point",
             TargetKind::Points => "points",
             TargetKind::None => "nothing",
+            TargetKind::Order => "an order of the top cards of the deck",
+            TargetKind::Discard => "a card in the discard",
         })
     }
 }
@@ -149,7 +155,7 @@ pub enum Behaviour {
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
 /// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `gas`, `ditch`,
-/// `lure`, `draw`, `draw_first`, `garrison_buff`.
+/// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -226,6 +232,12 @@ pub enum Effect {
     /// Draw the topmost card of `kind` in the deck, if any; the rest of the
     /// deck keeps its order and the discard is not reshuffled.
     DrawFirst { kind: CardKind },
+    /// Look at the top `cards` cards of the deck (fewer if the deck holds
+    /// fewer; the discard is not reshuffled) and put them back in the order
+    /// the player chooses.
+    Reorder { cards: u32 },
+    /// Take the card the player chooses from the discard into the hand.
+    Recover,
     /// On one building: garrisons within `radius_m` (scaled by the
     /// building's band) of it get `range_bonus` more range and
     /// `fire_rate_bonus` more shots per second (fractions, 0.15 = +15%).
@@ -248,6 +260,8 @@ impl Effect {
             Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
             Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
+            Effect::Reorder { .. } => TargetKind::Order,
+            Effect::Recover => TargetKind::Discard,
         }
     }
     /// The card kind this effect belongs to.
@@ -261,7 +275,7 @@ impl Effect {
             Effect::Spikes { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Ditch { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
             Effect::Lure { .. } => CardKind::Lure,
-            Effect::Draw { .. } | Effect::DrawFirst { .. } => CardKind::Logistics,
+            Effect::Draw { .. } | Effect::DrawFirst { .. } | Effect::Reorder { .. } | Effect::Recover => CardKind::Logistics,
         }
     }
 }
@@ -410,7 +424,8 @@ impl CardDb {
                 Effect::Ditch { length_m, interval_s, burn_s, .. } => *length_m > 0.0 && *interval_s > 0.0 && *burn_s > 0.0,
                 Effect::Lure { radius_m, hp, duration_s } => *radius_m > 0.0 && *hp >= 0.0 && *duration_s >= 0.0 && (*hp > 0.0 || *duration_s > 0.0),
                 Effect::Draw { cards } => *cards > 0,
-                Effect::DrawFirst { .. } => true,
+                Effect::DrawFirst { .. } | Effect::Recover => true,
+                Effect::Reorder { cards } => *cards > 0,
                 Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => {
                     *radius_m > 0.0 && *range_bonus >= 0.0 && *fire_rate_bonus >= 0.0 && *range_bonus + *fire_rate_bonus > 0.0
                 }

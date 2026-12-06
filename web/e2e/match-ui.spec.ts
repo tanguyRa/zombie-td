@@ -3,6 +3,7 @@
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
 import type { Locator, Page } from "@playwright/test";
+import cardsJson from "../../cards.json" with { type: "json" };
 import { centreOn, clickCard, clickKeep, clickSim, CORNERS, dragSim, expectApart, LOAD_WAIT_MS, OPEN_LEVEL_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
@@ -935,6 +936,66 @@ test("logistics cards: Radio HQ and Quartermaster are played from the targeting 
   const after = await hook(page, (h) => h.hand);
   expect(after.length).toBe(before);
   expect(after[after.length - 1].kind).toBe("fortification");
+});
+
+test("logistics cards: Logistics officer orders the top of the deck and Scavenge takes a discarded card back, both in the run record", async ({ page }) => {
+  // A profile deck with 2 Scavenges and 3 Logistics officers in place of the
+  // starter's first 5 cards; seed 1's first hand holds both.
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const model = x.state.instances.find((c) => c.instanceId === starter.instanceIds[0])!;
+    const cards = ["scavenge", "scavenge", "logistics_officer", "logistics_officer", "logistics_officer"].map((cardId, i) => ({ ...model, cardId, instanceId: `${model.instanceId}-pick${i}` }));
+    x.state.instances.push(...cards);
+    x.state.decks.push({ id: "deck-picks", name: "Picks", instanceIds: [...cards.map((c) => c.instanceId), ...starter.instanceIds.slice(5)], updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-picks");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const hand = await hook(page, (h) => h.hand);
+  const li = hand.findIndex((c) => c.card === "logistics_officer");
+  expect(li >= 0 && hand.some((c) => c.card === "scavenge"), JSON.stringify(hand.map((c) => c.card))).toBe(true);
+  expect(hand[li]).toMatchObject({ kind: "logistics", target: "order", playable: true });
+  const top = hand[li].choices;
+  expect(top).toHaveLength(3);
+  const names: Record<string, string> = Object.fromEntries(cardsJson.cards.map((c) => [c.id, c.name]));
+  const rows = page.locator("#sel-choices li");
+
+  // Logistics officer: the top 3 listed next card first; ▲ on the third moves it up; Play.
+  const err = await uiAction(page, async () => {
+    await clickCard(page, li);
+    await expect(rows).toHaveText(top.map((c) => new RegExp(`^${names[c]}`)));
+    await rows.nth(2).getByRole("button", { name: "▲" }).click();
+    await expect(rows).toHaveText([0, 2, 1].map((i) => new RegExp(`^${names[top[i]]}`)));
+    await page.locator("#sel-place").click();
+  });
+  expect(err).toBeNull();
+  await expect(page.locator("#targeting")).toBeHidden();
+  await expect.poll(() => hook(page, (h) => h.status!.discard_count)).toBe(1);
+
+  // Scavenge: the discard (the officer) listed; Play stays off until one is picked.
+  const si = await hook(page, (h) => h.hand.findIndex((c) => c.card === "scavenge"));
+  const before = await hook(page, (h) => h.hand.length);
+  const err2 = await uiAction(page, async () => {
+    await clickCard(page, si);
+    await expect(rows).toHaveText([names.logistics_officer]);
+    await expect(page.locator("#sel-place")).toBeDisabled();
+    await rows.nth(0).getByRole("button").click();
+    await page.locator("#sel-place").click();
+  });
+  expect(err2).toBeNull();
+  await expect.poll(() => hook(page, (h) => [h.hand.length, h.status!.discard_count])).toEqual([before, 1]);
+  expect((await hook(page, (h) => h.hand)).at(-1)!.card).toBe("logistics_officer");
+
+  // Both choices are in the input log the run record replays.
+  const record = JSON.parse(await hook(page, (h) => h.record()));
+  const plays = record.actions.map((a: { action: { type: string; target?: unknown } }) => a.action).filter((a: { type: string }) => a.type === "play_card");
+  expect(plays.map((a: { target: unknown }) => a.target)).toEqual([{ order: [0, 2, 1] }, { discard: 0 }]);
 });
 
 test("fog: the next ring is darkened and holds no agents", async ({ page }) => {

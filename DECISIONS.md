@@ -3664,3 +3664,40 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Hashes**: the cards hash changed (`SIM_RULES_VERSION` 18,
   `GOLDEN_HASHES`: cards `ce7380fa0320b31b`; final hash `2adbcffeb17f5f43`
   and config unchanged, the starter deck has neither card).
+
+## Logistics officer and Scavenge
+
+- **The choice is the play's target**, so it is in the input log and
+  replays like any target: Logistics officer (common, 1, Surplus) is
+  `{"type": "reorder", "cards": 3}` played on `{"order": [2, 0, 1]}`, the
+  looked-at cards' positions (0 = the next card) in their new order, next
+  card first; Scavenge (uncommon, 1) is `{"type": "recover"}` played on
+  `{"discard": i}`, an index into the discard, oldest first. One action,
+  no pending "choose now" state in the match.
+- **What the player sees comes with the hand**: `HandCardView.choices`
+  holds the top cards (next first) for a `reorder` card and the discard
+  for a `recover` card, so the browser lists them in the targeting panel
+  before the play. Known trade-off: a player holding a Logistics officer
+  can look at the top 3 by selecting it and cancel without paying. The
+  whole match runs in the browser anyway, so the deck order was never
+  secret from a determined player; the one-action design was kept.
+- **A short deck**: the officer looks at what is left (fewer than 3, or
+  none, then the order is `[]`) and the discard is not reshuffled to make
+  up 3. Any order that is not those cards each once is refused
+  (`BadOrder`, "must put back the top N cards of the deck, each once"),
+  nothing paid.
+- **Scavenge resolves before it is discarded**, like the other logistics
+  cards: it can't take itself back, and with an empty discard every pick
+  is refused (`NotInDiscard`), so it can't be played. The card taken back
+  joins the end of the hand. It may be any card, a Consumable never is
+  (exiled cards are not in the discard).
+- **Browser**: `order` and `discard` cards show the list in the targeting
+  panel; ▲ swaps a card with the one above (any order of 3 in at most 3
+  clicks), a discard card is picked by clicking it, then **Play**. A
+  change of the choices while selected (a retry) starts the choice over.
+  The cards' faces show no stat keyword, only their line.
+- **Rules version 19.** New cards change the cards hash: `SIM_RULES_VERSION`
+  19 (`GOLDEN_HASHES`: cards `6b0ddd16591c8e66`; final hash and config
+  unchanged, the starter deck has neither card). The bots don't play them;
+  the match fixture's prep plays order the top cards as they are and skip
+  a `discard` card.

@@ -225,6 +225,11 @@ interface Selection {
   /** A play of this selection is waiting for the core's answer: clicks and
    *  drags are ignored meanwhile. */
   busy: boolean;
+  /** Logistics officer: the top cards (indices into `card.choices`) in the
+   *  order they go back, next card first. */
+  order: number[];
+  /** Scavenge: the discard index picked, or null. */
+  pick: number | null;
 }
 let sel: Selection | null = null;
 // A structure being inspected (repair / pull down) and its current costs
@@ -628,6 +633,11 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
     target = { points: s.gates.map((p) => [p[0], p[1]] as [number, number]) };
   }
   else if (s.card.target === "none") target = "none";
+  else if (s.card.target === "order") target = { order: [...s.order] };
+  else if (s.card.target === "discard") {
+    if (s.pick === null) return;
+    target = { discard: s.pick };
+  }
   else if (isFence(s)) {
     if (!s.draft || s.draft.length < 2) return;
     target = { polyline: fencePath(s.draft).map((p) => [p[0], p[1]] as [number, number]) };
@@ -902,7 +912,7 @@ function selectCard(i: number) {
   }
   inspected = null;
   updateInspect();
-  sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
+  sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false, order: c.choices.map((_, j) => j), pick: null };
   // Patrol routes are dragged (no panning meanwhile); fence corners are
   // clicks, so a drag still pans the map.
   if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
@@ -942,7 +952,8 @@ function updateTargeting() {
   ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
   const fence = isFence(sel);
-  place.hidden = c.target !== "buildings" && c.target !== "points" && c.target !== "none" && !fence;
+  place.hidden = !["buildings", "points", "none", "order", "discard"].includes(c.target) && !fence;
+  renderChoices(sel);
   $("targeting").classList.toggle("over", fence && overLimit(sel, sel.draftInfo));
   if (fence) {
     const limit = fenceLimit(sel);
@@ -977,6 +988,14 @@ function updateTargeting() {
     setHint("Draws into your hand: no target on the map");
     setText(place, "Play");
     place.disabled = sel.busy;
+  } else if (c.target === "order") {
+    setHint(c.choices.length ? "The top of your deck, next card first: ▲ moves a card up" : "Your deck is empty: nothing to order");
+    setText(place, "Play");
+    place.disabled = sel.busy;
+  } else if (c.target === "discard") {
+    setHint(c.choices.length ? "Pick the card to take back into your hand" : "Your discard is empty: nothing to take back");
+    setText(place, "Play");
+    place.disabled = sel.pick === null || sel.busy;
   } else if (c.target === "polyline") {
     const limit = fenceLengthOf(c.card);
     if (!sel.draft) setHint(limit ? `Drag a line on open ground (up to ${limit} m)` : "Drag the route");
@@ -991,6 +1010,39 @@ function updateTargeting() {
     }
   } else {
     setHint(c.kind === "tactical" ? "Click a point in the revealed area (during the wave)" : "Click a point");
+  }
+}
+
+/** The cards an `order` or `discard` card chooses among, in the targeting
+ *  panel: the top of the deck with ▲ buttons, or the discard to pick from. */
+function renderChoices(s: Selection) {
+  const list = $("sel-choices");
+  const t = s.card.target;
+  list.hidden = (t !== "order" && t !== "discard") || s.card.choices.length === 0;
+  const key = list.hidden ? "" : `${t}|${s.card.choices.join(",")}|${s.order.join(",")}|${s.pick}|${s.busy}`;
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren();
+  if (list.hidden) return;
+  const name = (id: string) => CARDS.get(id)?.name ?? id;
+  const rows = t === "order" ? s.order.map((j, pos) => [name(s.card.choices[j]), pos] as const) : s.card.choices.map((id, j) => [name(id), j] as const);
+  for (const [text, i] of rows) {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.disabled = s.busy;
+    if (t === "order") {
+      li.append(text);
+      b.textContent = "▲";
+      b.title = "Move up";
+      b.dataset.up = String(i);
+      b.disabled ||= i === 0;
+    } else {
+      b.textContent = text;
+      b.dataset.pick = String(i);
+      b.classList.toggle("on", s.pick === i);
+    }
+    li.append(b);
+    list.append(li);
   }
 }
 
@@ -1829,7 +1881,12 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
         // redrawn): the selection was for another card, drop it.
         const c = hand[sel.handIndex];
         if (!c || c.card !== sel.card.card) clearSelection();
-        else sel.card = c;
+        else {
+          // What it chooses among changed: start the choice over.
+          if (c.choices.join() !== sel.card.choices.join()) [sel.order, sel.pick] = [c.choices.map((_, j) => j), null];
+          sel.card = c;
+          updateTargeting();
+        }
       }
       renderHand();
       void refreshInspect();
@@ -2333,6 +2390,15 @@ $("sel-place").addEventListener("click", () => {
   const s = sel;
   if (s && isFence(s)) fenceQueue(s, () => confirmFence(s));
   else void playSelection();
+});
+$("sel-choices").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("button");
+  if (!sel || !b || sel.busy) return;
+  if (b.dataset.up) {
+    const i = Number(b.dataset.up);
+    [sel.order[i - 1], sel.order[i]] = [sel.order[i], sel.order[i - 1]];
+  } else if (b.dataset.pick) sel.pick = Number(b.dataset.pick);
+  updateTargeting();
 });
 $("sel-cancel").addEventListener("click", () => {
   // A play on its way can't be called back: Cancel waits for its answer.

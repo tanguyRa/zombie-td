@@ -36,6 +36,9 @@ fn phase_and_kind_names_read_as_words() {
     assert_eq!(ActionError::WrongTarget { card: "light_fence".into(), expected: TargetKind::Polyline }.to_string(), "light_fence must target a line");
     assert_eq!(ActionError::WrongTarget { card: "grenades".into(), expected: TargetKind::Point }.to_string(), "grenades must target a point");
     assert_eq!(ActionError::WrongTarget { card: "radio_hq".into(), expected: TargetKind::None }.to_string(), "radio_hq must target nothing");
+    assert_eq!(ActionError::WrongTarget { card: "logistics_officer".into(), expected: TargetKind::Order }.to_string(), "logistics_officer must target an order of the top cards of the deck");
+    assert_eq!(ActionError::WrongTarget { card: "scavenge".into(), expected: TargetKind::Discard }.to_string(), "scavenge must target a card in the discard");
+    assert_eq!(ActionError::BadOrder { card: "logistics_officer".into(), cards: 3 }.to_string(), "logistics_officer must put back the top 3 cards of the deck, each once");
     let logistics = ActionError::CardWrongPhase { card: "radio_hq".into(), kind: CardKind::Logistics, phase: Phase::Running };
     assert_eq!(logistics.to_string(), "radio_hq is a logistics card: it can only be played during prep, not during a wave in progress");
 }
@@ -51,6 +54,7 @@ fn no_debug_names_or_hidden_indices() {
         ActionError::NoSuchStructure { placement_id: 4711 },
         ActionError::NoSuchFence { fence_id: 4711 },
         ActionError::NothingToRepair { fence_id: 4711 },
+        ActionError::NotInDiscard { index: 4711 },
     ];
     let twice = same_building_twice();
     assert_eq!(twice.to_string(), "the same building is chosen twice");

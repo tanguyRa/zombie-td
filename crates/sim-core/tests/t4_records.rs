@@ -47,6 +47,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (16, "2adbcffeb17f5f43", "269787147abfb276", "2c47474bb27dc16f", "e9b1fbac85820411"),
     (17, "2adbcffeb17f5f43", "269787147abfb276", "e6243f951fbb1447", "e9b1fbac85820411"),
     (18, "2adbcffeb17f5f43", "269787147abfb276", "ce7380fa0320b31b", "e9b1fbac85820411"),
+    (19, "2adbcffeb17f5f43", "269787147abfb276", "6b0ddd16591c8e66", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -1032,4 +1033,49 @@ fn a_run_with_card_keywords_verifies() {
     let r = RunRecord::from_match(&m);
     let s = replay(&r, level_map()).unwrap_or_else(|e| panic!("rejected: {e}"));
     assert_eq!(s.final_hash, r.end.hash);
+}
+
+/// A run with a logistics officer's order and a scavenge's discard pick
+/// verifies, and the verifier catches either choice changed in the log.
+#[test]
+fn a_run_with_deck_choices_verifies_and_a_changed_choice_does_not() {
+    let cfg = common::cfg();
+    // The starter deck with the paratrooper and the grenades swapped for a
+    // logistics officer and a scavenge; a seed whose first hand holds both.
+    let deck: Vec<String> = CardDb::default_cards()
+        .starter_deck_ids()
+        .into_iter()
+        .map(|c| match c.as_str() {
+            "paratrooper" => "logistics_officer".to_string(),
+            "grenades" => "scavenge".to_string(),
+            _ => c,
+        })
+        .collect();
+    let new = |seed: u64| Match::new(marais(), cfg.clone(), MatchSetup::new(seed, &cfg).with_deck(deck.clone())).unwrap();
+    let seed = (1..500).find(|&s| new(s).hand_ids().iter().filter(|c| ["logistics_officer", "scavenge"].contains(c)).count() == 2).expect("a seed drawing both");
+    let mut m = new(seed);
+    let at = |m: &Match, card: &str| m.hand().iter().find(|h| h.card == card).unwrap().hand_index;
+    let top = m.hand()[at(&m, "logistics_officer") as usize].choices.clone();
+    m.apply(Action::PlayCard { hand_index: at(&m, "logistics_officer"), target: Target::Order(vec![2, 1, 0]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: at(&m, "scavenge"), target: Target::Discard(0) }).unwrap();
+    assert_eq!(m.hand_ids().last(), Some(&"logistics_officer"), "scavenged back");
+    m.apply(Action::StartWave).unwrap();
+    steps(&mut m, 100);
+    let r = RunRecord::from_match(&m);
+    let s = replay(&r, level_map()).unwrap_or_else(|e| panic!("rejected: {e}"));
+    assert_eq!(s.final_hash, r.end.hash);
+    let tampered = |i: usize, other: Target| {
+        let mut t = r.clone();
+        let Action::PlayCard { target, .. } = &mut t.actions[i].action else { panic!("{:?}", t.actions[i]) };
+        *target = other;
+        rejected(&t, level_map())
+    };
+    // Another legal order: the deck differs, the replay diverges at the wave's start.
+    assert_ne!(top[0], top[2], "seed {seed}: the swap must change the deck");
+    assert_diverged(tampered(0, Target::Order(vec![0, 1, 2])), 0, 1);
+    // The discard holds one card: any other pick is refused.
+    match tampered(1, Target::Discard(1)) {
+        VerifyError::IllegalAction { index: 1, reason: ActionError::NotInDiscard { index: 1 }, .. } => {}
+        e => panic!("{e:?}"),
+    }
 }

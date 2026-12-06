@@ -12,8 +12,8 @@ export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_
 export type CardKind = "fortification" | "armament" | "buff" | "tactical" | "troop" | "trap" | "lure" | "logistics";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
-export type TargetKind = "buildings" | "polyline" | "point" | "points" | "none";
-export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] } | { points: [number, number][] } | "none";
+export type TargetKind = "buildings" | "polyline" | "point" | "points" | "none" | "order" | "discard";
+export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] } | { points: [number, number][] } | "none" | { order: number[] } | { discard: number };
 
 /** sim-core `Action` (tagged `type`, snake_case): the input log. */
 export type Action =
@@ -74,6 +74,9 @@ export interface HandCard {
   keywords: CardKeyword[];
   keep: boolean;
   playable: boolean;
+  /** Card ids to choose among: the top of the deck, next card first
+   *  (`order`), or the discard, oldest first (`discard`); else empty. */
+  choices: string[];
 }
 
 /** sim-core `Structure`. */

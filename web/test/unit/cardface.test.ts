@@ -42,6 +42,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   car_alarm: [["pull", "100 m"], ["duration", "10 s"]],
   radio_hq: [["draw", "2"]],
   quartermaster: [["draw", "1"]],
+  logistics_officer: [],
+  scavenge: [],
   observation_post: [["area", "60 m"], ["range", "+15%"]],
   ammo_depot: [["area", "60 m"], ["fire_rate", "+25%"]],
   police_patrol: [["units", "×2"], ["area", "30 m"], ["range", "25 m"], ["fire_rate", "1/s"]],
@@ -64,6 +66,8 @@ const LINES: Record<string, string> = {
   gas_trap: "Hurts everyone inside, people too.",
   fuel_ditch: "Lit by the first zombie: burns 10 s.",
   quartermaster: "Draws the first fortification from the top of the deck.",
+  logistics_officer: "Puts the top 3 cards of the deck back in your order.",
+  scavenge: "Takes a card of your choice back from the discard.",
 };
 
 // The targeting ring: weapon range (garrison, unit), strike area, where mines
@@ -96,6 +100,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   car_alarm: { radius: 100, deadZone: 0 },
   radio_hq: null,
   quartermaster: null,
+  logistics_officer: null,
+  scavenge: null,
   observation_post: { radius: 60, deadZone: 0 },
   ammo_depot: { radius: 60, deadZone: 0 },
   police_patrol: { radius: 25, deadZone: 0 },
@@ -106,6 +112,7 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
 // Card keywords, by name, from cards.json.
 const CARD_KEYWORDS: Record<string, string[]> = {
   barbed_wire: ["Surplus"],
+  logistics_officer: ["Surplus"],
   airstrike: ["Consumable"],
 };
 
@@ -274,6 +281,8 @@ const TIPS: Record<string, Record<string, string>> = {
   quartermaster: {
     draw: "Draws the first fortification card from the top of the deck, if there is one. The rest of the deck keeps its order.",
   },
+  logistics_officer: {},
+  scavenge: {},
   observation_post: {
     area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
     range: "Garrisons in the area reach 15% farther.",

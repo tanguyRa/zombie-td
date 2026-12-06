@@ -271,7 +271,10 @@ with its hash checks. Step by step:
      match), or drag a Fuel ditch (up to 60 m; the first zombie on it
      lights it, it burns everyone on it for 10 s, then it is gone);
    - **logistics** (Radio HQ, Quartermaster): no target, press **Play** in
-     the panel and the drawn cards join the hand.
+     the panel and the drawn cards join the hand. Logistics officer lists
+     the top 3 cards of the deck in the panel, next card first: **▲**
+     moves one up, **Play** puts them back in that order. Scavenge lists
+     the discard: click the card to take back, then **Play**.
    A refused play says why (for example "fence is 512 m, Light fence allows
    400 m"). **Mulligan** (1 supply, once per wave, before playing a card)
    draws a new hand. **Keep** on a card keeps it for the next wave (up to
