@@ -7,7 +7,7 @@ use sim_core::grid::{Grid, WALK, WATER};
 use sim_core::level::{self, LevelPack};
 use sim_core::mapsnap;
 use sim_core::match_::{BuildingChunk, Match, MatchError, MatchSetup};
-use sim_core::sim::ABSENT;
+use sim_core::sim::{ABSENT, RUNNER, ZOMBIE};
 use sim_core::Sim;
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 2]> {
@@ -72,17 +72,32 @@ fn an_island_is_not_water() {
 
 #[test]
 fn agents_never_enter_water() {
+    agents_stay_out_of_water(0.0);
+}
+
+#[test]
+fn runners_never_enter_water() {
+    agents_stay_out_of_water(1.0);
+}
+
+/// Runs the bridged river city 600 ticks with every new zombie a runner
+/// at `runner_chance` 1, and checks nobody stands on a water cell.
+fn agents_stay_out_of_water(runner_chance: f32) {
     let mut sim = Sim::new(&river_city(true), common::cfg(), 1500, 3);
+    sim.runner_chance = runner_chance;
     sim.start();
+    let mut runners = false;
     for t in 0..600 {
         sim.step();
         for i in 0..sim.n {
             if sim.state[i] != ABSENT {
                 let c = sim.grid.cell_of(sim.x[i], sim.y[i]);
                 assert_ne!(sim.grid.kind[c], WATER, "tick {t}: agent {i} in the water at ({}, {})", sim.x[i], sim.y[i]);
+                runners |= sim.state[i] == ZOMBIE && sim.zombie_type[i] == RUNNER;
             }
         }
     }
+    assert_eq!(runners, runner_chance > 0.0, "runners in play");
 }
 
 #[test]

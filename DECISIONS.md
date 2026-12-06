@@ -2898,8 +2898,13 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   rings and bridge lines (integer centimetres, chunk order) only when
   either is present, so maps without water keep their snapshot hashes. The
   new `bridge_half_width_m` changed the config hash: `SIM_RULES_VERSION` 5
-  (on top of zombie types' 4); the golden record's final and map hashes
-  did not move.
+  (on top of zombie types' 4; `GOLDEN_HASHES` entry: config
+  `5c368919d86f09ae`). The golden record's final and map hashes did not
+  move, nor did the match, bot-prep and native fixtures: the committed
+  levels have no water, so the scripted match still repairs a fence and
+  the browser scenario's seed 1 still does (5 repairs, 19,185 ticks under
+  `node e2e/bot-check.mts 1`). Runners stay out of water like walkers
+  (one movement rule for every zombie; tested in `water.rs`).
 - **Drawing:** the worker sends the water cells with the building geometry
   (again when either count changes); the map draws them as a one pixel per
   cell bitmap layer (`water`) under the buildings, so what is drawn is
