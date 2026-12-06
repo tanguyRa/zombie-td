@@ -27,6 +27,7 @@ const EXPECTED: Record<string, [string, string][]> = {
   militia: [["buildings", "×4"], ["range", "25 m"], ["damage", "34"], ["fire_rate", "1/s"]],
   machine_gun_nest: [["buildings", "×1"], ["range", "35 m"], ["damage", "25"], ["fire_rate", "8/s"]],
   mortar: [["buildings", "×2"], ["range", "90 m"], ["damage", "60"], ["fire_rate", "0.5/s"], ["dead_zone", "20 m"], ["splash", "8 m"]],
+  anti_tank_team: [["buildings", "×1"], ["range", "50 m"], ["damage", "200"], ["fire_rate", "0.5/s"]],
   sniper_nest: [["buildings", "×1"], ["range", "120 m"], ["damage", "100"], ["fire_rate", "0.67/s"]],
   grenades: [["delay", "1 s"], ["area", "8 m"], ["damage", "100"]],
   paratrooper: [["delay", "10 s"], ["scatter", "15 m"], ["range", "30 m"], ["fire_rate", "5/s"]],
@@ -50,7 +51,8 @@ const EXPECTED: Record<string, [string, string][]> = {
 
 const LINES: Record<string, string> = {
   quarantine_zone: "Slows everyone inside. Never wears out.",
-  sniper_nest: "One shot, one kill.",
+  anti_tank_team: "Aims at the toughest zombie in range.",
+  sniper_nest: "One shot, one kill. Aims at the farthest zombie in range.",
   paratrooper: "Lands near the point and hunts.",
   airstrike: "Every undead in the area dies.",
   armored_patrol: "Loops its route all wave. Zombies can wreck it.",
@@ -79,6 +81,7 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   militia: { radius: 25, deadZone: 0 },
   machine_gun_nest: { radius: 35, deadZone: 0 },
   mortar: { radius: 90, deadZone: 20 },
+  anti_tank_team: { radius: 50, deadZone: 0 },
   sniper_nest: { radius: 120, deadZone: 0 },
   grenades: { radius: 8, deadZone: 0 },
   paratrooper: { radius: 30, deadZone: 0 },
@@ -198,6 +201,12 @@ const TIPS: Record<string, Record<string, string>> = {
     fire_rate: "0.5 shots per second: 30 damage per second, about one zombie every 4.0 s.",
     dead_zone: "Can't fire at zombies closer than 20 m. Cover it with another weapon or a fence.",
     splash: "Each shell hits every zombie within 8 m of where it lands.",
+  },
+  anti_tank_team: {
+    buildings: "Arms 1 building: click each one on the map.",
+    range: "Fires at zombies up to 50 m away.",
+    damage: "200 damage per hit. Zombies have 100 HP, so one needs 1 hit.",
+    fire_rate: "0.5 shots per second: 100 damage per second, about one zombie every 2.0 s.",
   },
   sniper_nest: {
     buildings: "Arms 1 building: click each one on the map.",

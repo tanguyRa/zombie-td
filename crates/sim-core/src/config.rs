@@ -289,7 +289,7 @@ impl Config {
     }
     /// The single-wave tower (and the base of the Rifles card).
     pub fn tower_weapon(&self) -> crate::sim::Weapon {
-        crate::sim::Weapon { range_m: self.tower_range_m, min_range_m: 0.0, damage: self.tower_damage, period_ticks: self.tower_period_ticks(), splash_m: 0.0 }
+        crate::sim::Weapon { range_m: self.tower_range_m, min_range_m: 0.0, damage: self.tower_damage, period_ticks: self.tower_period_ticks(), splash_m: 0.0, aim: crate::cards::Aim::Nearest }
     }
     pub fn max_ticks(&self) -> u32 {
         self.max_game_seconds * self.tick_hz

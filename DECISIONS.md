@@ -3641,3 +3641,26 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   sim holds). The
   card faces show area and damage (gas, with the targeting ring) and
   length, damage and burn (ditch, dragged like a spike strip).
+
+## Garrison targeting (Anti-tank team, Sniper nest)
+
+- **A weapon's aim is card data** (`docs/CARDS.md`, "Kill: garrisons"):
+  `"aim"` in a card's weapon, `nearest` (the default, so every other card
+  is unchanged), `farthest` or `toughest` (`cards::Aim`, carried on
+  `Weapon`). Sniper nest aims at the farthest zombie in range; Anti-tank
+  team (uncommon, 3: 1 building, 50 m, 200 damage, 0.5/s) at the
+  toughest. Troop and unit weapons read the same field; none sets it.
+  The anti-tank team is appended to `cards.json`, so the other cards keep
+  their indices; it is not in the starter deck.
+- **Toughest is the most HP left**, not the zombie type: a heavy (400 HP)
+  comes before a walker, but a heavy shot down to 50 HP comes after a
+  fresh walker. Equal HP goes to the nearest, then the lowest agent index;
+  equal distance (nearest, farthest) to the lowest agent index, as before.
+- **One search, three orders:** `Sim::aimed_slot_beyond` is the old
+  nearest-zombie scan of the spatial hash with the comparison chosen by
+  the aim; `nearest_slot_beyond` (everything else that looks for the
+  nearest agent) calls it with `Aim::Nearest`. A mortar's dead zone still
+  applies before the aim, and its splash is centred on the aimed target.
+- **Hashes**: the cards hash changed (`SIM_RULES_VERSION` 18,
+  `GOLDEN_HASHES`: cards `ce7380fa0320b31b`; final hash `2adbcffeb17f5f43`
+  and config unchanged, the starter deck has neither card).

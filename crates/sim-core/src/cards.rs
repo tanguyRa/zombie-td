@@ -110,12 +110,27 @@ pub struct WeaponDef {
     pub fire_rate: f32,
     #[serde(default)]
     pub splash_m: f32,
+    #[serde(default)]
+    pub aim: Aim,
 }
 
 impl WeaponDef {
     pub fn weapon(&self, cfg: &Config) -> Weapon {
-        Weapon { range_m: self.range_m, min_range_m: self.min_range_m, damage: self.damage, period_ticks: cfg.period_ticks(self.fire_rate), splash_m: self.splash_m }
+        Weapon { range_m: self.range_m, min_range_m: self.min_range_m, damage: self.damage, period_ticks: cfg.period_ticks(self.fire_rate), splash_m: self.splash_m, aim: self.aim }
     }
+}
+
+/// Which zombie in range a weapon shoots. Ties go to the lowest agent index
+/// (for `Toughest`, to the nearest first).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Aim {
+    #[default]
+    Nearest,
+    /// The farthest (sniper nest).
+    Farthest,
+    /// The one with the most HP left (anti-tank team).
+    Toughest,
 }
 
 /// What a troop does all wave (docs/CARDS.md, "Troop"); the card decides it.

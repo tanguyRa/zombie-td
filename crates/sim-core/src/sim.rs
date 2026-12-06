@@ -1,7 +1,7 @@
 //! The simulation: struct-of-arrays agents, spatial hash, flow fields, rules,
 //! towers and fences, advanced by a fixed-order tick.
 
-use crate::cards::Behaviour;
+use crate::cards::{Aim, Behaviour};
 use crate::config::Config;
 use crate::field::{self, Dial, FieldGrid, Mode, DIR_UNIT, INF};
 use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WATER};
@@ -126,6 +126,8 @@ pub struct Weapon {
     pub period_ticks: u32,
     /// Every zombie within this radius of the target is hit too. 0: none.
     pub splash_m: f32,
+    /// Which zombie in range it shoots.
+    pub aim: Aim,
 }
 
 /// A shooter: a garrisoned building, or a unit (`building == NO_BUILDING`)
@@ -1290,6 +1292,12 @@ impl Sim {
     /// `nearest_of_state_beyond` plus the agent's spatial-hash slot (its
     /// hash-time position is `hx[slot]`, `hy[slot]`).
     fn nearest_slot_beyond(&self, x: f32, y: f32, r: f32, min_r: f32, state: u8, skip: usize) -> Option<(usize, f32, usize)> {
+        self.aimed_slot_beyond(x, y, r, min_r, state, skip, Aim::Nearest)
+    }
+
+    /// `nearest_slot_beyond`, picking the agent `aim` says instead of the
+    /// nearest.
+    fn aimed_slot_beyond(&self, x: f32, y: f32, r: f32, min_r: f32, state: u8, skip: usize, aim: Aim) -> Option<(usize, f32, usize)> {
         let min2 = min_r * min_r;
         let bm = self.bucket_m;
         let bx0 = (((x - r) / bm).max(0.0)) as usize;
@@ -1315,7 +1323,18 @@ impl Sim {
                         continue;
                     }
                     let d2 = dx * dx + dy * dy;
-                    if d2 <= r2 && d2 >= min2 && best.map_or(true, |(bj, bd, _)| d2 < bd || (d2 == bd && j < bj)) {
+                    if d2 > r2 || d2 < min2 {
+                        continue;
+                    }
+                    let better = best.map_or(true, |(bj, bd, _)| {
+                        let nearer = d2 < bd || (d2 == bd && j < bj);
+                        match aim {
+                            Aim::Nearest => nearer,
+                            Aim::Farthest => d2 > bd || (d2 == bd && j < bj),
+                            Aim::Toughest => self.hp[j] > self.hp[bj] || (self.hp[j] == self.hp[bj] && nearer),
+                        }
+                    });
+                    if better {
                         best = Some((j, d2, k));
                     }
                 }
@@ -2255,7 +2274,7 @@ impl Sim {
             }
             let (tx, ty) = (self.towers[t].x, self.towers[t].y);
             let w = self.towers[t].weapon;
-            if let Some((j, _, slot)) = self.nearest_slot_beyond(tx, ty, w.range_m, w.min_range_m, ZOMBIE, usize::MAX) {
+            if let Some((j, _, slot)) = self.aimed_slot_beyond(tx, ty, w.range_m, w.min_range_m, ZOMBIE, usize::MAX, w.aim) {
                 self.towers[t].shots += 1;
                 self.towers[t].cooldown = w.period_ticks;
                 if w.splash_m > 0.0 {

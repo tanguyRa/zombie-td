@@ -178,7 +178,7 @@ building's band:
 | Rifles *(existing)* | common | 3 | 3 | 40 m | 34 | 2 | |
 | Machine-gun nest *(existing)* | uncommon | 3 | 1 | 35 m | 25 | 8 | |
 | Mortar *(existing)* | uncommon | 4 | 2 | 20–90 m | 60 | 0.5 | 8 m splash |
-| Anti-tank team | uncommon | 3 | 1 | 50 m | 200 | 0.5 | Aims at the toughest zombie in range |
+| Anti-tank team *(existing)* | uncommon | 3 | 1 | 50 m | 200 | 0.5 | Aims at the toughest zombie in range |
 | Sniper nest *(existing)* | rare | 3 | 1 | 120 m | 100 | 0.67 | Aims at the farthest zombie in range |
 
 ### Kill: troops (P, stay the whole wave)

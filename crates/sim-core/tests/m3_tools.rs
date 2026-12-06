@@ -205,7 +205,7 @@ fn soldier_hunting_outside(east: u8) -> bool {
     sim.stats.civilians -= 1;
     sim.x[0] = cx;
     sim.y[0] = cy;
-    let weapon = Weapon { range_m: 3.0, min_range_m: 0.0, damage: 0, period_ticks: 10, splash_m: 0.0 };
+    let weapon = Weapon { range_m: 3.0, min_range_m: 0.0, damage: 0, period_ticks: 10, splash_m: 0.0, aim: sim_core::cards::Aim::Nearest };
     let mut t = Tower::unit(cx, cy, weapon, 0, Vec::new(), 1.5 * sim.cfg.dt());
     t.agent = 0;
     sim.towers.push(t);

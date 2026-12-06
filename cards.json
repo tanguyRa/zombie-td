@@ -81,9 +81,9 @@
     },
     {
       "id": "sniper_nest", "name": "Sniper nest", "rarity": "rare", "kind": "armament", "cost": 3,
-      "text": "Equip 1 building with a sniper: very long range, one shot one kill.",
-      "line": "One shot, one kill.",
-      "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 120.0, "damage": 100, "fire_rate": 0.67 } }
+      "text": "Equip 1 building with a sniper: very long range, one shot one kill on the farthest zombie in range.",
+      "line": "One shot, one kill. Aims at the farthest zombie in range.",
+      "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 120.0, "damage": 100, "fire_rate": 0.67, "aim": "farthest" } }
     },
     {
       "id": "spike_strip", "name": "Spike strip", "rarity": "common", "kind": "trap", "cost": 1,
@@ -185,6 +185,12 @@
       "text": "A 60 m fuel ditch. The first zombie to reach it lights it: 25 damage per second to everyone on it for 10 s, then it is gone.",
       "line": "Lit by the first zombie: burns 10 s.",
       "effect": { "type": "ditch", "length_m": 60.0, "damage": 25, "interval_s": 1.0, "burn_s": 10.0 }
+    },
+    {
+      "id": "anti_tank_team", "name": "Anti-tank team", "rarity": "uncommon", "kind": "armament", "cost": 3,
+      "text": "Equip 1 building with an anti-tank team: slow, heavy hits on the toughest zombie in range.",
+      "line": "Aims at the toughest zombie in range.",
+      "effect": { "type": "garrison", "buildings": 1, "weapon": { "range_m": 50.0, "damage": 200, "fire_rate": 0.5, "aim": "toughest" } }
     }
   ]
 }

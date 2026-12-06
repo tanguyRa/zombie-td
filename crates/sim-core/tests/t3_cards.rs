@@ -482,6 +482,50 @@ fn building_bands_from_ground_area() {
     assert!(bad.match_.validate(bad.wave8_radius_m).is_err());
 }
 
+/// Who a card's garrison shoots first, from (100, 100), among standing
+/// zombies at the given (dx, heavy): the index of the one hit.
+fn first_target(card: &str, zombies: &[(f32, bool)]) -> usize {
+    let mut cfg = frozen_cfg();
+    (cfg.heavy_speed, cfg.runner_speed) = (0.0, 0.0);
+    let n = zombies.len();
+    let mut sim = Sim::new(&sim_core::level::open_field(300.0), cfg.clone(), n as u32 + 1, 9);
+    sim.x[n] = 280.0;
+    sim.y[n] = 280.0;
+    for (i, &(dx, heavy)) in zombies.iter().enumerate() {
+        sim.heavy_chance = if heavy { 1.0 } else { 0.0 };
+        sim.force_zombie(i, 100.0 + dx, 100.0);
+        assert_eq!(sim.zombie_type[i] == HEAVY, heavy);
+    }
+    let db = CardDb::default_cards();
+    let Effect::Garrison { weapon, .. } = &db.get(card).unwrap().effect else { panic!("{card} is no garrison") };
+    sim.towers.push(Tower::garrison(0, 100.0, 100.0, weapon.weapon(&cfg)));
+    let hp0 = sim.hp.clone();
+    sim.start_without_outbreak();
+    sim.step();
+    let hit: Vec<usize> = (0..n).filter(|&i| sim.hp[i] < hp0[i]).collect();
+    assert_eq!((sim.towers[0].shots, hit.len()), (1, 1), "{card}: one shot, one zombie hit");
+    hit[0]
+}
+
+#[test]
+fn garrisons_aim_by_their_card() {
+    // An anti-tank team shoots the heavy, not the nearer walker; between
+    // zombies as tough, the nearer.
+    assert_eq!(first_target("anti_tank_team", &[(10.0, false), (40.0, true), (20.0, false)]), 1);
+    assert_eq!(first_target("anti_tank_team", &[(30.0, false), (10.0, false), (60.0, true)]), 1);
+    // A sniper shoots the farthest zombie in range, not one beyond it.
+    assert_eq!(first_target("sniper_nest", &[(20.0, true), (100.0, false), (60.0, false), (130.0, false)]), 1);
+    // The others still shoot the nearest.
+    for card in ["rifles", "hunting_rifles", "militia", "machine_gun_nest"] {
+        assert_eq!(first_target(card, &[(20.0, true), (10.0, false), (15.0, false)]), 1, "{card}");
+    }
+    assert_eq!(first_target("mortar", &[(10.0, false), (60.0, true), (40.0, false)]), 2);
+    let db = CardDb::default_cards();
+    let at = db.get("anti_tank_team").unwrap();
+    assert_eq!((at.kind, at.rarity, at.cost), (CardKind::Armament, Rarity::Uncommon, 3));
+    assert!(matches!(at.effect, Effect::Garrison { buildings: 1, weapon } if (weapon.range_m, weapon.damage, weapon.fire_rate) == (50.0, 200, 0.5)));
+}
+
 #[test]
 fn garrison_range_scales_with_building_band() {
     let mut m = mono("sniper_nest", 30);
