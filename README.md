@@ -266,7 +266,9 @@ with its hash checks. Step by step:
    - **traps**: drag a Spike strip across a street (up to 30 m; it hurts
      and slows every zombie crossing it, all match), or click a point for
      Landmines (3 mines scattered near it; each bursts on the first zombie
-     to reach it, hurting everyone around, and is gone).
+     to reach it, hurting everyone around, and is gone);
+   - **logistics** (Radio HQ, Quartermaster): no target, press **Play** in
+     the panel and the drawn cards join the hand.
    A refused play says why (for example "fence is 512 m, Light fence allows
    400 m"). **Mulligan** (1 supply, once per wave, before playing a card)
    draws a new hand. **Keep** on a card keeps it for the next wave (up to

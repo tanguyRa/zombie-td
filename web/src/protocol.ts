@@ -9,11 +9,11 @@ import type { BuildingChunk } from "./map/chunks";
 // meters (grid origin at a corner).
 
 export type MatchPhase = "prep" | "running" | "wave_won" | "wave_lost" | "match_won";
-export type CardKind = "fortification" | "armament" | "tactical" | "trap" | "lure";
+export type CardKind = "fortification" | "armament" | "tactical" | "trap" | "lure" | "logistics";
 /** A card keyword (cards.json `keywords`). */
 export type CardKeyword = "consumable" | "surplus";
-export type TargetKind = "buildings" | "polyline" | "point" | "points";
-export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] } | { points: [number, number][] };
+export type TargetKind = "buildings" | "polyline" | "point" | "points" | "none";
+export type Target = { buildings: number[] } | { polyline: [number, number][] } | { point: [number, number] } | { points: [number, number][] } | "none";
 
 /** sim-core `Action` (tagged `type`, snake_case): the input log. */
 export type Action =

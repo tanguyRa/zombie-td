@@ -3235,3 +3235,41 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Traps**: lured zombies cross spike strips and set off mines like any
   other zombie; neither hurts the bait (a mine burst damages agents only).
   Bait behind a minefield or a spike strip is the intended combo.
+
+## Logistics cards
+
+- **A new kind, `logistics`** (`CardKind::Logistics`), played in prep like
+  fortifications and armaments. Its cards take no target: `Target::None`,
+  serialised `"target": "none"` in the input log, `TargetKind::None`
+  ("must target nothing" when another target is sent).
+- **Radio HQ** (common, 1): `{"type": "draw", "cards": 2}`, the match's
+  normal draw, so the discard is reshuffled into the deck when it runs
+  out (`deck_rng`, the wave's `DECK` stream).
+- **Quartermaster** (common, 1): `{"type": "draw_first", "kind":
+  "fortification"}` takes the topmost card of that kind out of the deck;
+  the others keep their order and the discard is never reshuffled. With
+  none in the deck it draws nothing and is still paid and discarded.
+- **Safe-area cards are the `fortification` kind.** The ticket lists
+  fence, checkpoint, quarantine zone, safe house and shelter; fences,
+  Checkpoint (#26) and Quarantine zone (#25) are `fortification` cards, so
+  Safe house and Fortified shelter (#33) must be too for Quartermaster to
+  find them (or `draw_first` takes a list of kinds then).
+- **Traps and lures are not safe-area cards.** Spike strip and Landmines
+  (`trap`), Bait (`lure`) and Car alarm (`tactical`) have their own kinds,
+  so Quartermaster skips them: they slow or pull zombies, they don't wall
+  off an area. Gates and quarantine junk are `fortification` and are drawn.
+- **The played card resolves before it is discarded**: a Radio HQ whose
+  draw reshuffles the discard does not shuffle itself back in. Drawn cards
+  join the end of the hand.
+- **Browser**: a `none` card selected shows the targeting panel with a
+  **Play** button (no map click), so a misclick on a card never spends it.
+  The card face shows a `draw` stat (2 for Radio HQ, 1 for Quartermaster
+  with its line naming the fortification).
+- **Rules version 11.** New cards change the cards hash, so
+  `SIM_RULES_VERSION` is 11 (on top of the lures' 10) and the golden record
+  is regenerated (cards hash only, `1765bd2d8a890d3a`; its final hash does not
+  move, the starter deck is unchanged).
+- **The logistics e2e sets its deck up like the trap, gate and lure
+  specs**: inline, after `profile.ready`, before clicking the level.
+  `openLevel` takes no `beforeStart` hook: it only waits for `__zt`, not
+  for the profile, so a hook there could import before the profile loads.

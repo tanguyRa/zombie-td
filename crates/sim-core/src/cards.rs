@@ -31,8 +31,8 @@ impl std::fmt::Display for Rarity {
     }
 }
 
-/// When a card can be played: fortifications, armaments, traps and lures in prep,
-/// tactical cards while the wave runs.
+/// When a card can be played: fortifications, armaments, traps, lures and
+/// logistics in prep, tactical cards while the wave runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -41,6 +41,8 @@ pub enum CardKind {
     Tactical,
     Trap,
     Lure,
+    /// Works the deck and the hand (draws), not the map.
+    Logistics,
 }
 
 impl std::fmt::Display for CardKind {
@@ -51,6 +53,7 @@ impl std::fmt::Display for CardKind {
             CardKind::Tactical => "tactical",
             CardKind::Trap => "trap",
             CardKind::Lure => "lure",
+            CardKind::Logistics => "logistics",
         })
     }
 }
@@ -74,6 +77,8 @@ pub enum TargetKind {
     Point,
     /// Up to the card's count of points (checkpoint gates).
     Points,
+    /// No target: the card acts on the deck and the hand.
+    None,
 }
 
 impl std::fmt::Display for TargetKind {
@@ -84,6 +89,7 @@ impl std::fmt::Display for TargetKind {
             TargetKind::Polyline => "a line",
             TargetKind::Point => "a point",
             TargetKind::Points => "points",
+            TargetKind::None => "nothing",
         })
     }
 }
@@ -107,7 +113,8 @@ impl WeaponDef {
 }
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
-/// `garrison`, `unit`, `strike`, `spikes`, `mines`, `lure`.
+/// `garrison`, `unit`, `strike`, `spikes`, `mines`, `lure`, `draw`,
+/// `draw_first`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -158,6 +165,11 @@ pub enum Effect {
         #[serde(default)]
         duration_s: f32,
     },
+    /// Draw `cards` cards (the discard is reshuffled if the deck runs out).
+    Draw { cards: u32 },
+    /// Draw the topmost card of `kind` in the deck, if any; the rest of the
+    /// deck keeps its order and the discard is not reshuffled.
+    DrawFirst { kind: CardKind },
 }
 
 impl Effect {
@@ -168,6 +180,7 @@ impl Effect {
             Effect::Garrison { .. } => TargetKind::Buildings,
             Effect::Unit { follows_path: true, .. } => TargetKind::Polyline,
             Effect::Unit { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
+            Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
         }
     }
     /// The card kind this effect belongs to.
@@ -179,6 +192,7 @@ impl Effect {
             Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
             Effect::Lure { .. } => CardKind::Lure,
+            Effect::Draw { .. } | Effect::DrawFirst { .. } => CardKind::Logistics,
         }
     }
 }
@@ -318,6 +332,8 @@ impl CardDb {
                 Effect::Spikes { length_m, slow_s, .. } => *length_m > 0.0 && *slow_s >= 0.0,
                 Effect::Mines { mines, scatter_m, trigger_m, radius_m, .. } => *mines > 0 && *scatter_m >= 0.0 && *trigger_m > 0.0 && *radius_m > 0.0,
                 Effect::Lure { radius_m, hp, duration_s } => *radius_m > 0.0 && *hp >= 0.0 && *duration_s >= 0.0 && (*hp > 0.0 || *duration_s > 0.0),
+                Effect::Draw { cards } => *cards > 0,
+                Effect::DrawFirst { .. } => true,
             };
             if !ok {
                 return Err(format!("cards: {} has invalid effect numbers", c.id));

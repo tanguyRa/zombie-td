@@ -134,6 +134,17 @@
       "id": "car_alarm", "name": "Car alarm", "rarity": "common", "kind": "tactical", "cost": 1,
       "text": "During a wave: zombies within 100 m head for a point for 10 s.",
       "effect": { "type": "lure", "radius_m": 100.0, "duration_s": 10.0 }
+    },
+    {
+      "id": "radio_hq", "name": "Radio HQ", "rarity": "common", "kind": "logistics", "cost": 1,
+      "text": "Draw 2 cards.",
+      "effect": { "type": "draw", "cards": 2 }
+    },
+    {
+      "id": "quartermaster", "name": "Quartermaster", "rarity": "common", "kind": "logistics", "cost": 1,
+      "text": "Draw the first fortification card from the top of your deck, if there is one.",
+      "line": "Draws the first fortification from the top of the deck.",
+      "effect": { "type": "draw_first", "kind": "fortification" }
     }
   ]
 }

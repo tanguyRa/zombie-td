@@ -106,7 +106,7 @@ actions such as the car alarm.
 | Card / keyword | What it does |
 |---|---|
 | **Radio HQ** | Draw cards. |
-| **Quartermaster** | Draw the top fortification card of your deck (not a free search). Draws nothing if there is none. |
+| **Quartermaster** | Draw the top fortification (safe-area) card of your deck (not a free search). Draws nothing if there is none. |
 | **Scavenge** | Take a card from the discard back to hand. |
 | **Logistics officer** | Look at the top cards of the deck and reorder them. |
 | **Surplus** (keyword) | If discarded unplayed at the end of a wave, gain supply. |

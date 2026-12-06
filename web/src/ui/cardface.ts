@@ -26,7 +26,9 @@ export type EffectDef =
   | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef }
   | { type: "spikes"; length_m: number; damage: number; slow_s: number }
   | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number }
-  | { type: "lure"; radius_m: number; hp?: number; duration_s?: number };
+  | { type: "lure"; radius_m: number; hp?: number; duration_s?: number }
+  | { type: "draw"; cards: number }
+  | { type: "draw_first"; kind: CardKind };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -45,7 +47,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -185,6 +187,12 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "trap",
     short: "Spikes and mines laid on the map.",
     long: () => "Lay it on the map during prep. It waits there for the zombies that cross it, for the rest of the match or until it goes off.",
+  },
+  logistics: {
+    name: "Logistics",
+    icon: "logistics",
+    short: "Works your deck: draws cards.",
+    long: () => "Play it during prep: it draws cards into your hand instead of putting anything on the map.",
   },
   common: rarity("Common", "common"),
   uncommon: rarity("Uncommon", "uncommon"),
@@ -350,6 +358,15 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     short: "How long it lasts.",
     long: (c) => (c.effect.type === "lure" ? `Rings for ${fmt(c.effect.duration_s ?? 0)} s, then the zombies go back to their route.` : ""),
   },
+  draw: {
+    name: "Draw",
+    icon: "draw",
+    short: "Cards drawn into your hand.",
+    long: (c) =>
+      c.effect.type === "draw" ? `Draws ${plural(c.effect.cards, "card")} from the top of the deck. If the deck runs out, the discard pile is shuffled into it.`
+      : c.effect.type === "draw_first" ? `Draws the first ${c.effect.kind} card from the top of the deck, if there is one. The rest of the deck keeps its order.`
+      : "",
+  },
 };
 
 /** When a card can be played: prep, or while a wave runs. */
@@ -364,8 +381,8 @@ export interface CardFace {
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
    *  the strike's area, where mines land or the lure's pull, and the weapon's
-   *  dead zone (0 without one). Fences, gates, quarantine zones and spike
-   *  strips have none. */
+   *  dead zone (0 without one). Fences, gates, quarantine zones, spike
+   *  strips and logistics cards have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -414,9 +431,15 @@ export function cardFace(c: CardDef): CardFace {
       if (e.hp) s.push(["toughness", String(e.hp)]);
       if (e.duration_s) s.push(["duration", `${e.duration_s} s`]);
       break;
+    case "draw":
+      s.push(["draw", String(e.cards)]);
+      break;
+    case "draw_first":
+      s.push(["draw", "1"]);
+      break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" ? null
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "draw" || e.type === "draw_first" ? null
     : e.type === "strike" || e.type === "lure" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };

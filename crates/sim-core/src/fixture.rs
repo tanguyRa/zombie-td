@@ -53,6 +53,7 @@ pub fn fixture_prep_plays(m: &mut crate::match_::Match) {
             }
             TargetKind::Point => Target::Point([cx, cy]),
             TargetKind::Points => break,
+            TargetKind::None => Target::None,
         };
         if m.apply(Action::PlayCard { hand_index: c.hand_index, target }).is_err() {
             break;

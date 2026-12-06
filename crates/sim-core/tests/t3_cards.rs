@@ -2248,3 +2248,95 @@ fn a_wall_between_a_zombie_and_the_bait_blocks_the_pull() {
     };
     assert_eq!(walled(true), walled(false));
 }
+
+// ------------------------------------------------------------------ logistics
+
+#[test]
+fn radio_hq_and_quartermaster_are_untargeted_prep_cards() {
+    let db = CardDb::default_cards();
+    for (id, effect) in [("radio_hq", Effect::Draw { cards: 2 }), ("quartermaster", Effect::DrawFirst { kind: CardKind::Fortification })] {
+        let c = db.get(id).unwrap();
+        assert_eq!((c.kind, c.rarity, c.cost, &c.effect), (CardKind::Logistics, Rarity::Common, 1, &effect), "{id}");
+        assert_eq!(c.effect.target_kind(), TargetKind::None);
+    }
+    let mut m = mono("radio_hq", 60);
+    let [cx, cy] = m.center();
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx, cy]) }), Err(ActionError::WrongTarget { card: "radio_hq".into(), expected: TargetKind::None }));
+    m.apply(Action::StartWave).unwrap();
+    assert_eq!(
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::None }),
+        Err(ActionError::CardWrongPhase { card: "radio_hq".into(), kind: CardKind::Logistics, phase: Phase::Running })
+    );
+}
+
+#[test]
+fn radio_hq_draws_two_and_reshuffles_the_discard_when_the_deck_runs_out() {
+    let mut m = mono("radio_hq", 61);
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    let (hand, deck, supply) = (m.hand_ids().len(), owned(m.debug_deck_ids()), m.supply());
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::None }).unwrap();
+    assert_eq!(m.hand_ids().len(), hand + 1, "one played, two drawn");
+    assert_eq!(owned(m.debug_deck_ids()), deck[2..], "the top two cards were drawn");
+    assert_eq!((m.discard_ids(), m.supply()), (vec!["radio_hq"], supply - 1));
+    // Keep playing: the deck runs out and the discard is reshuffled into it.
+    while m.reshuffles() == 0 {
+        let (hand, deck) = (m.hand_ids().len(), m.deck_count());
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::None }).unwrap();
+        if m.reshuffles() > 0 {
+            assert!(deck < 2, "reshuffled with {deck} cards left");
+            assert_eq!(m.hand_ids().len(), hand + 1, "still drew two");
+        }
+    }
+    assert_eq!(all_cards(&m).len(), 20);
+}
+
+#[test]
+fn quartermaster_draws_the_topmost_fortification_and_leaves_the_rest_in_order() {
+    let deck = ids(&[("quartermaster", 5), ("rifles", 12), ("light_fence", 3)]);
+    // A seed whose deck has a fortification under at least one other card,
+    // and the quartermaster in hand.
+    let mut m = (1..200u64)
+        .map(|seed| match_with(common::cfg(), deck.clone(), seed))
+        .find(|m| m.hand_ids().contains(&"quartermaster") && m.debug_deck_ids().iter().position(|&c| c == "light_fence").is_some_and(|p| p > 0))
+        .expect("a seed with a buried fence");
+    let before = owned(m.debug_deck_ids());
+    let top = before.iter().position(|c| c == "light_fence").unwrap();
+    let hand = m.hand_ids().len();
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "quartermaster"), target: Target::None }).unwrap();
+    assert_eq!(m.hand_ids().len(), hand);
+    assert_eq!(m.hand_ids().last(), Some(&"light_fence"));
+    let mut rest = before.clone();
+    rest.remove(top);
+    assert_eq!(owned(m.debug_deck_ids()), rest, "the others keep their order");
+    assert_eq!((m.discard_ids(), m.supply()), (vec!["quartermaster"], supply - 1));
+}
+
+#[test]
+fn quartermaster_without_a_fortification_in_the_deck_draws_nothing_and_is_spent() {
+    let mut m = match_with(common::cfg(), ids(&[("quartermaster", 10), ("rifles", 10)]), 62);
+    let q = hand_index_of(&m, "quartermaster");
+    let (hand, deck, supply) = (m.hand_ids().len(), owned(m.debug_deck_ids()), m.supply());
+    m.apply(Action::PlayCard { hand_index: q, target: Target::None }).unwrap();
+    assert_eq!(m.hand_ids().len(), hand - 1);
+    assert_eq!(owned(m.debug_deck_ids()), deck, "no reshuffle, same order");
+    assert_eq!((m.discard_ids(), m.supply(), m.reshuffles()), (vec!["quartermaster"], supply - 1, 0));
+}
+
+#[test]
+fn quartermaster_skips_traps_and_lures_and_draws_a_checkpoint_or_quarantine_zone() {
+    let safe = ["checkpoint", "quarantine_zone"];
+    let deck = ids(&[("quartermaster", 5), ("spike_strip", 4), ("landmines", 3), ("bait", 4), ("checkpoint", 2), ("quarantine_zone", 2)]);
+    // A seed whose deck has a trap or lure above every safe-area card.
+    let mut m = (1..500u64)
+        .map(|seed| match_with(common::cfg(), deck.clone(), seed))
+        .find(|m| m.hand_ids().contains(&"quartermaster") && m.debug_deck_ids().iter().position(|c| safe.contains(c)).is_some_and(|p| p > 0))
+        .expect("a seed with a buried safe-area card");
+    let before = owned(m.debug_deck_ids());
+    let top = before.iter().position(|c| safe.contains(&c.as_str())).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "quartermaster"), target: Target::None }).unwrap();
+    assert_eq!(m.hand_ids().last().copied(), Some(before[top].as_str()));
+    let mut rest = before.clone();
+    rest.remove(top);
+    assert_eq!(owned(m.debug_deck_ids()), rest, "traps and lures above it stay in order");
+}

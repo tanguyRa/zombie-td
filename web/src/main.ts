@@ -607,6 +607,7 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
     if (s.gates.length === 0) return;
     target = { points: s.gates.map((p) => [p[0], p[1]] as [number, number]) };
   }
+  else if (s.card.target === "none") target = "none";
   else if (isFence(s)) {
     if (!s.draft || s.draft.length < 2) return;
     target = { polyline: fencePath(s.draft).map((p) => [p[0], p[1]] as [number, number]) };
@@ -920,7 +921,7 @@ function updateTargeting() {
   ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
   const fence = isFence(sel);
-  place.hidden = c.target !== "buildings" && c.target !== "points" && !fence;
+  place.hidden = c.target !== "buildings" && c.target !== "points" && c.target !== "none" && !fence;
   $("targeting").classList.toggle("over", fence && overLimit(sel, sel.draftInfo));
   if (fence) {
     const limit = fenceLimit(sel);
@@ -951,6 +952,10 @@ function updateTargeting() {
     setHint(`Click a fence where each gate goes, up to ${max} (${sel.gates.length}/${max})`);
     setText(place, `Place (${sel.gates.length}/${max})`);
     place.disabled = sel.gates.length === 0 || sel.busy;
+  } else if (c.target === "none") {
+    setHint("Draws into your hand: no target on the map");
+    setText(place, "Play");
+    place.disabled = sel.busy;
   } else if (c.target === "polyline") {
     const limit = fenceLengthOf(c.card);
     if (!sel.draft) setHint(limit ? `Drag a line on open ground (up to ${limit} m)` : "Drag the route");
@@ -1606,6 +1611,7 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
   tactical: [0xea, 0x6a, 0x43],
   trap: [0xc9, 0xa0, 0x4a],
   lure: [0xe0, 0xb2, 0x3c],
+  logistics: [0xb0, 0x8c, 0xd8],
 };
 /** The selected card's reach around the pointer (a preview: nothing is sent),
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,

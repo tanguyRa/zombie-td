@@ -75,7 +75,7 @@ impl std::fmt::Display for Phase {
 
 /// What a card is played on. Serialised externally tagged:
 /// `{"buildings": [3, 4]}`, `{"polyline": [[x, y], ...]}`, `{"point": [x, y]}`,
-/// `{"points": [[x, y], ...]}` (sim coordinates).
+/// `{"points": [[x, y], ...]}` (sim coordinates), or `"none"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
@@ -87,6 +87,8 @@ pub enum Target {
     Point([f32; 2]),
     /// Points (checkpoint gates: up to the card's count).
     Points(Vec<[f32; 2]>),
+    /// No target (logistics cards).
+    None,
 }
 
 impl Target {
@@ -96,6 +98,7 @@ impl Target {
             Target::Polyline(_) => TargetKind::Polyline,
             Target::Point(_) => TargetKind::Point,
             Target::Points(_) => TargetKind::Points,
+            Target::None => TargetKind::None,
         }
     }
 }
@@ -1407,6 +1410,16 @@ impl Match {
                 let hp = (*hp > 0.0).then_some(*hp);
                 let until_tick = (*duration_s > 0.0).then(|| sim.tick + self.cfg.ticks(*duration_s));
                 sim.lures.push(Lure { x, y, radius_m: *radius_m, hp, until_tick });
+            }
+            // Drawn cards join the end of the hand, so `hand_index` below
+            // is still the played card; it is discarded after it resolves.
+            (Effect::Draw { cards }, Target::None) => self.state.cards.draw(*cards),
+            (Effect::DrawFirst { kind }, Target::None) => {
+                let (defs, cs) = (&self.cards.cards, &mut self.state.cards);
+                if let Some(i) = cs.deck.iter().rposition(|&c| defs[c as usize].kind == *kind) {
+                    let card = cs.deck.remove(i);
+                    cs.hand.push(HandCard { card, keep: false });
+                }
             }
             _ => return Err(ActionError::WrongTarget { card: def.id.clone(), expected }),
         }

@@ -764,6 +764,55 @@ test("trap cards: a spike strip dragged and landmines clicked in prep are drawn 
   await expect.poll(layers).toEqual(["spikes", "mines"]);
 });
 
+test("logistics cards: Radio HQ and Quartermaster are played from the targeting panel and draw into the hand", async ({ page }) => {
+  // A profile deck with 3 Radio HQs and 3 Quartermasters in place of the
+  // starter's Rifles and Hunting rifles; seed 1's first hand holds both.
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const model = x.state.instances.find((c) => c.instanceId === starter.instanceIds[0])!;
+    const cards = ["radio_hq", "radio_hq", "radio_hq", "quartermaster", "quartermaster", "quartermaster"].map((cardId, i) => ({ ...model, cardId, instanceId: `${model.instanceId}-log${i}` }));
+    x.state.instances.push(...cards);
+    x.state.decks.push({ id: "deck-logistics", name: "Logistics", instanceIds: [...cards.map((c) => c.instanceId), ...starter.instanceIds.slice(6)], updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-logistics");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const hand = await hook(page, (h) => h.hand);
+  const ri = hand.findIndex((c) => c.card === "radio_hq");
+  expect(ri >= 0 && hand.some((c) => c.card === "quartermaster"), JSON.stringify(hand.map((c) => c.card))).toBe(true);
+  expect(hand[ri]).toMatchObject({ kind: "logistics", target: "none", playable: true });
+  const st = (await hook(page, (h) => h.status))!;
+
+  // Radio HQ: select it, then Play in the targeting panel: one card played, two drawn.
+  const err = await uiAction(page, async () => {
+    await clickCard(page, ri);
+    await expect(page.locator("#hint")).toHaveText("Draws into your hand: no target on the map");
+    await page.locator("#sel-place").click();
+  });
+  expect(err).toBeNull();
+  await expect(page.locator("#targeting")).toBeHidden();
+  await expect.poll(() => hook(page, (h) => [h.hand.length, h.supply, h.status!.deck_count, h.status!.discard_count])).toEqual([hand.length + 1, st.supply - 1, st.deck_count - 2, 1]);
+
+  // Quartermaster: the hand's new last card is a fortification (the deck has fences).
+  const qi = await hook(page, (h) => h.hand.findIndex((c) => c.card === "quartermaster"));
+  const before = await hook(page, (h) => h.hand.length);
+  const err2 = await uiAction(page, async () => {
+    await clickCard(page, qi);
+    await page.locator("#sel-place").click();
+  });
+  expect(err2).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.status!.discard_count)).toBe(2);
+  const after = await hook(page, (h) => h.hand);
+  expect(after.length).toBe(before);
+  expect(after[after.length - 1].kind).toBe("fortification");
+});
+
 test("fog: the next ring is darkened and holds no agents", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const st = (await hook(page, (h) => h.status))!;

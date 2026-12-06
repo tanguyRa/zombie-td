@@ -37,6 +37,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   landmines: [["area", "8 m"], ["damage", "150"], ["scatter", "10 m"]],
   bait: [["pull", "80 m"], ["toughness", "300"]],
   car_alarm: [["pull", "100 m"], ["duration", "10 s"]],
+  radio_hq: [["draw", "2"]],
+  quartermaster: [["draw", "1"]],
 };
 
 const LINES: Record<string, string> = {
@@ -47,11 +49,12 @@ const LINES: Record<string, string> = {
   armored_convoy: "Drives a route, firing as it goes.",
   spike_strip: "Slows each zombie crossing it for 2 s.",
   landmines: "3 mines. Each bursts once, hurting people too.",
+  quartermaster: "Draws the first fortification from the top of the deck.",
 };
 
 // The targeting ring: weapon range (garrison, unit), strike area, where mines
 // land or lure pull, and the weapon's dead zone (0 without one); fences,
-// quarantine zones and spike strips have none.
+// quarantine zones, spike strips and logistics cards have none.
 const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   light_fence: null,
   barbed_wire: null,
@@ -74,6 +77,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   landmines: { radius: 10, deadZone: 0 },
   bait: { radius: 80, deadZone: 0 },
   car_alarm: { radius: 100, deadZone: 0 },
+  radio_hq: null,
+  quartermaster: null,
 };
 
 // Card keywords, by name, from cards.json.
@@ -112,7 +117,7 @@ describe("card face", () => {
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {
     for (const k of KEYWORDS) expect(ICONS, k).toHaveProperty(k);
-    for (const k of ["fortification", "armament", "tactical", "trap", "lure", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
+    for (const k of ["fortification", "armament", "tactical", "trap", "lure", "logistics", "prep", "wave", "supply", "rarity"]) expect(ICONS, k).toHaveProperty(k);
   });
 });
 
@@ -226,6 +231,12 @@ const TIPS: Record<string, Record<string, string>> = {
     pull: "Zombies within 100 m with a clear line to it (no building, water or fence in between) head for it instead of following their route. A civilian or soldier within their reach still comes first.",
     duration: "Rings for 10 s, then the zombies go back to their route.",
   },
+  radio_hq: {
+    draw: "Draws 2 cards from the top of the deck. If the deck runs out, the discard pile is shuffled into it.",
+  },
+  quartermaster: {
+    draw: "Draws the first fortification card from the top of the deck, if there is one. The rest of the deck keeps its order.",
+  },
 };
 
 describe("keyword tooltips", () => {
@@ -242,7 +253,7 @@ describe("keyword tooltips", () => {
     );
     expect(tip("prep", rifles)).toMatch(/^Play it during prep/);
     expect(tip("wave", rifles)).toMatch(/can't be played in prep/);
-    for (const k of ["fortification", "armament", "tactical", "trap", "lure"] as const) expect(tip(k, rifles)).not.toBe("");
+    for (const k of ["fortification", "armament", "tactical", "trap", "lure", "logistics"] as const) expect(tip(k, rifles)).not.toBe("");
     expect(tip("common", rifles)).toBe("Common: up to 3 copies in a 20-card deck.");
     expect(tip("uncommon", rifles)).toBe("Uncommon: up to 2 copies in a 20-card deck.");
     expect(tip("rare", rifles)).toBe("Rare: up to 1 copy in a 20-card deck.");
@@ -274,7 +285,7 @@ describe("keyword tooltips", () => {
   });
 
   it("every glossary id has a name, an icon in the sprite, and short and long texts", () => {
-    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "trap", "lure", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
+    const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "tactical", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
     expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
     for (const id of ids) {
       const g = GLOSSARY[id];
