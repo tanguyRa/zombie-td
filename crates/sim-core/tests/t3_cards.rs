@@ -954,8 +954,9 @@ fn scripted_match_with_the_starter_deck() {
     // `ring_band_m` + one cell (second T2 review): the grid origin, so every
     // sim coordinate, moved and the play diverges from wave 3. Was
     // [5, 5, 4, 3, 3, 3, 4, 3] before garrison ranges scaled with the
-    // building's size band.
-    assert_eq!(played, vec![5, 5, 5, 3, 4, 4, 3, 3], "cards played per wave");
+    // building's size band, then [5, 5, 5, 3, 4, 4, 3, 3] until runners
+    // (zombie types) from wave 3.
+    assert_eq!(played, vec![5, 5, 5, 3, 5, 3, 4, 3], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }

@@ -32,6 +32,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (1, "b6f30157787dde36", "ceabf38252a0c4ba", "3e157f5ac2531906", "e9b1fbac85820411"),
     (2, "b6f30157787dde36", "7d1915d41b3f59d7", "584efc5270a2e551", "e9b1fbac85820411"),
     (3, "01385d9c5a5418b3", "0acbc07c34398642", "584efc5270a2e551", "e9b1fbac85820411"),
+    (4, "8b992b652541bf51", "bc8fb7da422a37e2", "584efc5270a2e551", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -61,8 +62,9 @@ fn marais() -> &'static LevelPack {
 /// - wave 4: an older garrison pulled down (refund);
 /// - from wave 2: damaged fences repaired when affordable;
 /// - wave 5: won, then retried once from the result screen;
-/// - tactical cards every 2 s while waves run; 20 idle prep ticks before
-///   each Start. Lost waves are retried.
+/// - tactical cards every 2 s while waves run, except wave 4 (since zombie
+///   types and size bands, otherwise no fence is damaged and nothing is
+///   repaired); 20 idle prep ticks before each Start. Lost waves are retried.
 fn scripted_match() -> Match {
     let cfg = common::cfg();
     let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();
@@ -100,7 +102,7 @@ fn scripted_match() -> Match {
         }
         steps(&mut m, 20);
         m.apply(Action::StartWave).unwrap();
-        match run_wave(&mut m, true, 12_000) {
+        match run_wave(&mut m, wave != 4, 12_000) {
             Phase::WaveWon if wave == 5 && !retried5 => {
                 retried5 = true;
                 m.apply(Action::RetryWave).unwrap();

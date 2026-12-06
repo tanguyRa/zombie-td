@@ -15,6 +15,11 @@ pub const DEAD: u8 = 3;
 /// front). Never moves, pushes, bites or gets bitten. Render state 4.
 pub const ABSENT: u8 = 4;
 
+/// Zombie types (`Sim::zombie_type`): the baseline walker and the runner
+/// (faster, less HP), rolled when a zombie is made (`Sim::runner_chance`).
+pub const WALKER: u8 = 0;
+pub const RUNNER: u8 = 1;
+
 const NONE: u32 = u32::MAX;
 
 /// Longest fence polyline accepted as drawn, before clipping (meters). Caps
@@ -226,6 +231,8 @@ pub struct Sim {
     pub grid: Grid,
     pub seed: u64,
     pub(crate) rng: Pcg32,
+    /// Zombie type rolls (a match reseeds it every wave).
+    pub(crate) type_rng: Pcg32,
 
     /// Slots in play: agents `0..n`. The arrays may be longer (a match sizes
     /// them for all waves); slots past `n` are `ABSENT`.
@@ -237,6 +244,8 @@ pub struct Sim {
     pub state: Vec<u8>,
     pub timer: Vec<u16>,
     pub hp: Vec<u16>,
+    /// `WALKER` or `RUNNER`, rolled when the agent became a zombie.
+    pub zombie_type: Vec<u8>,
     pub bite_cd: Vec<u8>,
     /// Movement multiplier this tick: 0 = not updated, 1 = awake, P = dormant update.
     pub(crate) step_mul: Vec<u8>,
@@ -340,6 +349,8 @@ pub struct Sim {
     // Rules a match changes per wave (the single-wave defaults are neutral).
     /// Civilian speed multiplier (fatigue), 1 outside a match.
     pub fatigue: f32,
+    /// Chance that a new zombie is a runner (0 outside a match: no draw).
+    pub runner_chance: f32,
     /// The game is lost when civilians drop below this (1: when none are left).
     pub loss_below: u32,
     /// End with `Timeout` after `max_game_seconds` (a match has no timeout).
@@ -410,6 +421,7 @@ impl Sim {
         let n = capacity;
         Sim {
             rng: Pcg32::new(seed, 0x7a6f_6d62),
+            type_rng: Pcg32::new(seed, 0x7479_7065),
             seed,
             n: 0,
             x: vec![0.0; n],
@@ -419,6 +431,7 @@ impl Sim {
             state: vec![ABSENT; n],
             timer: vec![0; n],
             hp: vec![0; n],
+            zombie_type: vec![WALKER; n],
             bite_cd: vec![0; n],
             step_mul: vec![0; n],
             sep_x: vec![0.0; n],
@@ -479,6 +492,7 @@ impl Sim {
             stats: Stats::default(),
             phase_ms: [0.0; 9],
             fatigue: 1.0,
+            runner_chance: 0.0,
             loss_below: 1,
             timeout: true,
             tower_budget: cfg.tower_budget,
@@ -873,7 +887,10 @@ impl Sim {
             _ => {}
         }
         self.state[i] = ZOMBIE;
-        self.hp[i] = self.cfg.zombie_hp;
+        // No draw at chance 0, so walker-only waves keep their old streams.
+        let runner = self.runner_chance > 0.0 && self.type_rng.f32() < self.runner_chance;
+        self.zombie_type[i] = if runner { RUNNER } else { WALKER };
+        self.hp[i] = if runner { self.cfg.runner_hp } else { self.cfg.zombie_hp };
         self.bite_cd[i] = 0;
         self.timer[i] = 0;
         self.stats.zombies += 1;
@@ -1479,13 +1496,13 @@ impl Sim {
         let off = field::offsets(self.grid.w);
         let bite_r = self.cfg.bite_radius_m;
         let seek_r = self.cfg.zombie_seek_radius_m.max(bite_r);
-        let speed = self.cfg.zombie_speed;
         let dps_tick = self.cfg.zombie_fence_dps * self.cfg.dt();
         for i in 0..self.n {
             if self.state[i] != ZOMBIE {
                 continue;
             }
             self.step_mul[i] = 1;
+            let speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
             if self.bite_cd[i] > 0 {
                 self.bite_cd[i] -= 1;
             }
@@ -1851,8 +1868,9 @@ impl Sim {
     /// eats it): the rest of a running wave depends on it. `state_hash`
     /// itself stays as it was, since the single-wave fixture hash is checked
     /// in every browser. Covers:
-    /// - the RNG state, `n`, `loss_below`, `fatigue`, `timeout`, the stats
-    ///   counters and the spawn positions of the agents in play;
+    /// - the RNG states (wander, zombie type), `n`, `loss_below`, `fatigue`,
+    ///   `runner_chance`, `timeout`, the stats counters and the spawn
+    ///   positions and zombie types of the agents in play;
     /// - while running (`GamePhase::Running`; in setup every field is
     ///   recomputed at Start, and an ended game never steps again): the
     ///   published chase and flee fields, the threat field clamped to
@@ -1874,9 +1892,13 @@ impl Sim {
     /// it costs about as much as `state_hash` at wave-8 size.
     pub fn wave_state_hash(&self) -> u64 {
         let mut h = Words(0xcbf2_9ce4_8422_2325);
-        let (a, b) = self.rng.raw_state();
-        h.u64(a);
-        h.u64(b);
+        for r in [&self.rng, &self.type_rng] {
+            let (a, b) = r.raw_state();
+            h.u64(a);
+            h.u64(b);
+        }
+        h.u64(self.runner_chance.to_bits() as u64);
+        h.i32s(self.zombie_type[..self.n].iter().map(|&t| t as i32));
         h.u64(self.n as u64);
         h.u64(self.loss_below as u64);
         h.u64(self.fatigue.to_bits() as u64 | (self.timeout as u64) << 32);
@@ -1915,7 +1937,7 @@ impl Sim {
         fn b<T>(v: &Vec<T>) -> usize {
             v.capacity() * std::mem::size_of::<T>()
         }
-        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.bite_cd) + b(&self.step_mul);
+        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.zombie_type) + b(&self.bite_cd) + b(&self.step_mul);
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();

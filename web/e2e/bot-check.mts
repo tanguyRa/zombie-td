@@ -54,7 +54,7 @@ function api(m: WasmMatch): ScenarioApi {
       const pos = new Float32Array(wasm.memory.buffer, m.positions_ptr(), n * 2);
       const st = new Uint8Array(wasm.memory.buffer, m.render_ptr(), n);
       const out: [number, number][] = [];
-      for (let i = 0; i < n; i++) if (st[i] === 2) out.push([pos[2 * i], pos[2 * i + 1]]);
+      for (let i = 0; i < n; i++) if (st[i] === 2 || st[i] === 6) out.push([pos[2 * i], pos[2 * i + 1]]);
       return out;
     },
     runWave: async (every) => {

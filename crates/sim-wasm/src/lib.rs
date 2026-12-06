@@ -1,7 +1,7 @@
 //! wasm-bindgen wrapper around sim-core. No game logic lives here: it only
 //! marshals data between JS and the core.
 
-use sim_core::sim::{Clock, GamePhase, Outcome, DEAD};
+use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, RUNNER, ZOMBIE};
 use sim_core::{Config, LevelPack, Sim};
 use wasm_bindgen::prelude::*;
 
@@ -18,10 +18,21 @@ impl Clock for PerfClock {
     }
 }
 
-/// Render state per agent: 0 civilian, 1 infected, 2 zombie, 3 corpse,
-/// 4 hidden (unused), 5 fresh kill (the first `kill_flash_seconds` after a
-/// tower kill). Corpses stay on the map for the rest of the game.
+/// Render state per agent: 0 civilian, 1 infected, 2 zombie (walker), 3
+/// corpse, 4 hidden (unused), 5 fresh kill (the first `kill_flash_seconds`
+/// after a tower kill), 6 runner zombie. Corpses stay on the map for the
+/// rest of the game.
 pub const FRESH_KILL: u8 = 5;
+pub const RUNNER_ZOMBIE: u8 = 6;
+
+/// Agent `i`'s render state.
+pub fn render_state(s: &Sim, i: usize) -> u8 {
+    match s.state[i] {
+        DEAD if s.timer[i] > 0 => FRESH_KILL,
+        ZOMBIE if s.zombie_type[i] == RUNNER => RUNNER_ZOMBIE,
+        st => st,
+    }
+}
 
 #[wasm_bindgen]
 pub struct WasmSim {
@@ -61,7 +72,7 @@ impl WasmSim {
         for i in 0..s.n {
             self.pos[2 * i] = s.x[i];
             self.pos[2 * i + 1] = s.y[i];
-            self.render[i] = if s.state[i] == DEAD && s.timer[i] > 0 { FRESH_KILL } else { s.state[i] };
+            self.render[i] = render_state(s, i);
         }
     }
     pub fn positions_ptr(&self) -> *const f32 {
@@ -459,7 +470,7 @@ impl WasmMatch {
         for i in 0..s.n {
             self.pos[2 * i] = s.x[i];
             self.pos[2 * i + 1] = s.y[i];
-            self.render[i] = if s.state[i] == DEAD && s.timer[i] > 0 { FRESH_KILL } else { s.state[i] };
+            self.render[i] = render_state(s, i);
         }
     }
     pub fn positions_ptr(&self) -> *const f32 {

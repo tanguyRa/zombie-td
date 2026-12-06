@@ -18,7 +18,7 @@ const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as {
   end: { tick: number; hash: string };
   actions: unknown[];
 };
-/** Replaying the golden record at max speed (17,577 ticks on the Marais):
+/** Replaying the golden record at max speed (34,434 ticks on the Marais):
  *  seconds in Chromium and WebKit, longer in Firefox under load. */
 const REPLAY_MS = 5 * 60_000;
 

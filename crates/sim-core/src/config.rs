@@ -16,6 +16,10 @@ pub struct Config {
     pub civilian_flee_speed: f32,
     pub zombie_speed: f32,
     pub zombie_hp: u16,
+    /// Runner zombies (the other type is the walker: `zombie_speed`,
+    /// `zombie_hp`). How many there are is `match.runner_chance`.
+    pub runner_speed: f32,
+    pub runner_hp: u16,
     pub bite_radius_m: f32,
     pub bite_cooldown_ticks: u8,
     pub wake_radius_m: f32,
@@ -80,6 +84,9 @@ pub struct MatchConfig {
     pub outbreak_radius_m: Vec<f32>,
     /// ...or at least this many (the nearest).
     pub outbreak_min_per_cluster: Vec<u32>,
+    /// Chance that a newly turned zombie is a runner, per wave (the rest are
+    /// walkers).
+    pub runner_chance: Vec<f32>,
     /// Civilian speed multiplier by seconds since the wave started:
     /// `[seconds, factor]` points, linear in between, flat before the first
     /// and after the last. Zombies are not affected.
@@ -132,6 +139,7 @@ impl MatchConfig {
             ("outbreak_radius_m", self.outbreak_radius_m.len()),
             ("outbreak_min_per_cluster", self.outbreak_min_per_cluster.len()),
             ("supply_civilians_per_point", self.supply_civilians_per_point.len()),
+            ("runner_chance", self.runner_chance.len()),
         ] {
             if len != w {
                 return Err(format!("match.{name} has {len} entries, ring_radius_m has {w}"));
@@ -158,6 +166,9 @@ impl MatchConfig {
         let (areas, scales) = (&self.building_band_area_m2, &self.building_band_scale);
         if areas.len() != 3 || scales.len() != 4 || areas.windows(2).any(|p| p[1] <= p[0]) || !(areas[0] > 0.0) || scales.iter().any(|s| !(*s > 0.0)) {
             return Err("match.building_band_area_m2 must be 3 increasing areas > 0 and building_band_scale 4 factors > 0".into());
+        }
+        if !self.runner_chance.iter().all(|p| (0.0..=1.0).contains(p)) {
+            return Err("match.runner_chance must be in [0, 1]".into());
         }
         if self.fatigue_curve.windows(2).any(|p| p[1][0] <= p[0][0]) {
             return Err("match.fatigue_curve times must increase".into());

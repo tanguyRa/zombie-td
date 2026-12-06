@@ -4,7 +4,7 @@ use sim_core::field::{brute_force, Dial, Mode};
 use sim_core::grid::{Grid, WALK};
 use sim_core::level::{self, Building, BuildingKind, LevelPack};
 use sim_core::rng::Pcg32;
-use sim_core::sim::{CIVILIAN, INFECTED, ZOMBIE};
+use sim_core::sim::{CIVILIAN, INFECTED, RUNNER, WALKER, ZOMBIE};
 use sim_core::Sim;
 
 #[test]
@@ -197,4 +197,57 @@ fn native_hash_fixture() {
     }
     let s = std::fs::read_to_string(&path).expect("fixture missing: run with UPDATE_FIXTURES=1");
     assert!(s.contains(&format!("{got:016x}")), "native hash {got:016x} differs from fixture {s}");
+}
+
+/// Zombie types: each new zombie is a runner with `runner_chance` (the sim's
+/// rule for the wave), otherwise a walker, and takes its type's HP.
+#[test]
+fn new_zombies_are_runners_at_the_runner_chance() {
+    let n = 10_000;
+    let cfg = common::cfg();
+    let mut sim = Sim::new(&level::open_field(400.0), cfg.clone(), n as u32, 3);
+    sim.runner_chance = 0.25;
+    for i in 0..n {
+        let (x, y) = (sim.x[i], sim.y[i]);
+        sim.force_zombie(i, x, y);
+    }
+    let runners = (0..n).filter(|&i| sim.zombie_type[i] == RUNNER).count();
+    let share = runners as f32 / n as f32;
+    assert!((share - 0.25).abs() < 0.02, "runner share {share}");
+    for i in 0..n {
+        let hp = if sim.zombie_type[i] == RUNNER { cfg.runner_hp } else { cfg.zombie_hp };
+        assert_eq!(sim.hp[i], hp, "zombie {i}");
+    }
+    // No chance (waves 1-2, and the single-wave game): walkers only.
+    let mut sim = Sim::new(&level::open_field(400.0), cfg, 100, 3);
+    for i in 0..100 {
+        let (x, y) = (sim.x[i], sim.y[i]);
+        sim.force_zombie(i, x, y);
+    }
+    assert!((0..100).all(|i| sim.zombie_type[i] == WALKER));
+}
+
+/// Runners and walkers chase at their own speed.
+#[test]
+fn runners_move_at_their_own_speed() {
+    let cfg = common::cfg();
+    assert!(cfg.runner_speed > cfg.zombie_speed);
+    let top_speed = |runner: bool| {
+        let mut sim = Sim::new(&level::open_field(400.0), cfg.clone(), 2, 5);
+        sim.x[1] = 350.0;
+        sim.y[1] = 350.0;
+        sim.runner_chance = if runner { 1.0 } else { 0.0 };
+        sim.force_zombie(0, 50.0, 50.0);
+        assert_eq!(sim.zombie_type[0], if runner { RUNNER } else { WALKER });
+        sim.start_without_outbreak();
+        let mut top = 0.0f32;
+        for _ in 0..100 {
+            sim.step();
+            top = top.max((sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt());
+        }
+        top
+    };
+    let (walker, runner) = (top_speed(false), top_speed(true));
+    assert!((walker - cfg.zombie_speed).abs() < 0.05 * cfg.zombie_speed, "walker {walker}");
+    assert!((runner - cfg.runner_speed).abs() < 0.05 * cfg.runner_speed, "runner {runner}");
 }

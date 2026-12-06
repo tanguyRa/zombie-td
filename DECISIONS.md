@@ -1602,7 +1602,7 @@ yet: that comes after T5).
   time and adding a field is a format change. `Action`, `Target` and the
   shell's `LevelPack` still ignore unknown keys: the browser sends actions
   and level files carry extra keys; neither is compared through them):
-  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (1),
+  - `sim {rules, crate_version, git}`: `rules` is `SIM_RULES_VERSION` (4 since Zombie types),
     the only part a verifier compares; the crate version and the git commit
     of the build (`build.rs` runs `git rev-parse --short=12 HEAD`, no
     network; `ZT_GIT_HASH` overrides it, absent without git) are
@@ -2808,3 +2808,43 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Anti-cheat coverage** is a `t4_records` test (a run exiling an
   Airstrike and paying a Barbed wire's surplus verifies), not a golden
   game: the game-script language has no point targets yet.
+## Zombie types
+
+- **Walker and runner** (`docs/CARDS.md`, "Zombie types"): `Sim::zombie_type`
+  per agent (`WALKER` 0, `RUNNER` 1), rolled in `make_zombie`, so every new
+  zombie rolls, outbreak and bites alike. A runner takes `runner_hp` (60)
+  and chases at `runner_speed` (11 m/s); a walker keeps `zombie_hp` and
+  `zombie_speed`. Heavies and swimmers come later.
+- **Odds per wave in the config**: `match.runner_chance`
+  `[0, 0, 0.10, 0.14, 0.18, 0.22, 0.26, 0.30]` (none in waves 1-2, 10% at
+  wave 3 rising linearly to 30% at wave 8). `start_wave` hands the wave's
+  chance to the sim (`Sim::runner_chance`, 0 outside a match).
+- **Its own RNG stream** (`streams::ZOMBIE_TYPE`, reseeded per wave), and
+  no draw at chance 0, so waves 1-2 and the single-wave game draw exactly
+  as before (the native fixture hash is unchanged).
+- **The difficulty tier does not modify the odds yet**: like
+  `outbreak_scale` and `fatigue_scale` (Profile UI (T7b)), a tier factor
+  would have to become a setup or `Config` field with a rules bump, or a
+  record could replay on other odds.
+- **Hashes**: `wave_state_hash` covers the type RNG, `runner_chance` and
+  the zombie types of the agents in play; `Sim::state_hash` (the
+  single-wave fixture) is unchanged. `SIM_RULES_VERSION` 4 (on top of the
+  size bands' 3): the golden record (`GOLDEN_HASHES` entry: final
+  `8b992b652541bf51`, config `bc8fb7da422a37e2`), the match and bot-prep
+  fixture hashes were regenerated; the starter-deck script plays
+  [5, 5, 5, 3, 5, 3, 4, 3] cards per wave. The golden record's script
+  plays no tactical card in wave 4: with runners, tactical cards in every
+  wave left no fence damaged, so nothing was repaired, an action the
+  record must cover (wave 2 also works but is in the quick tamper tests'
+  prefix, which needs its tactical plays). The browser match scenario
+  (`e2e/match.spec.ts`) keeps seed 1: it still pulls down and repairs
+  (19,185 ticks, 5 repairs, under `node e2e/bot-check.mts 1`).
+  `bot-check.mts` counts runners (render state 6) as zombies, like the
+  test hook's `zombies()`, so it replays the browser scenario exactly.
+- **On the map**: render state 6 (`RUNNER_ZOMBIE`, `sim_wasm::render_state`)
+  draws runners in pink (`#ff4fc8`), walkers stay red.
+- **Render states are allocated in one place**: the `sim_wasm` render state
+  list (doc comment above `FRESH_KILL`) with the browser's `COLORS` table
+  indexed by it. A new state takes the next free number there; zombie
+  types took 6, so the soldiers' render state (#24) takes another number
+  when it rebases.

@@ -9,7 +9,7 @@
 // tactical card mid-wave with a click on the map; a test bot (bot.ts, the
 // `sim-headless match` strategy) plays the rest through the test hook. Waves
 // run at the hook's test-only "as fast as possible" speed. Seed 1 clears it
-// in about 23,300 ticks (`node e2e/bot-check.mts 1` replays it under Node).
+// in about 19,200 ticks (`node e2e/bot-check.mts 1` replays it under Node).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
