@@ -133,6 +133,11 @@ variables change the server:
   with `ZT_E2E=1` (e.g. `ZT_E2E=1 npx vite --port 5288`) or a file change
   can reload the pages under test.
 
+Waves and replays in the tests run uncapped (the test-only speed 0). Firefox
+runs from a copy of Playwright's build, patched so WASM keeps its optimizing
+compiler (`web/e2e/firefox.ts`, made once under `web/node_modules/.cache`;
+needs `zip` and `unzip`).
+
 The tests need no network: map tiles, search and Overpass are blocked and the
 built-in levels are used (every test fails if a request leaves the machine).
 The Docker image has the browsers already, and `./run-all.sh` runs these

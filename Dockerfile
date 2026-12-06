@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Python (3.11 on bookworm) with the level tool's deps, plus Node.js.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl gnupg git \
+        ca-certificates curl gnupg git zip unzip \
         python3 python3-requests python3-shapely \
     && curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \

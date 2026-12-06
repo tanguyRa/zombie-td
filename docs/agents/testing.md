@@ -18,6 +18,7 @@ cd web && PW_PORT=<port> npx playwright test
 - The host has cargo, wasm-pack (wasm32 target) and Node 22: run commands directly, not through `./dev.sh`.
 - Playwright builds the WASM and starts its own Vite server on `PW_PORT` with `--strictPort`. Several worktrees test at once, so always pass your port; never `PW_REUSE`.
 - If `web/node_modules` is missing in the worktree, run `cd web && npm ci` first.
+- Firefox runs from a patched copy of Playwright's build (`web/e2e/firefox.ts`), made on the first run; if Juggler changes after a Playwright upgrade, that file says so.
 - Tests never hit the network: committed levels in `levels/`, fixture Overpass responses through Playwright routing.
 
 ## While developing

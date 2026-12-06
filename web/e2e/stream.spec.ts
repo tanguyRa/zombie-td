@@ -84,8 +84,8 @@ test("water areas of the map data are drawn on the map", async ({ page, routeExt
 });
 
 test("a picked place streams its map: first blocks, background rings, a slow then failing block, Retry loading, no re-fetch, headless verify, cached revisit", async ({ page, routeExternal }, info) => {
-  // Alone: about 1 min in Chromium and WebKit, Firefox's WASM about 3x
-  // that; with the whole suite on three workers, up to ~3x more.
+  // Alone: about 25 s in each browser; with the whole suite on three
+  // workers, up to ~3x more.
   test.setTimeout(30 * 60_000);
   const say = (s: string) => console.log(`${info.project.name}: ${s}`);
   const ov = fixtureOverpass();

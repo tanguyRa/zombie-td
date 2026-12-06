@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { patchedFirefox } from "./e2e/firefox";
 
 // Browser end-to-end tests (`npm run e2e` or `npx playwright test`).
 // The web server builds the WASM first, then serves the app with Vite on its
@@ -37,7 +38,8 @@ export default defineConfig({
         // Headless Firefox on a GPU-less Linux (the Docker image) refuses
         // WebGL, which MapLibre needs. This pref plus MOZ_WEBGL_FORCE_EGL=1
         // (set in the Dockerfile) gives it Mesa's software renderer.
-        launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+        // Playwright's Firefox, patched to run WASM optimized (e2e/firefox.ts).
+        launchOptions: { executablePath: patchedFirefox(), firefoxUserPrefs: { "webgl.force-enabled": true } },
       },
     },
     { name: "webkit", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 } } },

@@ -3151,3 +3151,11 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **On the map**: spike cells are drawn as narrow brown squares
   (`spikes` layer), mines as ochre dots (`mines` layer), both from the
   worker's placements message (`Match.spikes()`, `Match.mines()`).
+- **The browser tests run a patched Playwright Firefox**: Playwright's
+  Firefox driver (Juggler) makes every page and worker a `Debugger`
+  debuggee without `allowUnobservedWasm`, so SpiderMonkey runs our WASM in
+  debug baseline mode, ~6-10x slower than Chromium (Firefox was most of
+  the suite's time). `web/e2e/firefox.ts` copies Playwright's Firefox into
+  `web/node_modules/.cache` once and sets that flag in Juggler; the shared
+  Playwright cache stays untouched. A Juggler change after an upgrade fails
+  loudly rather than silently testing slow again.

@@ -367,9 +367,9 @@ test("a seed commit after a lost wave and a retry asks first", async ({ page }) 
   test.setTimeout(240_000);
   await openLevel(page, MARAIS, 1);
   const seedOf = () => hook(page, async (h) => JSON.parse(await h.record()).setup.seed as string);
-  // Lose wave 1 (no defence), as fast as the clock goes, then Retry.
+  // Lose wave 1 (no defence) as fast as the sim can step, then Retry.
   await startPaused(page);
-  await hook(page, (h) => h.speed(16));
+  await hook(page, (h) => h.speed(0));
   await page.locator("#pause").click(); // resume
   await expect.poll(() => hook(page, (h) => h.phase), { timeout: 180_000, intervals: [250, 500, 1000] }).toBe("wave_lost");
   expect(await uiAction(page, () => page.locator("#r-retry").click())).toBeNull();
