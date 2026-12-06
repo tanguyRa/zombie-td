@@ -172,6 +172,9 @@ interface Selection {
   /** The mouse point on the map: a fence's next corner if clicked, any
    *  other card's targeting ring centre. */
   hover: number[] | null;
+  /** A building card: the building at `hover` (the core's `pick`, as a
+   *  click would), or -1; its band scales the targeting ring. */
+  hoverBuilding: number;
   /** Fence: placed length of the clicked corners alone (what Confirm plays). */
   placedInfo: { length: number | null; error: string | null } | null;
   /** Fence: corner clicks run one after another (each is checked first). */
@@ -323,13 +326,10 @@ async function waveAct(action: Action): Promise<void> {
 // footprints land on the map's buildings.
 const explore = createExplore({ presets: PRESETS, onStart: enterGame });
 const map = explore.map;
-// Hovering a building shows its size band (the `buildings` layer is pickable),
-// and a building card's targeting ring takes that building's range.
-let hoveredBuilding: Bld | null = null;
+// Hovering a building shows its size band (the `buildings` layer is pickable).
 const overlay = new MapboxOverlay({
   interleaved: false,
   layers: [],
-  onHover: ({ object, layer }) => void (hoveredBuilding = layer?.id === "buildings" && object ? (object as Bld) : null),
   getTooltip: ({ object, layer }) => (layer?.id === "buildings" && object ? bandText(object as Bld, sel?.card.target === "buildings" ? sel.card.card : undefined) : null),
 });
 map.addControl(overlay);
@@ -759,6 +759,7 @@ map.on("mousemove", (e) => {
   if (!sel) return;
   const p = inGame() && !replay ? toSim(e.lngLat) : null;
   sel.hover = p; // the targeting ring follows the pointer (none in a replay: read-only)
+  if (p && sel.card.target === "buildings") void pickHoverBuilding(sel, p);
   if (!sel.draft || sel.busy || !p) return;
   const last = sel.draft[sel.draft.length - 1];
   if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2) sel.draft.push(p);
@@ -772,6 +773,18 @@ map.on("mousemove", (e) => {
   } else trailingMeasure = window.setTimeout(() => void measureDraft(), 100);
   updateTargeting();
 });
+/** The building under the pointer for a building card's ring, from the core
+ *  (not deck.gl's hover, picked a frame later on a map that may not be
+ *  redrawn yet). An answer for an older pointer point is dropped. */
+async function pickHoverBuilding(s: Selection, p: number[]) {
+  let building: number;
+  try {
+    building = (await pickAt(p[0], p[1])).building;
+  } catch {
+    return; // the match stopped
+  }
+  if (sel === s && s.hover === p) s.hoverBuilding = building; // drawn next frame
+}
 map.on("mouseout", () => {
   if (!sel?.hover) return;
   sel.hover = null;
@@ -825,7 +838,7 @@ function selectCard(i: number) {
   }
   inspected = null;
   updateInspect();
-  sel = { handIndex: i, card: c, picked: [], draft: null, draftInfo: null, hover: null, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
+  sel = { handIndex: i, card: c, picked: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false };
   // Convoy routes are dragged (no panning meanwhile); fence corners are
   // clicks, so a drag still pans the map.
   if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
@@ -1407,7 +1420,7 @@ function targetingRing(): { at: number[]; radius: number; deadZone: number; rgb:
   const def = CARDS.get(sel.card.card);
   const r = def && cardFace(def).reach;
   if (!r) return null;
-  const scale = sel.card.target === "buildings" && hoveredBuilding ? hoveredBuilding.scale : 1;
+  const scale = sel.card.target === "buildings" ? (buildings[sel.hoverBuilding]?.scale ?? 1) : 1;
   return { at: sel.hover, radius: r.radius * scale, deadZone: r.deadZone, rgb: KIND_RGB[def.kind] };
 }
 
@@ -1574,7 +1587,6 @@ function setGeometry(g: Geometry) {
     buildings.push({ polygon: poly, index: b, x: info[j], y: info[j + 1], area: info[j + 2], floors: info[j + 3], cells: info[j + 4], wave: info[j + 5], band: info[j + 6], scale: info[j + 7] });
   }
   pdCache.t = null;
-  hoveredBuilding = null;
 }
 
 // ---------------------------------------------------------------- UI

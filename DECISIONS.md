@@ -850,6 +850,14 @@ Every choice the spec left open, and every simplification, in one place.
   for the picked buildings, in the targeting hint ("(2/3: small, large)").
   `WasmMatch::building_info` grows to 8 numbers a building (band, scale):
   the band comes from the core, the browser only names it.
+- **The ring's building comes from the core, not deck.gl's hover.** A
+  building card's targeting ring takes the scale of the building at the
+  selection's `hover` point, asked with the same `pick` query a click
+  uses (an answer for an older point is dropped). deck.gl picks hovers a
+  frame after the pointer event, on what it last drew: right after a pan
+  it could find nothing and, with no later pointer move, leave the ring
+  at ×1 (a race that made the targeting ring test flaky). The tooltip
+  stays on deck.gl's hover.
 - **Rules version 3.** Scaled ranges change the play and the config
   hash, so `SIM_RULES_VERSION` is 3 (on top of the card keywords' 2) and
   the golden record is regenerated (`GOLDEN_HASHES` entry: final
