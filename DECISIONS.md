@@ -2634,7 +2634,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   the pointer (the selection's `hover`, now set for every card), the dead
   zone a darkened disc inside, in the kind's colour (copied from
   style.css's `--kc`, as deck.gl needs RGB). Nothing is sent; the ring
-  goes with the pointer leaving the map, Esc, or the play.
+  goes with the pointer leaving the map, Esc, or the play. A replay draws
+  none (read-only: nothing is targeted).
 
 ## Golden games
 

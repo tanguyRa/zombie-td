@@ -732,8 +732,8 @@ map.on("mousemove", (e) => {
     return;
   }
   if (!sel) return;
-  const p = toSim(e.lngLat);
-  sel.hover = p; // the targeting ring follows the pointer
+  const p = inGame() && !replay ? toSim(e.lngLat) : null;
+  sel.hover = p; // the targeting ring follows the pointer (none in a replay: read-only)
   if (!sel.draft || sel.busy || !p) return;
   const last = sel.draft[sel.draft.length - 1];
   if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2) sel.draft.push(p);
@@ -1371,9 +1371,10 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
   tactical: [0xea, 0x6a, 0x43],
 };
 /** The selected card's reach around the pointer (a preview: nothing is sent),
- *  or null: no card, a fence (drawn corner by corner), or no pointer on the map. */
+ *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
+ *  or a replay (read-only: nothing is targeted). */
 function targetingRing(): { at: number[]; radius: number; deadZone: number; rgb: [number, number, number] } | null {
-  if (!sel?.hover || isFence(sel)) return null;
+  if (!sel?.hover || isFence(sel) || !inGame() || replay) return null;
   const def = CARDS.get(sel.card.card);
   const r = def && cardFace(def).reach;
   return r ? { at: sel.hover, ...r, rgb: KIND_RGB[def.kind] } : null;

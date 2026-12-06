@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 import { initSync, WasmMatch } from "../src/wasm/pkg/sim_wasm.js";
 import { REPO } from "../test/unit/fixtures";
 import { expect, hook, test } from "./offline";
-import { LOAD_WAIT_MS, openMenu } from "./ui";
+import { clickCard, LOAD_WAIT_MS, openMenu } from "./ui";
 
 const GOLDEN_PATH = `${REPO}crates/sim-core/tests/fixtures/run_record_golden.json`;
 const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as {
@@ -64,6 +64,13 @@ test("a built-in level run replays offline: jump, step, max speed, every check g
   await page.locator("#menu").click();
   // Read-only: an action from the page is refused.
   expect(await hook(page, (h) => h.act({ type: "start_wave" }))).toMatchObject({ error: "read_only" });
+  // A hand card selects nothing: no targeting ring follows the pointer.
+  await expect(page.locator("#hand .hcard").first()).toBeVisible();
+  await clickCard(page, 0);
+  const vp = page.viewportSize()!;
+  await page.mouse.move(vp.width / 2, vp.height / 2, { steps: 4 });
+  await page.mouse.move(vp.width / 2 + 40, vp.height / 2, { steps: 4 });
+  expect(await hook(page, (h) => ({ selection: h.selection, reach: h.drawn.reach, layers: h.drawn.layers.includes("reach") }))).toEqual({ selection: null, reach: null, layers: false });
 
   // Jump to wave 3: paused at the start of its first prep.
   await page.locator("#rv-wave").selectOption("3");

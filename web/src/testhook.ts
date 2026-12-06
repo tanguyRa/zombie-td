@@ -34,7 +34,6 @@ import type {
   WaveResult,
 } from "./protocol";
 
-/** A picked place's streamed map (`MapSession.info()`). */
 /** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
  *  disc, next ring), the number of agents drawn, and the targeting ring (its
  *  centre in sim meters, radius and dead zone) or null. */
@@ -45,6 +44,7 @@ export interface Drawn {
   reach: { at: number[]; radius: number; deadZone: number } | null;
 }
 
+/** A picked place's streamed map (`MapSession.info()`). */
 export interface HookMap {
   center: [number, number];
   radius: number;
