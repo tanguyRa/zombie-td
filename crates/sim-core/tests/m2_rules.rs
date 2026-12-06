@@ -128,9 +128,12 @@ fn dijkstra_bucket_queue_matches_brute_force() {
             1 => level::grid_city(3, 10.0, 6.0, 2),
             _ => random_blocks_level(seed),
         };
-        let g = Grid::from_level(&lvl, &cfg);
+        let mut g = Grid::from_level(&lvl, &cfg);
         let mut rng = Pcg32::new(seed, 1);
         let walk: Vec<u32> = (0..g.kind.len()).filter(|&i| g.kind[i] == WALK).map(|i| i as u32).collect();
+        // Quarantine junk on some open cells (zombies pay the fence cost).
+        let junk: Vec<u32> = walk.iter().copied().filter(|_| rng.below(10) == 0).collect();
+        g.set_junk(&junk, true);
         for mode in [Mode::Chase, Mode::Flee] {
             // Zero-valued sources (chase/threat) and arbitrary sorted values (flee pass).
             for valued in [false, true] {

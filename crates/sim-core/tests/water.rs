@@ -6,7 +6,7 @@ use sim_core::field::{self, Mode, INF};
 use sim_core::grid::{Grid, WALK, WATER};
 use sim_core::level::{self, LevelPack};
 use sim_core::mapsnap;
-use sim_core::match_::{BuildingChunk, Match, MatchError, MatchSetup};
+use sim_core::match_::{Action, BuildingChunk, Match, MatchError, MatchSetup, StructureKind, Target};
 use sim_core::sim::{ABSENT, RUNNER, ZOMBIE};
 use sim_core::Sim;
 
@@ -183,4 +183,28 @@ fn a_level_record_hashes_its_water_and_bridges() {
     for other in [&dry, &moved] {
         assert!(matches!(replay(&rec, ReplayMap::Level(other)), Err(VerifyError::MapHash { .. })));
     }
+}
+
+#[test]
+fn a_quarantine_zone_puts_no_junk_on_water() {
+    let cfg = common::cfg();
+    let mut db = sim_core::cards::CardDb::default_cards();
+    db.deck_rules.max_copies.uncommon = 20;
+    let setup = MatchSetup::new(1, &cfg).with_deck(vec!["quarantine_zone".into(); 20]);
+    let mut m = Match::new_with_cards(&river_city(true), cfg, db, setup).unwrap();
+    let play = |m: &mut Match, a: [f32; 2], b: [f32; 2]| {
+        let (a, b) = (m.sim().to_sim(a[0], a[1]), m.sim().to_sim(b[0], b[1]));
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![a, b]) })
+    };
+    // Across the river: refused like a fence.
+    let err = play(&mut m, [120.0, 132.0], [144.0, 132.0]).unwrap_err();
+    assert!(err.to_string().contains("water"), "{err}");
+    // Up to the bank (wave 1 opens 15 m around the centre, 132, 132): its 6 m band reaches into the river, its junk does not.
+    play(&mut m, [119.0, 132.0], [123.0, 132.0]).unwrap();
+    let StructureKind::Quarantine { cells, .. } = &m.structures()[0].kind else { panic!() };
+    let g = &m.sim().grid;
+    assert!(!cells.is_empty() && cells.iter().all(|&c| g.kind[c as usize] == WALK));
+    assert!(g.kind.iter().zip(&g.junk).all(|(&k, &j)| !j || k != WATER), "junk on water");
+    let band = g.cells_near_polyline(&[m.sim().to_sim(119.0, 132.0), m.sim().to_sim(123.0, 132.0)], 3.0);
+    assert!(band.iter().any(|&c| g.kind[c] == WATER), "the band touches the river");
 }

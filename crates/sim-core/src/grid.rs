@@ -36,6 +36,10 @@ pub struct Grid {
     pub kind: Vec<u8>,
     pub building: Vec<u32>,
     pub fence_hp: Vec<f32>,
+    /// Quarantine zone junk on the cell: everyone moves at
+    /// `quarantine_speed_factor` there, and zombie fields charge
+    /// `fence_path_cost` to enter it (`field`). Set in prep only.
+    pub junk: Vec<bool>,
     pub buildings: Vec<BuildingInfo>,
     /// Walkable cells removed because they were cut off from the main area.
     pub enclosed_cells_removed: u32,
@@ -91,6 +95,7 @@ impl Grid {
             kind: vec![WALK; n],
             building: vec![NO_BUILDING; n],
             fence_hp: vec![0.0; n],
+            junk: vec![false; n],
             buildings: Vec::with_capacity(level.buildings.len()),
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],
@@ -543,6 +548,43 @@ impl Grid {
         None
     }
 
+    /// Cells whose centre is within `r` of the polyline `pts` (sim
+    /// coordinates, on the grid), in index order.
+    pub fn cells_near_polyline(&self, pts: &[[f32; 2]], r: f32) -> Vec<usize> {
+        let cell = self.cell;
+        let span = |lo: f32, hi: f32, n: usize| (((lo - r) / cell).floor().max(0.0) as usize, (((hi + r) / cell) as usize).min(n - 1));
+        let mut out = Vec::new();
+        for s in pts.windows(2) {
+            let ([ax, ay], [bx, by]) = (s[0], s[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let len2 = dx * dx + dy * dy;
+            let (x0, x1) = span(ax.min(bx), ax.max(bx), self.w);
+            let (y0, y1) = span(ay.min(by), ay.max(by), self.h);
+            for cy in y0..=y1 {
+                for cx in x0..=x1 {
+                    let (px, py) = ((cx as f32 + 0.5) * cell, (cy as f32 + 0.5) * cell);
+                    // Nearest point of the segment: projection clamped to it.
+                    let t = if len2 > 0.0 { (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                    let (ex, ey) = (ax + t * dx - px, ay + t * dy - py);
+                    if ex * ex + ey * ey <= r * r {
+                        out.push(cy * self.w + cx);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Put quarantine junk on `cells` or clear it (`junk`).
+    pub fn set_junk(&mut self, cells: &[u32], on: bool) {
+        for &c in cells {
+            self.junk[c as usize] = on;
+        }
+        self.version = self.version.wrapping_add(1);
+    }
+
     pub fn walkable_count(&self) -> usize {
         self.kind.iter().filter(|&&k| k == WALK).count()
     }
@@ -605,6 +647,7 @@ mod tests {
             kind,
             building: vec![NO_BUILDING; n],
             fence_hp: vec![0.0; n],
+            junk: vec![false; n],
             buildings: Vec::new(),
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],

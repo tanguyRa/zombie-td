@@ -20,6 +20,7 @@ const EXPECTED: Record<string, [string, string][]> = {
   barbed_wire: [["length", "200 m"], ["toughness", "120"]],
   heavy_stockade: [["length", "100 m"], ["toughness", "2400"]],
   concrete_barriers: [["length", "300 m"], ["toughness", "1800"]],
+  quarantine_zone: [["length", "150 m"]],
   rifles: [["buildings", "×3"], ["range", "40 m"], ["damage", "34"], ["fire_rate", "2/s"]],
   hunting_rifles: [["buildings", "×2"], ["range", "55 m"], ["damage", "50"], ["fire_rate", "1/s"]],
   militia: [["buildings", "×4"], ["range", "25 m"], ["damage", "34"], ["fire_rate", "1/s"]],
@@ -34,6 +35,7 @@ const EXPECTED: Record<string, [string, string][]> = {
 };
 
 const LINES: Record<string, string> = {
+  quarantine_zone: "Slows everyone inside. Never wears out.",
   sniper_nest: "One shot, one kill.",
   paratrooper: "Lands near the point and hunts.",
   airstrike: "Every undead in the area dies.",
@@ -41,12 +43,13 @@ const LINES: Record<string, string> = {
 };
 
 // The targeting ring: weapon range (garrison, unit) or strike area, and the
-// weapon's dead zone (0 without one); fences have none.
+// weapon's dead zone (0 without one); fences and quarantine zones have none.
 const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   light_fence: null,
   barbed_wire: null,
   heavy_stockade: null,
   concrete_barriers: null,
+  quarantine_zone: null,
   rifles: { radius: 40, deadZone: 0 },
   hunting_rifles: { radius: 55, deadZone: 0 },
   militia: { radius: 25, deadZone: 0 },
@@ -118,6 +121,10 @@ const TIPS: Record<string, Record<string, string>> = {
   concrete_barriers: {
     length: "Up to 300 m of fence, placed corner by corner.",
     toughness: "Each segment has 1,800 HP (high). A zombie claws at 10 HP per second, so a lone zombie needs ~180 s to break through.",
+  },
+  quarantine_zone: {
+    length:
+      "Up to 150 m of junk 6 m wide, placed corner by corner. Everyone inside moves at ×0.4; zombies go around it when they can. It never wears out.",
   },
   rifles: {
     buildings: "Arms 3 buildings: click each one on the map.",
@@ -223,8 +230,9 @@ describe("keyword tooltips", () => {
     expect([150, 151, 500, 501, 2000, 2001].map(toughnessWord)).toEqual(["low", "medium", "medium", "high", "high", "very high"]);
   });
 
-  it("numbers come from the config: zombie HP, fence damage, zombie speed", () => {
-    const tougher = gameNumbers({ ...CONFIG, zombie_hp: 200, zombie_fence_dps: 20, zombie_speed: 5 }, CARDS_FILE.deck_rules);
+  it("numbers come from the config: zombie HP, fence damage, zombie speed, quarantine speed", () => {
+    const tougher = gameNumbers({ ...CONFIG, zombie_hp: 200, zombie_fence_dps: 20, zombie_speed: 5, quarantine_speed_factor: 0.5 }, CARDS_FILE.deck_rules);
+    expect(tip("length", card("quarantine_zone"), tougher)).toMatch(/Everyone inside moves at ×0.5;/);
     expect(tip("damage", card("mortar"), tougher)).toBe("60 damage per hit. Zombies have 200 HP, so one needs 4 hits.");
     expect(tip("fire_rate", card("mortar"), tougher)).toBe("0.5 shots per second: 30 damage per second, about one zombie every 8.0 s.");
     expect(tip("toughness", card("light_fence"), tougher)).toMatch(/claws at 20 HP per second, so a lone zombie needs ~15 s/);

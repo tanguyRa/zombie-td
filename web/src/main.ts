@@ -73,10 +73,11 @@ function buildingsOf(card: string): number {
   const e = CARDS.get(card)?.effect;
   return e?.type === "garrison" ? e.buildings : 1;
 }
-/** A fence card's length limit in meters (undefined otherwise). */
+/** A fence or quarantine zone card's length limit in meters (undefined
+ *  otherwise). */
 function fenceLengthOf(card: string): number | undefined {
   const e = CARDS.get(card)?.effect;
-  return e?.type === "fence" ? e.length_m : undefined;
+  return e?.type === "fence" || e?.type === "quarantine" ? e.length_m : undefined;
 }
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
@@ -600,9 +601,10 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
 // ---------------------------------------------------------------- fence outline
 // Corners not added because the fence would be too long (the test hook reads it).
 let fenceCornersRefused = 0;
-/** A fence card: placed corner by corner (clicks), not dragged. */
+/** A fence or quarantine zone card: placed corner by corner (clicks), not
+ *  dragged. */
 function isFence(s: Selection | null): boolean {
-  return !!s && s.card.target === "polyline" && CARDS.get(s.card.card)?.effect.type === "fence";
+  return !!s && fenceLengthOf(s.card.card) !== undefined;
 }
 /** The fence line through `corners`: from 3 corners it closes back to the
  *  first one (a fenced-off area); 2 corners are a single stretch. */
@@ -834,7 +836,7 @@ function selectCard(i: number) {
     clearSelection();
     return;
   }
-  if (c.target === "polyline" && CARDS.get(c.card)?.effect.type === "fence" && !c.playable) {
+  if (fenceLengthOf(c.card) !== undefined && !c.playable) {
     // A fence leaves the hand while it is placed: not one that can't be played.
     toast(status && c.cost > status.supply ? `${c.name} needs ${c.cost} supply, you have ${status.supply}` : `${c.name} can't be played now`);
     return;
@@ -890,7 +892,10 @@ function updateTargeting() {
     place.disabled = sel.busy || corners < 2 || !sel.placedInfo || overLimit(sel, sel.placedInfo) || !!sel.refusal;
     const info = sel.draftInfo;
     if (sel.refusal) setHint(`${sel.refusal}. Move or drop a corner (Backspace), or Cancel.`, true);
-    else if (corners === 0) setHint(`Click the first corner of the fenced-off area (up to ${limit.toFixed(0)} m of fence)`);
+    else if (corners === 0) {
+      const what = CARDS.get(c.card)?.effect.type === "quarantine" ? "junk" : "fence";
+      setHint(`Click the first corner of the fenced-off area (up to ${limit.toFixed(0)} m of ${what})`);
+    }
     else if (info?.error) setHint(info.error, true);
     else {
       const len = info?.length ?? sel.placedInfo?.length ?? null;
@@ -935,7 +940,10 @@ function updateInspect() {
   const { repairCost, refund } = inspected;
   $("inspect").dataset.structure = String(s.id);
   setText($("i-name"), `${name} (wave ${s.wave})`);
-  const what = s.kind.type === "fence" ? `${s.kind.length_m.toFixed(0)} m of fence` : `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}`;
+  const what =
+    s.kind.type === "fence" ? `${s.kind.length_m.toFixed(0)} m of fence`
+    : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
+    : `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}`;
   setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
   const rep = $("i-repair") as HTMLButtonElement;
   rep.hidden = s.kind.type !== "fence";
@@ -1140,7 +1148,16 @@ function frame() {
 // Layer data derived from placements, rebuilt only when the arrays change so
 // deck.gl doesn't re-process unchanged layers every frame.
 type Pt = { x: number; y: number };
-let pdCache: { t: F32 | null; f: F32 | null; s: Structure[] | null; garrisonData: Bld[]; towerData: (Pt & { r: number })[]; unitData: Pt[]; fenceData: (Pt & { hp: number })[] } = {
+let pdCache: {
+  t: F32 | null;
+  f: F32 | null;
+  s: Structure[] | null;
+  garrisonData: Bld[];
+  towerData: (Pt & { r: number })[];
+  unitData: Pt[];
+  fenceData: (Pt & { hp: number })[];
+  junkData: Pt[];
+} = {
   t: null,
   f: null,
   s: null,
@@ -1148,6 +1165,7 @@ let pdCache: { t: F32 | null; f: F32 | null; s: Structure[] | null; garrisonData
   towerData: [],
   unitData: [],
   fenceData: [],
+  junkData: [],
 };
 function placementData() {
   if (pdCache.t !== towers || pdCache.s !== structures) {
@@ -1165,6 +1183,11 @@ function placementData() {
     pdCache.towerData = towerData;
     pdCache.unitData = unitData;
     pdCache.garrisonData = buildings.filter((b) => garrisoned.has(b.index));
+    // Quarantine zones: their junk cells (cell centres).
+    const [w, c] = [level!.gridW, level!.cell];
+    pdCache.junkData = structures.flatMap((s) =>
+      s.kind.type === "quarantine" ? s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c })) : [],
+    );
   }
   if (pdCache.f !== fences) {
     const fenceData: (Pt & { hp: number })[] = [];
@@ -1237,7 +1260,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, towerData, unitData, fenceData } = placementData();
+  const { garrisonData, towerData, unitData, fenceData, junkData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1312,6 +1335,20 @@ function renderLayers(pos: F32, col: U8) {
       lineWidthMinPixels: 1.2,
     }),
     showHash && hashLayer(),
+    junkData.length > 0 &&
+      new SolidPolygonLayer({
+        ...g,
+        id: "quarantine",
+        data: junkData,
+        getPolygon: (d: Pt) => [
+          [d.x - half, d.y - half],
+          [d.x + half, d.y - half],
+          [d.x + half, d.y + half],
+          [d.x - half, d.y + half],
+        ],
+        // Rust-brown junk, translucent so agents inside stay visible.
+        getFillColor: [150, 95, 40, 120],
+      }),
     new SolidPolygonLayer({
       ...g,
       id: "fences",
@@ -1447,7 +1484,7 @@ function inspectedFenceCells(): Pt[] {
   if (!s) return [];
   const w = level.gridW;
   const c = level.cell;
-  if (s.kind.type === "fence") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
+  if (s.kind.type !== "garrison") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
   return s.kind.buildings.map((b) => buildings[b]).filter(Boolean).map((b) => ({ x: b.x, y: b.y }));
 }
 
@@ -1512,7 +1549,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], towerData: [], unitData: [], fenceData: [], junkData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

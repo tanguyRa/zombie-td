@@ -1466,3 +1466,185 @@ fn barbed_wire_discarded_unplayed_gives_surplus_supply() {
     let income = g.supply_income();
     assert_eq!(g.supply(), left + income.base + income.civilians);
 }
+
+// ------------------------------------------------------------------ quarantine zone
+
+/// A 40 m line across the street 50 m south of the centre (used by the
+/// fence tests too).
+fn quarantine_line(m: &Match) -> Vec<[f32; 2]> {
+    let [cx, cy] = m.center();
+    vec![[cx - 20.0, cy - 50.0], [cx + 20.0, cy - 50.0]]
+}
+
+fn quarantine_cells(m: &Match, id: u32) -> Vec<u32> {
+    match &m.structures().iter().find(|s| s.id == id).unwrap().kind {
+        StructureKind::Quarantine { cells, .. } => cells.clone(),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn quarantine_zone_puts_a_band_of_junk_on_open_ground() {
+    let db = CardDb::default_cards();
+    let def = db.get("quarantine_zone").unwrap();
+    assert_eq!((def.rarity, def.kind, def.cost), (Rarity::Uncommon, CardKind::Fortification, 2));
+    assert!(matches!(def.effect, Effect::Quarantine { length_m, .. } if length_m == 150.0));
+    assert_eq!(def.effect.target_kind(), TargetKind::Polyline);
+    assert_eq!(common::cfg().quarantine_speed_factor, 0.4);
+
+    let mut m = mono("quarantine_zone", 60);
+    let line = quarantine_line(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line.clone()) }).unwrap();
+    let st = m.structures()[0].clone();
+    let StructureKind::Quarantine { cells, length_m } = &st.kind else { panic!("{:?}", st.kind) };
+    assert!(*length_m > 0.0 && *length_m <= 40.5, "{length_m}");
+    let g = &m.sim().grid;
+    assert!(cells.iter().all(|&c| g.junk[c as usize] && g.kind[c as usize] == WALK), "junk on open ground only");
+    assert_eq!(g.junk.iter().filter(|&&j| j).count(), cells.len());
+    // A band, not a line: several cells across.
+    assert!(cells.len() as f32 > 2.0 * length_m / g.cell, "{} cells for {length_m} m", cells.len());
+    assert_eq!(m.structure_at_cell(cells[0]).unwrap().id, st.id);
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(line[0]) }), Err(ActionError::WrongTarget { card: "quarantine_zone".into(), expected: TargetKind::Polyline }));
+
+    // Longer than the card allows: refused with a reason.
+    let mut short = relaxed();
+    short.cards.iter_mut().find(|c| c.id == "quarantine_zone").unwrap().effect = Effect::Quarantine { length_m: 10.0, width_m: 6.0 };
+    let cfg = common::cfg();
+    let mut m2 = Match::new_with_cards(&marais(), cfg.clone(), short, MatchSetup::new(60, &cfg).with_deck(vec!["quarantine_zone".into(); 20])).unwrap();
+    let e = m2.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line) }).unwrap_err();
+    assert!(matches!(&e, ActionError::Placement { reason } if reason.contains("allows 10 m")), "{e}");
+}
+
+#[test]
+fn quarantine_zone_lasts_the_match_until_pulled_down() {
+    let mut m = mono("quarantine_zone", 61);
+    let line = quarantine_line(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line.clone()) }).unwrap();
+    let a = m.structures()[0].id;
+    let cells = quarantine_cells(&m, a);
+    // A second zone overlapping the first.
+    let shifted: Vec<[f32; 2]> = line.iter().map(|p| [p[0] + 10.0, p[1]]).collect();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(shifted) }).unwrap();
+    let b = m.structures()[1].id;
+    let cells_b = quarantine_cells(&m, b);
+    assert!(cells.iter().any(|c| cells_b.contains(c)), "the zones overlap");
+    // Waves come and go: no wear.
+    for _ in 0..2 {
+        fast_win(&mut m, 200);
+        m.apply(Action::NextWave).unwrap();
+    }
+    assert_eq!(m.structures().len(), 2);
+    assert!(cells.iter().chain(&cells_b).all(|&c| m.sim().grid.junk[c as usize]));
+    assert_eq!(m.repair_cost(a), None, "nothing to repair");
+    assert_eq!(m.pull_down_refund(a), Some((2.0 * m.config().match_.pull_down_refund).floor() as u32), "full condition");
+    // Pulling one down clears its junk but not the cells the other covers.
+    m.apply(Action::PullDown { placement_id: a }).unwrap();
+    let g = &m.sim().grid;
+    for &c in &cells {
+        assert_eq!(g.junk[c as usize], cells_b.contains(&c), "cell {c}");
+    }
+    m.apply(Action::PullDown { placement_id: b }).unwrap();
+    assert!(!m.sim().grid.junk.iter().any(|&j| j));
+    // The zone is part of the match state (retries, replays).
+    let mut fresh = mono("quarantine_zone", 61);
+    let before = fresh.state_hash();
+    fresh.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line) }).unwrap();
+    assert_ne!(fresh.state_hash(), before);
+}
+
+#[test]
+fn everyone_inside_a_quarantine_zone_moves_at_its_speed_factor() {
+    let cfg = common::cfg();
+    let f = cfg.quarantine_speed_factor;
+    let mut m = mono("quarantine_zone", 62);
+    let line = quarantine_line(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line.clone()) }).unwrap();
+    let cells = quarantine_cells(&m, m.structures()[0].id);
+    m.apply(Action::StartWave).unwrap();
+    clear_outbreak(&mut m);
+    // A zombie and a civilian 4 m apart on the zone's centre line.
+    let [cx, y] = [(line[0][0] + line[1][0]) / 2.0, line[0][1]];
+    let (z, c) = {
+        let sim = m.debug_sim_mut();
+        let mut civ = (0..sim.n).filter(|&i| sim.state[i] == sim_core::sim::CIVILIAN);
+        let (z, c) = (civ.next().unwrap(), civ.next().unwrap());
+        sim.force_zombie(z, cx, y);
+        (sim.x[c], sim.y[c]) = (cx + 4.0, y);
+        sim.recompute_chase();
+        sim.recompute_threat_and_flee();
+        (z, c)
+    };
+    assert!(cells.contains(&(m.sim().grid.cell_of(cx, y) as u32)) && cells.contains(&(m.sim().grid.cell_of(cx + 4.0, y) as u32)));
+    let speed = |m: &Match, i: usize| (m.sim().vx[i] * m.sim().vx[i] + m.sim().vy[i] * m.sim().vy[i]).sqrt();
+    let (mut top_z, mut top_c) = (0.0f32, 0.0f32);
+    for _ in 0..20 {
+        let sim = m.sim();
+        let inside = |i: usize| sim.grid.junk[sim.grid.cell_of(sim.x[i], sim.y[i])];
+        let (zin, cin) = (inside(z) && sim.state[z] == ZOMBIE, inside(c) && sim.state[c] == sim_core::sim::CIVILIAN);
+        m.step();
+        if zin {
+            top_z = top_z.max(speed(&m, z));
+        }
+        if cin {
+            top_c = top_c.max(speed(&m, c));
+        }
+    }
+    assert!(top_z > 0.0 && top_z <= cfg.zombie_speed * f + 1e-4, "zombie at {top_z} m/s");
+    assert!(top_c > 0.0 && top_c <= cfg.civilian_flee_speed * f + 1e-4, "civilian at {top_c} m/s");
+}
+
+/// A 2-agent open field: a zombie 40 m west of a civilian that doesn't
+/// move, a 4 m band of junk between them from the south edge up to
+/// `junk_to_y` (level meters; the field is 60 m). Returns whether the
+/// zombie ever stood on junk before biting.
+fn zombie_crosses_junk(junk_to_y: f32) -> bool {
+    let mut cfg = common::cfg();
+    (cfg.civilian_flee_speed, cfg.civilian_wander_speed) = (0.0, 0.0);
+    let mut sim = Sim::new(&sim_core::level::open_field(60.0), cfg, 2, 9);
+    let [ox, oy] = sim.grid.origin;
+    let band: Vec<u32> = (0..sim.grid.kind.len() as u32)
+        .filter(|&c| {
+            let [x, y] = sim.grid.cell_center(c as usize);
+            (28.0..32.0).contains(&(x + ox)) && y + oy < junk_to_y
+        })
+        .collect();
+    sim.grid.set_junk(&band, true);
+    (sim.x[1], sim.y[1]) = (50.0 - ox, 30.0 - oy);
+    sim.force_zombie(0, 10.0 - ox, 30.0 - oy);
+    sim.start_without_outbreak();
+    let mut crossed = false;
+    for _ in 0..2000 {
+        crossed |= sim.grid.junk[sim.grid.cell_of(sim.x[0], sim.y[0])];
+        sim.step();
+        if sim.state[1] != sim_core::sim::CIVILIAN {
+            return crossed;
+        }
+    }
+    panic!("the zombie never reached the civilian (junk to y = {junk_to_y})");
+}
+
+#[test]
+fn zombies_go_around_a_quarantine_zone_when_they_can() {
+    assert!(!zombie_crosses_junk(48.0), "a 12 m gap at the north end: detour");
+    assert!(zombie_crosses_junk(100.0), "no gap: through the junk, slowly");
+}
+
+#[test]
+fn runners_on_junk_move_at_the_speed_factor_of_their_own_speed() {
+    let cfg = common::cfg();
+    let f = cfg.quarantine_speed_factor;
+    let mut sim = Sim::new(&sim_core::level::open_field(60.0), cfg.clone(), 2, 9);
+    let all: Vec<u32> = (0..sim.grid.kind.len() as u32).filter(|&c| sim.grid.kind[c as usize] == WALK).collect();
+    sim.grid.set_junk(&all, true);
+    let [ox, oy] = sim.grid.origin;
+    (sim.x[1], sim.y[1]) = (50.0 - ox, 30.0 - oy);
+    sim.force_zombie(0, 10.0 - ox, 30.0 - oy);
+    sim.zombie_type[0] = RUNNER;
+    sim.start_without_outbreak();
+    let mut top = 0.0f32;
+    for _ in 0..40 {
+        sim.step();
+        top = top.max((sim.vx[0] * sim.vx[0] + sim.vy[0] * sim.vy[0]).sqrt());
+    }
+    assert!(top > cfg.zombie_speed * f + 1e-3 && top <= cfg.runner_speed * f + 1e-4, "runner at {top} m/s");
+}

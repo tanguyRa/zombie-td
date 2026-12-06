@@ -27,6 +27,9 @@ pub struct Config {
     pub fence_path_cost: i32,
     pub fence_cell_hp: f32,
     pub zombie_fence_dps: f32,
+    /// Speed of everyone (civilians and zombies) on a quarantine zone's
+    /// junk cells, as a share of their speed elsewhere (`Grid::junk`).
+    pub quarantine_speed_factor: f32,
     pub max_game_seconds: u32,
 
     pub tower_budget: u32,

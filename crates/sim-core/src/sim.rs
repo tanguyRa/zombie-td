@@ -229,7 +229,8 @@ fn job_grid<'a>(grid: &'a Grid, frozen: &'a [FrozenGrid; 2], src: JobGrid, versi
         }
         JobGrid::Frozen(e) => {
             let f = &frozen[e];
-            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee }
+            // Junk only changes in prep, never under a job: the live copy.
+            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee, junk: &grid.junk }
         }
     }
 }
@@ -1487,6 +1488,7 @@ impl Sim {
                 continue;
             }
             let c = self.grid.cell_of(self.x[i], self.y[i]);
+            let slow = if self.grid.junk[c] { cfg.quarantine_speed_factor } else { 1.0 };
             let is_dormant = !running || self.threat[c] > wake;
             let (dx, dy, vmax);
             if is_dormant {
@@ -1496,7 +1498,7 @@ impl Sim {
                     continue;
                 }
                 self.step_mul[i] = period as u8;
-                vmax = wander_v;
+                vmax = wander_v * slow;
                 if self.rng.f32() < cfg.wander_turn_chance || (self.vx[i] == 0.0 && self.vy[i] == 0.0) {
                     let d = WANDER_DIRS[(self.rng.next_u32() & 15) as usize];
                     dx = d[0] * vmax;
@@ -1507,7 +1509,7 @@ impl Sim {
                 }
             } else {
                 self.step_mul[i] = 1;
-                vmax = flee_v;
+                vmax = flee_v * slow;
                 match field::downhill_masked(self.grid.step_flee[c], &self.flee, c, &off) {
                     Some(d) => {
                         dx = DIR_UNIT[d][0] * vmax;
@@ -1573,12 +1575,13 @@ impl Sim {
                 continue;
             }
             self.step_mul[i] = 1;
-            let speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
+            let base_speed = if self.zombie_type[i] == RUNNER { self.cfg.runner_speed } else { self.cfg.zombie_speed };
             if self.bite_cd[i] > 0 {
                 self.bite_cd[i] -= 1;
             }
             let (x, y) = (self.x[i], self.y[i]);
             let c = self.grid.cell_of(x, y);
+            let speed = if self.grid.junk[c] { base_speed * self.cfg.quarantine_speed_factor } else { base_speed };
             let mut target = self.nearest_of_state(x, y, seek_r, PREY, i);
             if let Some((j, d2)) = target {
                 if self.bite_cd[i] == 0 && d2 <= bite_r * bite_r {
@@ -2024,7 +2027,7 @@ impl Sim {
         let fields = fields + b(&self.flee_base) + b(&self.flee_counts) + b(&self.flee_zone) + self.frozen.iter().map(FrozenGrid::bytes).sum::<usize>();
         let fences = b(&self.fence_damage) + b(&self.fence_touched);
         let g = &self.grid;
-        let grid = b(&g.kind) + b(&g.building) + b(&g.fence_hp) + b(&g.step_chase) + b(&g.step_flee) + g.buildings.iter().map(|bi| b(&bi.polygon) + std::mem::size_of_val(bi)).sum::<usize>();
+        let grid = b(&g.kind) + b(&g.building) + b(&g.fence_hp) + b(&g.junk) + b(&g.step_chase) + b(&g.step_flee) + g.buildings.iter().map(|bi| b(&bi.polygon) + std::mem::size_of_val(bi)).sum::<usize>();
         agents + hash + fields + fences + grid
     }
 

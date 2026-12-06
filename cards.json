@@ -44,6 +44,12 @@
       "effect": { "type": "fence", "length_m": 300.0, "cell_hp": 1800.0 }
     },
     {
+      "id": "quarantine_zone", "name": "Quarantine zone", "rarity": "uncommon", "kind": "fortification", "cost": 2,
+      "text": "Up to 150 m of junk across streets: everyone inside moves at x0.4. Never wears out.",
+      "line": "Slows everyone inside. Never wears out.",
+      "effect": { "type": "quarantine", "length_m": 150.0, "width_m": 6.0 }
+    },
+    {
       "id": "rifles", "name": "Rifles", "rarity": "common", "kind": "armament", "cost": 3,
       "text": "Equip 3 buildings with rifles (40 m).",
       "effect": { "type": "garrison", "buildings": 3, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 2.0 } }

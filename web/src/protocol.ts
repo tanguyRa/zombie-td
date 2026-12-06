@@ -82,7 +82,10 @@ export interface Structure {
   card: string;
   cost: number;
   wave: number;
-  kind: { type: "fence"; cells: number[]; cell_hp: number; length_m: number } | { type: "garrison"; buildings: number[] };
+  kind:
+    | { type: "fence"; cells: number[]; cell_hp: number; length_m: number }
+    | { type: "garrison"; buildings: number[] }
+    | { type: "quarantine"; cells: number[]; length_m: number };
 }
 
 /** sim-core `WaveResult` (hashes are lossy JS numbers: use attempts). */

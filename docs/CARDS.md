@@ -199,7 +199,7 @@ building's band:
 | Heavy stockade *(existing)* | uncommon | 3 | 100 m of fence, 2400 HP per cell. |
 | Concrete barriers *(existing)* | rare | 4 | 300 m of fence, 1800 HP per cell. |
 | Checkpoint | common | 1 | 2 gates placed on fences: civilians pass, zombies don't. 600 HP each. |
-| Quarantine zone | uncommon | 2 | 150 m of junk across streets: everyone moves at ×0.4 inside. Never wears out. |
+| Quarantine zone *(existing)* | uncommon | 2 | 150 m of junk across streets: everyone moves at ×0.4 inside. Never wears out. |
 | Safe house | common | 2 | Building: takes in 40 civilians (capacity scales). |
 | Fortified shelter | uncommon | 4 | Building: takes in 40 civilians (capacity scales), building HP ×3. |
 

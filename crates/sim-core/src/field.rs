@@ -16,15 +16,19 @@ pub const DIR_UNIT: [[f32; 2]; 8] = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Zombies (chase and threat fields): fences are passable at an extra cost.
+    /// Zombies (chase and threat fields): fences and quarantine junk are
+    /// passable at an extra cost.
     Chase,
     /// Civilians (flee field): fences are impassable.
     Flee,
 }
 
+/// Extra cost of entering a cell (`brute_force`): fences and quarantine
+/// junk cost zombies `fence_cost`.
 #[inline]
-fn enter_cost(kind: u8, mode: Mode, fence_cost: i32) -> i32 {
+fn enter_cost(kind: u8, junk: bool, mode: Mode, fence_cost: i32) -> i32 {
     match kind {
+        WALK if junk && mode == Mode::Chase => fence_cost,
         WALK => 0,
         FENCE if mode == Mode::Chase => fence_cost,
         _ => -1,
@@ -73,11 +77,12 @@ pub struct FieldGrid<'a> {
     pub kind: &'a [u8],
     pub step_chase: &'a [u8],
     pub step_flee: &'a [u8],
+    pub junk: &'a [bool],
 }
 
 impl<'a> From<&'a Grid> for FieldGrid<'a> {
     fn from(g: &'a Grid) -> FieldGrid<'a> {
-        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee }
+        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee, junk: &g.junk }
     }
 }
 
@@ -197,9 +202,9 @@ impl Dial {
 
     fn advance_impl<const FENCE_COST: bool, const ORDER: bool>(&mut self, grid: FieldGrid, dist: &mut [i32], limit: i32, max_pops: usize) {
         let rm = self.buckets.len() as i32 - 1;
-        let kind = grid.kind;
+        let (kind, junk) = (grid.kind, grid.junk);
         let masks = if self.mode == Mode::Chase { grid.step_chase } else { grid.step_flee };
-        assert!(kind.len() == dist.len() && masks.len() == dist.len());
+        assert!(kind.len() == dist.len() && masks.len() == dist.len() && junk.len() == dist.len());
         let off = offsets(grid.w);
         let fence_cost = self.fence_cost;
         let preset = self.preset;
@@ -253,7 +258,7 @@ impl Dial {
                     }
                     let n = c.wrapping_add(off[d] as usize);
                     let mut nd = cur + STEP_COST[d];
-                    if FENCE_COST && kind[n] == FENCE {
+                    if FENCE_COST && (kind[n] == FENCE || junk[n]) {
                         nd += fence_cost;
                     }
                     let dn = &mut dist[n];
@@ -334,7 +339,7 @@ pub fn brute_force(grid: &Grid, mode: Mode, fence_cost: i32, seeds: &[(u32, i32)
                     continue;
                 }
                 let nb = (c as isize + off[d]) as usize;
-                let nd = dist[c] + if d < 4 { STRAIGHT } else { DIAGONAL } + enter_cost(grid.kind[nb], mode, fence_cost);
+                let nd = dist[c] + if d < 4 { STRAIGHT } else { DIAGONAL } + enter_cost(grid.kind[nb], grid.junk[nb], mode, fence_cost);
                 if nd < dist[nb] {
                     dist[nb] = nd;
                     changed = true;

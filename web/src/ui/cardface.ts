@@ -19,6 +19,7 @@ export interface WeaponDef {
 
 export type EffectDef =
   | { type: "fence"; length_m: number; cell_hp: number }
+  | { type: "quarantine"; length_m: number; width_m: number }
   | { type: "garrison"; buildings: number; weapon: WeaponDef }
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
   | { type: "unit"; delay_s: number; scatter_m?: number; follows_path?: boolean; speed_m_s?: number; weapon: WeaponDef };
@@ -51,6 +52,8 @@ export interface GameNumbers {
   zombieFenceDps: number;
   /** Zombie speed, m/s. */
   zombieSpeed: number;
+  /** Everyone's speed on a quarantine zone, as a share of their speed. */
+  quarantineSpeedFactor: number;
   supplyBaseIncome: number;
   /** Supply a Surplus card gives when discarded unplayed. */
   surplusSupply: number;
@@ -63,13 +66,14 @@ export interface GameNumbers {
 
 /** The game numbers from config.default.json and cards.json's deck rules. */
 export function gameNumbers(
-  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number } },
+  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; quarantine_speed_factor: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number } },
   deck: { deck_size: number; max_copies: Record<Rarity, number>; max_legendaries: number },
 ): GameNumbers {
   return {
     zombieHp: config.zombie_hp,
     zombieFenceDps: config.zombie_fence_dps,
     zombieSpeed: config.zombie_speed,
+    quarantineSpeedFactor: config.quarantine_speed_factor,
     supplyBaseIncome: config.match.supply_base_income,
     surplusSupply: config.match.surplus_supply,
     supplyCiviliansPerPoint: config.match.supply_civilians_per_point,
@@ -183,7 +187,15 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Length",
     icon: "length",
     short: "How much fence you can draw.",
-    long: (c) => (c.effect.type === "fence" ? `Up to ${fmt(c.effect.length_m)} m of fence, placed corner by corner.` : ""),
+    long: (c, n) => {
+      const e = c.effect;
+      if (e.type === "fence") return `Up to ${fmt(e.length_m)} m of fence, placed corner by corner.`;
+      if (e.type !== "quarantine") return "";
+      return (
+        `Up to ${fmt(e.length_m)} m of junk ${fmt(e.width_m)} m wide, placed corner by corner. Everyone inside moves at ×${n.quarantineSpeedFactor}; ` +
+        "zombies go around it when they can. It never wears out."
+      );
+    },
   },
   toughness: {
     name: "Toughness",
@@ -317,6 +329,9 @@ export function cardFace(c: CardDef): CardFace {
     case "fence":
       s.push(["length", `${e.length_m} m`], ["toughness", String(e.cell_hp)]);
       break;
+    case "quarantine":
+      s.push(["length", `${e.length_m} m`]);
+      break;
     case "garrison":
       s.push(["buildings", `×${e.buildings}`]);
       weapon(e.weapon, true);
@@ -333,7 +348,7 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" ? null
+    e.type === "fence" || e.type === "quarantine" ? null
     : e.type === "strike" ? { radius: e.radius_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

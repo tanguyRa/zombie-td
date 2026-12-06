@@ -2972,3 +2972,54 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   fence to repair (7 repairs in the record). The browser match scenario
   keeps seed 1: 5 repairs, 19,185 ticks under `node e2e/bot-check.mts 1`,
   as before.
+
+## Quarantine zone
+
+- **Data:** a `quarantine` effect (`length_m` 150, `width_m` 6) in
+  `cards.json`, a fortification played on a polyline like a fence. The
+  slowdown is one number for every zone, `quarantine_speed_factor` (0.4) in
+  `config.default.json`, so the grid only needs a flag per cell.
+- **Placement:** the line is measured and validated like a fence's
+  (`fence_preview`: on the map, at most `length_m` placed). Its junk covers
+  the open (`WALK`) cells whose centre is within `width_m / 2` of the line
+  (`Grid::cells_near_polyline`): a band, since a one-cell line would slow
+  nobody for long. Fence, building and wall cells get none. The structure
+  keeps its cells (`StructureKind::Quarantine`); `Grid::junk` holds the
+  flags. Cells stay `WALK`, so nothing else that tests the cell kind
+  (spawns, pushes, steering) changes.
+- **Water:** a line crossing water is refused like a fence's (the same
+  `fence_preview` check and message). A band reaching past the bank skips
+  the `WATER` cells (only `WALK` cells take junk), so junk never lies on
+  water; bridge decks are `WALK` and can take it.
+- **Movement:** a civilian or zombie whose cell has junk gets its maximum
+  speed times the factor (wandering, fleeing, chasing). A zombie's maximum
+  is its type's speed, so a runner on junk moves at `runner_speed` times
+  the factor. Elsewhere the factor is 1, the same floats as before. Units
+  (soldiers, convoys) are not slowed; a paratrooper descends the threat
+  field, so it routes around junk the way it routes around fences.
+- **Detours:** entering a junk cell costs zombies `fence_path_cost` in the
+  chase and threat fields, the same as a fence cell. A zombie goes around
+  when the detour is shorter than that per cell crossed (40 m per cell,
+  about 120 m across a 6 m band) and crosses slowly otherwise. Reusing the
+  fence cost keeps the field code and its bucket ring as they were.
+  Civilians' flee field ignores junk.
+- **Lifetime:** no hp, never wears out; only a pull-down removes it. A
+  pull-down clears its cells, then puts back the junk of every remaining
+  zone, so overlapping zones keep their shared cells. Its refund is that of
+  an intact structure. Junk only changes in prep, so field jobs' frozen
+  grid copies read the live flags.
+- **Hash:** `Match::state_hash` eats each zone's cells and length, which
+  determine the flags; `Sim::state_hash` (the browsers' fixture hash) is
+  unchanged. The config and cards hashes changed: `SIM_RULES_VERSION` 7
+  (on top of the soldiers' 6), with its `GOLDEN_HASHES` entry and the
+  regenerated golden record (final hash `f513fbec30081b95`, as at
+  rules 6: the starter deck has no quarantine zone, so play is unchanged;
+  it still repairs, 7 times). The match, bot-prep, fence-break and native
+  fixture hashes did not move. The browser scenario keeps seed 1 (5
+  repairs, 19,185 ticks under `node e2e/bot-check.mts 1`).
+- **UI:** placed corner by corner like a fence (same length readout, the
+  hint says "of junk"), drawn as translucent rust-brown cells (the
+  `quarantine` layer, present only while a zone exists), inspected and
+  pulled down like a fence (no repair). The card face shows its length and
+  a one-line `line`; the length tooltip gives the width and the config's
+  factor.

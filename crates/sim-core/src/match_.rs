@@ -451,6 +451,8 @@ pub enum StructureKind {
         taken_over: Vec<TakenCell>,
     },
     Garrison { buildings: Vec<u32> },
+    /// Quarantine zone: the junk cells it put down (`Grid::junk`).
+    Quarantine { cells: Vec<u32>, length_m: f32 },
 }
 
 /// A broken fence cell a newer fence took over from an older one.
@@ -1235,6 +1237,17 @@ impl Match {
                 }
                 structure = Some(StructureKind::Fence { cells, cell_hp: *cell_hp, length_m: len, taken_over });
             }
+            (Effect::Quarantine { length_m, width_m }, Target::Polyline(pts)) => {
+                let sim = &mut self.state.sim;
+                let (len, _) = sim.fence_preview(pts).map_err(|reason| ActionError::Placement { reason })?;
+                if len > length_m + 1e-3 {
+                    return Err(ActionError::Placement { reason: format!("zone is {len:.0} m, {} allows {length_m:.0} m", def.name) });
+                }
+                let g = &mut sim.grid;
+                let cells: Vec<u32> = g.cells_near_polyline(pts, width_m / 2.0).into_iter().filter(|&c| g.kind[c] == WALK).map(|c| c as u32).collect();
+                g.set_junk(&cells, true);
+                structure = Some(StructureKind::Quarantine { cells, length_m: len });
+            }
             (Effect::Garrison { buildings, weapon }, Target::Buildings(bs)) => {
                 if bs.is_empty() {
                     return Err(ActionError::Placement { reason: "choose at least one building".into() });
@@ -1522,6 +1535,15 @@ impl Match {
                 }
             }
             StructureKind::Garrison { buildings } => sim.towers.retain(|t| !buildings.contains(&t.building)),
+            StructureKind::Quarantine { cells, .. } => {
+                // Cells another zone also covers keep their junk.
+                sim.grid.set_junk(cells, false);
+                for other in &self.state.cards.structures {
+                    if let StructureKind::Quarantine { cells, .. } = &other.kind {
+                        sim.grid.set_junk(cells, true);
+                    }
+                }
+            }
         }
         let cs = &mut self.state.cards;
         cs.supply += refund;
@@ -2062,10 +2084,10 @@ impl Match {
     pub fn structures(&self) -> &[Structure] {
         &self.state.cards.structures
     }
-    /// The fence structure that owns grid cell `c` (what a click on a fence
-    /// selects for repair or pull-down).
+    /// The fence or quarantine zone that owns grid cell `c` (what a click
+    /// on one selects for repair or pull-down).
     pub fn structure_at_cell(&self, c: u32) -> Option<&Structure> {
-        self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Fence { cells, .. } if cells.contains(&c)))
+        self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Fence { cells, .. } | StructureKind::Quarantine { cells, .. } if cells.contains(&c)))
     }
     /// Size band of building `b` (`MatchConfig::building_band`), `None` if
     /// there is no such building.
@@ -2230,6 +2252,13 @@ impl Match {
                     eat_dyn(&[2]);
                     for b in buildings {
                         eat_dyn(&b.to_le_bytes());
+                    }
+                }
+                StructureKind::Quarantine { cells, length_m } => {
+                    eat_dyn(&[3]);
+                    eat_dyn(&length_m.to_bits().to_le_bytes());
+                    for c in cells {
+                        eat_dyn(&c.to_le_bytes());
                     }
                 }
             }

@@ -3,7 +3,7 @@
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
 import type { Locator, Page } from "@playwright/test";
-import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction } from "./ui";
+import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, LOAD_WAIT_MS, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction, waitMapIdle } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -406,6 +406,42 @@ test("a fence card fences off an area: corners by click, closed outline, Confirm
   await expect(page.locator("#h-supply")).toHaveText("12");
   expect(await hook(page, (h) => h.selection)).toBeNull();
   await expect(page.locator("#targeting")).toBeHidden();
+});
+
+test("a quarantine zone is placed corner by corner and drawn on the map", async ({ page }) => {
+  // The starter deck with two of its rifles swapped for Quarantine zones:
+  // seed 1's first hand holds one.
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const deck = new Set(x.state.decks[0].instanceIds);
+    for (const c of x.state.instances.filter((i) => deck.has(i.instanceId) && i.cardId === "rifles").slice(0, 2)) c.cardId = "quarantine_zone";
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const q = await hook(page, (h) => h.hand.findIndex((c) => c.card === "quarantine_zone"));
+  expect(q).toBeGreaterThanOrEqual(0);
+  expect(await hook(page, (h) => h.drawn.layers)).not.toContain("quarantine");
+
+  // Two corners across the street 50 m south of the centre, then Confirm.
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  const err = await uiAction(page, async () => {
+    await clickCard(page, q);
+    await expect(page.locator("#hint")).toHaveText("Click the first corner of the fenced-off area (up to 150 m of junk)");
+    for (const [i, x] of [cx - 20, cx + 20].entries()) {
+      await clickSim(page, x, cy - 50);
+      await expect.poll(() => hook(page, (h) => h.fence?.corners.length)).toBe(i + 1);
+    }
+    await page.locator("#sel-place").click();
+  });
+  expect(err).toBeNull();
+  const z = (await hook(page, (h) => h.structures)).find((x) => x.kind.type === "quarantine")!;
+  expect(z.kind.type === "quarantine" && z.kind.cells.length).toBeGreaterThan(20);
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("quarantine");
 });
 
 test("targeting ring: the selected card's reach follows the pointer, gone on cancel and on play", async ({ page }) => {
