@@ -1675,11 +1675,12 @@ function renderLayers(pos: F32, col: U8) {
     fogRadius: fogRadii(),
     agents: n,
     reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone },
+    ditchesBurning: ditchData.filter((d) => d.lit).length,
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0 };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {

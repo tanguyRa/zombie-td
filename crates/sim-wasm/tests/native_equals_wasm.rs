@@ -259,3 +259,56 @@ fn wasm_replay_mode_plays_the_golden_record() {
     let mut m = sim_wasm::WasmMatch::new(LEVEL, r#"{"seed": 1}"#).unwrap();
     assert!(!m.is_replay() && m.replay_run(1, 1, 0.0, 0).is_err());
 }
+
+/// `gas()` and `ditches()` marshal the traps as triples: a gas trap's
+/// point and radius, and each fuel ditch cell's centre and burning flag,
+/// which turns 1 once a zombie lights the ditch.
+#[wasm_bindgen_test]
+fn wasm_gas_and_ditches_are_triples_with_the_burning_flag() {
+    // The starter deck with a Gas trap and a Fuel ditch as its 2nd and 3rd
+    // cards, which seed 1's first hand draws (as in the web e2e test).
+    let mut deck = sim_core::cards::CardDb::default_cards().starter_deck_ids();
+    (deck[1], deck[2]) = ("gas_trap".into(), "fuel_ditch".into());
+    let setup = serde_json::json!({ "seed": 1, "deck": deck }).to_string();
+    let mut m = sim_wasm::WasmMatch::new(LEVEL, &setup).map_err(|e| e.as_string()).unwrap();
+    let card = |m: &sim_wasm::WasmMatch, id: &str| {
+        let hand: Vec<serde_json::Value> = serde_json::from_str(&m.hand_json()).unwrap();
+        hand.iter().position(|c| c["card"] == id).unwrap_or_else(|| panic!("no {id} in {hand:?}"))
+    };
+    assert!(m.gas().is_empty() && m.ditches().is_empty());
+    // Where a zombie stands on the wave's first tick; then back to prep
+    // (same outbreak) to dig the ditch under it.
+    m.apply(r#"{"type":"start_wave"}"#).unwrap();
+    m.step(1);
+    m.pack();
+    let n = m.count() as usize;
+    let (pos, st) = unsafe { (std::slice::from_raw_parts(m.positions_ptr(), 2 * n), std::slice::from_raw_parts(m.render_ptr(), n)) };
+    let z = (0..n).find(|&i| matches!(st[i], 2 | sim_wasm::RUNNER_ZOMBIE | sim_wasm::HEAVY_ZOMBIE)).expect("a zombie");
+    let (zx, zy) = (pos[2 * z], pos[2 * z + 1]);
+    m.apply(r#"{"type":"retry_wave"}"#).unwrap();
+
+    let [cx, cy] = <[f32; 2]>::try_from(m.center()).unwrap();
+    let g = card(&m, "gas_trap");
+    m.apply(&format!(r#"{{"type":"play_card","hand_index":{g},"target":{{"point":[{cx},{cy}]}}}}"#)).map_err(|e| e.as_string()).unwrap();
+    assert_eq!(m.gas(), vec![cx, cy, 15.0]);
+    let d = card(&m, "fuel_ditch");
+    m.apply(&format!(r#"{{"type":"play_card","hand_index":{d},"target":{{"polyline":[[{},{zy}],[{},{zy}]]}}}}"#, zx - 10.0, zx + 10.0)).map_err(|e| e.as_string()).unwrap();
+    let cells = m.ditches();
+    assert!(!cells.is_empty() && cells.len() % 3 == 0, "{cells:?}");
+    let cell = m.cell_size();
+    for c in cells.chunks(3) {
+        assert!((c[0] - zx).abs() <= 10.0 + cell && (c[1] - zy).abs() <= cell, "a cell centre on the line: {c:?}");
+        assert_eq!(c[2], 0.0, "not burning before a zombie reaches it");
+    }
+    m.apply(r#"{"type":"start_wave"}"#).unwrap();
+    let mut t = 0;
+    while m.ditches().chunks(3).all(|c| c[2] == 0.0) {
+        assert!(t < 40, "the ditch is never lit");
+        m.step(1);
+        t += 1;
+    }
+    let lit = m.ditches();
+    assert_eq!(lit.len(), cells.len());
+    assert!(lit.chunks(3).all(|c| c[2] == 1.0), "the whole ditch burns: {lit:?}");
+    assert_eq!(m.gas(), vec![cx, cy, 15.0], "the gas stays");
+}

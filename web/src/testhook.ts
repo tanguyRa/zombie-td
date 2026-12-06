@@ -43,6 +43,8 @@ export interface Drawn {
   fogRadius: { revealed: number; next: number };
   agents: number;
   reach: { at: number[]; radius: number; deadZone: number } | null;
+  /** Fuel ditch cells drawn burning (in flame colour). */
+  ditchesBurning: number;
 }
 
 /** A picked place's streamed map (`MapSession.info()`). */

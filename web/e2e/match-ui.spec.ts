@@ -823,6 +823,71 @@ test("trap cards: a spike strip dragged and landmines clicked in prep are drawn 
   await expect.poll(layers).toEqual(["spikes", "mines"]);
 });
 
+test("trap cards: a gas trap clicked and a fuel ditch dragged in prep are drawn on the map, the ditch burning once a zombie lights it", async ({ page }) => {
+  // A profile deck with a Gas trap and a Fuel ditch as the starter's 2nd and
+  // 3rd cards; seed 1's first hand holds both (sim-wasm's
+  // wasm_gas_and_ditches_are_triples_with_the_burning_flag plays the same).
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const model = x.state.instances.find((c) => c.instanceId === starter.instanceIds[0])!;
+    const traps = ["gas_trap", "fuel_ditch"].map((cardId, i) => ({ ...model, cardId, instanceId: `${model.instanceId}-trap${i}` }));
+    x.state.instances.push(...traps);
+    const ids = [starter.instanceIds[0], ...traps.map((c) => c.instanceId), ...starter.instanceIds.slice(3)];
+    x.state.decks.push({ id: "deck-traps", name: "Traps", instanceIds: ids, updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-traps");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+  await waitMapIdle(page);
+  const cards = await hook(page, (h) => h.hand.map((c) => c.card));
+  expect(cards.includes("gas_trap") && cards.includes("fuel_ditch"), JSON.stringify(cards)).toBe(true);
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  const layers = () => hook(page, (h) => h.drawn.layers.filter((l) => l === "gas" || l === "ditches"));
+  expect(await layers()).toEqual([]);
+
+  // Where a zombie stands on the wave's first tick; then back to prep (same
+  // outbreak) to dig the ditch under it.
+  await hook(page, (h) => h.startPaused());
+  expect(await hook(page, (h) => h.startWave())).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.phase === "running" && h.perf!.paused)).toBe(true);
+  const [zx, zy] = (await hook(page, (h) => h.zombies()))[0];
+  expect(await hook(page, (h) => h.retryWave())).toBeNull();
+  await expect.poll(() => hook(page, (h) => (h.phase === "prep" ? h.hand.length : 0))).toBe(5);
+
+  // Gas trap: one click on a point.
+  const gi = await hook(page, (h) => h.hand.findIndex((c) => c.card === "gas_trap"));
+  const err = await uiAction(page, async () => {
+    await clickCard(page, gi);
+    await clickSim(page, cx, cy);
+  });
+  expect(err).toBeNull();
+  await expect.poll(layers).toEqual(["gas"]);
+
+  // Fuel ditch: dragged like a spike strip, up to its 60 m.
+  const di = await hook(page, (h) => h.hand.findIndex((c) => c.card === "fuel_ditch"));
+  const err2 = await uiAction(page, async () => {
+    await clickCard(page, di);
+    await expect(page.locator("#hint")).toHaveText("Drag a line on open ground (up to 60 m)");
+    await dragSim(page, [zx - 10, zy], [zx + 10, zy]);
+  });
+  expect(err2).toBeNull();
+  await expect.poll(layers).toEqual(["gas", "ditches"]);
+  expect(await hook(page, (h) => h.drawn.ditchesBurning)).toBe(0);
+
+  // The zombie on it lights it: drawn burning.
+  await hook(page, (h) => h.startPaused());
+  expect(await uiAction(page, () => page.locator("#start").click())).toBeNull();
+  const t0 = await hook(page, (h) => h.tick);
+  await runTo(page, t0 + 40);
+  await expect.poll(() => hook(page, (h) => h.drawn.ditchesBurning)).toBeGreaterThan(0);
+  expect(await layers()).toEqual(["gas", "ditches"]);
+});
+
 test("logistics cards: Radio HQ and Quartermaster are played from the targeting panel and draw into the hand", async ({ page }) => {
   // A profile deck with 3 Radio HQs and 3 Quartermasters in place of the
   // starter's Rifles and Hunting rifles; seed 1's first hand holds both.
