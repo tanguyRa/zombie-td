@@ -35,7 +35,7 @@ const EXPECTED: Record<string, [string, string][]> = {
 
 const LINES: Record<string, string> = {
   sniper_nest: "One shot, one kill.",
-  paratrooper: "Lands near the point and fights on.",
+  paratrooper: "Lands near the point and hunts.",
   airstrike: "Every undead in the area dies.",
   armored_convoy: "Drives a route, firing as it goes.",
 };
@@ -164,7 +164,7 @@ const TIPS: Record<string, Record<string, string>> = {
   },
   paratrooper: {
     delay: "Arrives 10 s after you pick the point.",
-    scatter: "Lands somewhere within 15 m of the point you pick, then fights on.",
+    scatter: "Lands somewhere within 15 m of the point you pick, then hunts the nearest zombie at 4 m/s. Zombies can bite it.",
     range: "Fires at zombies up to 30 m away.",
     fire_rate: "5 shots per second: 170 damage per second, about one zombie every 0.6 s.",
   },

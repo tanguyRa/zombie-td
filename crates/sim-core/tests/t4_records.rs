@@ -34,6 +34,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (3, "01385d9c5a5418b3", "0acbc07c34398642", "584efc5270a2e551", "e9b1fbac85820411"),
     (4, "8b992b652541bf51", "bc8fb7da422a37e2", "584efc5270a2e551", "e9b1fbac85820411"),
     (5, "8b992b652541bf51", "5c368919d86f09ae", "584efc5270a2e551", "e9b1fbac85820411"),
+    (6, "f513fbec30081b95", "5c368919d86f09ae", "89f2b79197ae42ca", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -64,8 +65,9 @@ fn marais() -> &'static LevelPack {
 /// - from wave 2: damaged fences repaired when affordable;
 /// - wave 5: won, then retried once from the result screen;
 /// - tactical cards every 2 s while waves run, except wave 4 (since zombie
-///   types and size bands, otherwise no fence is damaged and nothing is
-///   repaired); 20 idle prep ticks before each Start. Lost waves are retried.
+///   types and size bands, and with hunting paratroopers, otherwise no fence
+///   is damaged and nothing is repaired); 20 idle prep ticks before each
+///   Start. Lost waves are retried.
 fn scripted_match() -> Match {
     let cfg = common::cfg();
     let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();

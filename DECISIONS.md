@@ -709,7 +709,8 @@ Every choice the spec left open, and every simplification, in one place.
     between points (it ignores buildings; a known simplification).
   - Units and strikes last one wave: they are removed when the next prep
     opens.
-  - Units are not bitten and do not block.
+  - Units are not bitten and do not block. (Soldiers are now bitten:
+    see "Soldiers".)
 - **Single-wave `Sim` unchanged:** `place_tower` builds the tower from
   `Config::tower_weapon()` (the config values), `place_fence` is
   `fence_preview` + `build_fence_cells` with the same float operations,
@@ -2918,3 +2919,56 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   (again when either count changes); the map draws them as a one pixel per
   cell bitmap layer (`water`) under the buildings, so what is drawn is
   exactly what the sim blocks, bridge decks included.
+
+## Soldiers
+
+- **A soldier is an agent and a tower.** A unit played at a point (the
+  paratrooper: `Effect::Unit` without `follows_path`) takes a new agent
+  slot (`Sim::add_soldier`, `n += 1`) whose index is its `Tower::agent`.
+  The agent moves, is pushed and gets bitten like any person; the tower
+  keeps the weapon, cooldown and kills and shoots from the agent's
+  position while it is a `SOLDIER`. Vehicles (a unit on a route, the
+  convoy) have no agent (`NONE`) and are still never bitten. A slot is
+  taken at the play, `ABSENT` until the landing tick; none free refuses
+  the play ("no room for another soldier").
+- **`SOLDIER` is sim state 5, render state 7** (`sim_wasm::SOLDIER_RENDER`):
+  5 is the next free sim state; render states 5 (fresh kill) and 6
+  (runner) were taken, so `render_state` maps it to the next free render
+  state and the map draws it in the units' green. The test hook's and
+  `bot-check.mts`'s zombie checks (render states 2 and 6) leave soldiers
+  out. `WasmMatch::towers` gives a soldier's tower building -2 (a
+  vehicle -1), and the units layer draws vehicles only, so a soldier is
+  one dot that follows the agent, gone when bitten.
+- **Bites:** zombies bite the nearest prey, civilian or soldier; the
+  spatial hash puts soldiers in the prey run (formerly the civilian run).
+  A bitten soldier is `INFECTED` and turns after `infection_delay_ticks`
+  through `make_zombie`, like a civilian, so it rolls walker or runner
+  from the wave's runner chance (tested in `t3_cards`). Only a civilian's
+  bite takes one off `stats.civilians`, so soldiers never count in
+  population, saved (supply) or the defeat line. An infected soldier still counts in
+  `stats.infected`, so the wave isn't won until it has turned and died.
+  The chase field still seeds on civilians only: zombies find soldiers
+  within `zombie_seek_radius_m`, as they do civilians.
+- **Hunt:** a landed soldier walks down the threat field (the path
+  distance to the nearest zombie, which civilians flee along) at its
+  card's `speed_m_s` (paratrooper 4 m/s, `cards.json`; every unit card now
+  needs a speed) and stops while a zombie is within its weapon's range.
+  It reads the field only where it is exact (`threat <= threat_limit()`,
+  200 m of path): farther out it holds its ground, so the result never
+  depends on the field job's budget. Soldiers step in the civilians
+  phase, after the civilians.
+- **Wave end:** a soldier still standing becomes `ABSENT` when the next
+  prep opens and its tower goes with the other units; its slot is not
+  reused (a few slots per match).
+- **Hash:** `Match::state_hash` eats a tower's agent only for soldiers, so
+  runs without one keep their hashes (the bot prep fixture held). The
+  match fixture, which plays a paratrooper, moved to
+  `2687a17b534f0efa`.
+- **`SIM_RULES_VERSION` 6** (on top of water's 5). The paratrooper replays
+  differently and `cards.json` changed (its speed and text), so the golden
+  record was regenerated (`GOLDEN_HASHES` entry: final `f513fbec30081b95`,
+  cards `89f2b79197ae42ca`). Its script already plays no tactical card in
+  wave 4 (zombie types), which with hunting paratroopers still leaves a
+  fence to repair (7 repairs in the record). The browser match scenario
+  keeps seed 1: 5 repairs, 19,185 ticks under `node e2e/bot-check.mts 1`,
+  as before.

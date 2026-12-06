@@ -41,15 +41,16 @@ fn wasm_bot_prep_matches_native_fixture() {
     assert!(BOT_FIXTURE.contains(&h), "wasm bot prep hash {h} != native fixture {BOT_FIXTURE}");
 }
 
-/// Runners render apart from walkers.
+/// Runners render apart from walkers, and soldiers apart from both.
 #[wasm_bindgen_test]
-fn runners_have_their_own_render_state() {
+fn runners_and_soldiers_have_their_own_render_states() {
     let mut s = sim_core::Sim::new(&sim_core::level::open_field(60.0), sim_core::Config::default_config(), 3, 1);
     s.force_zombie(0, 10.0, 10.0);
     s.runner_chance = 1.0;
     s.force_zombie(1, 20.0, 20.0);
+    s.state[2] = sim_core::sim::SOLDIER;
     let r: Vec<u8> = (0..3).map(|i| sim_wasm::render_state(&s, i)).collect();
-    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, 0]);
+    assert_eq!(r, vec![2, sim_wasm::RUNNER_ZOMBIE, sim_wasm::SOLDIER_RENDER]);
 }
 
 #[wasm_bindgen_test]

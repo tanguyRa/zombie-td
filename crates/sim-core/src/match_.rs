@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
-use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, CIVILIAN, DEAD};
+use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
 /// Waves in a match.
 pub const WAVES: u8 = 8;
@@ -1301,7 +1301,12 @@ impl Match {
                 let sim = &mut self.state.sim;
                 let from = sim.tick + self.cfg.ticks(*delay_s);
                 let speed = speed_m_s * self.cfg.dt();
-                sim.towers.push(Tower::unit(x, y, weapon.weapon(&self.cfg), from, pts[1..].to_vec(), speed));
+                let mut unit = Tower::unit(x, y, weapon.weapon(&self.cfg), from, pts[1..].to_vec(), speed);
+                // A unit dropped at a point is a soldier on foot: an agent.
+                if !*follows_path {
+                    unit.agent = sim.add_soldier(x, y).ok_or_else(|| ActionError::Placement { reason: "no room for another soldier".into() })?;
+                }
+                sim.towers.push(unit);
             }
             (Effect::Strike { delay_s, radius_m, damage, pulses, interval_s }, Target::Point([x, y])) => {
                 if !self.point_revealed(*x, *y) {
@@ -1604,7 +1609,13 @@ impl Match {
         }
         sim.phase = GamePhase::Setup;
         sim.tick = 0;
-        // Tactical units and strikes last one wave.
+        // Tactical units and strikes last one wave. A soldier still standing
+        // leaves the map; its slot stays `ABSENT`.
+        for t in sim.towers.iter().filter(|t| t.agent != NONE) {
+            if sim.state[t.agent as usize] == SOLDIER {
+                sim.state[t.agent as usize] = ABSENT;
+            }
+        }
         sim.towers.retain(|t| !t.is_unit());
         sim.effects.clear();
         sim.rng = Pcg32::new(self.setup.seed, streams::stream(streams::PREP_WANDER, k));
@@ -2140,6 +2151,10 @@ impl Match {
             eat(&t.weapon.period_ticks.to_le_bytes());
             eat(&t.active_from.to_le_bytes());
             eat(&t.kills.to_le_bytes());
+            // Soldiers only, so hashes without one are unchanged.
+            if t.agent != NONE {
+                eat(&t.agent.to_le_bytes());
+            }
             eat(&(t.path.len() as u32).to_le_bytes());
             for p in &t.path {
                 eat(&p[0].to_bits().to_le_bytes());

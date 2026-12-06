@@ -108,9 +108,10 @@ pub enum Effect {
     Fence { length_m: f32, cell_hp: f32 },
     /// Garrison up to `buildings` revealed buildings with `weapon`.
     Garrison { buildings: u32, weapon: WeaponDef },
-    /// A unit that starts acting `delay_s` after the play: at a point
-    /// (scattered by up to `scatter_m`), or driving along a polyline at
-    /// `speed_m_s` when `follows_path`. Gone at the end of the wave.
+    /// A unit that starts acting `delay_s` after the play: a soldier landing
+    /// at a point (scattered by up to `scatter_m`) who hunts zombies at
+    /// `speed_m_s` and can be bitten, or a vehicle driving along a polyline
+    /// at `speed_m_s` when `follows_path`. Gone at the end of the wave.
     Unit {
         delay_s: f32,
         #[serde(default)]
@@ -271,8 +272,8 @@ impl CardDb {
             let ok = match &c.effect {
                 Effect::Fence { length_m, cell_hp } => *length_m > 0.0 && *cell_hp > 0.0,
                 Effect::Garrison { buildings, weapon } => *buildings > 0 && weapon.fire_rate > 0.0 && weapon.range_m > weapon.min_range_m,
-                Effect::Unit { delay_s, follows_path, speed_m_s, weapon, scatter_m } => {
-                    *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && (!follows_path || *speed_m_s > 0.0)
+                Effect::Unit { delay_s, speed_m_s, weapon, scatter_m, .. } => {
+                    *delay_s >= 0.0 && *scatter_m >= 0.0 && weapon.fire_rate > 0.0 && *speed_m_s > 0.0
                 }
                 Effect::Strike { delay_s, radius_m, pulses, interval_s, .. } => *delay_s >= 0.0 && *radius_m > 0.0 && *pulses > 0 && *interval_s > 0.0,
             };

@@ -81,9 +81,9 @@
     },
     {
       "id": "paratrooper", "name": "Paratrooper", "rarity": "uncommon", "kind": "tactical", "cost": 2,
-      "text": "During a wave: a soldier with an assault rifle lands near a point after 10 s.",
-      "line": "Lands near the point and fights on.",
-      "effect": { "type": "unit", "delay_s": 10.0, "scatter_m": 15.0, "weapon": { "range_m": 30.0, "damage": 34, "fire_rate": 5.0 } }
+      "text": "During a wave: a soldier with an assault rifle lands near a point after 10 s and hunts the nearest zombie. Can be bitten.",
+      "line": "Lands near the point and hunts.",
+      "effect": { "type": "unit", "delay_s": 10.0, "scatter_m": 15.0, "speed_m_s": 4.0, "weapon": { "range_m": 30.0, "damage": 34, "fire_rate": 5.0 } }
     },
     {
       "id": "napalm", "name": "Napalm", "rarity": "rare", "kind": "tactical", "cost": 4,

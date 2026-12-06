@@ -1,7 +1,7 @@
 //! wasm-bindgen wrapper around sim-core. No game logic lives here: it only
 //! marshals data between JS and the core.
 
-use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, RUNNER, ZOMBIE};
+use sim_core::sim::{Clock, GamePhase, Outcome, DEAD, RUNNER, SOLDIER, ZOMBIE};
 use sim_core::{Config, LevelPack, Sim};
 use wasm_bindgen::prelude::*;
 
@@ -20,16 +20,18 @@ impl Clock for PerfClock {
 
 /// Render state per agent: 0 civilian, 1 infected, 2 zombie (walker), 3
 /// corpse, 4 hidden (unused), 5 fresh kill (the first `kill_flash_seconds`
-/// after a tower kill), 6 runner zombie. Corpses stay on the map for the
-/// rest of the game.
+/// after a tower kill), 6 runner zombie, 7 soldier. Corpses stay on the map
+/// for the rest of the game.
 pub const FRESH_KILL: u8 = 5;
 pub const RUNNER_ZOMBIE: u8 = 6;
+pub const SOLDIER_RENDER: u8 = 7;
 
 /// Agent `i`'s render state.
 pub fn render_state(s: &Sim, i: usize) -> u8 {
     match s.state[i] {
         DEAD if s.timer[i] > 0 => FRESH_KILL,
         ZOMBIE if s.zombie_type[i] == RUNNER => RUNNER_ZOMBIE,
+        SOLDIER => SOLDIER_RENDER,
         st => st,
     }
 }
@@ -681,9 +683,11 @@ impl WasmMatch {
         }
         out
     }
-    /// Shooters as [building or -1, x, y, range_m, kills] groups.
+    /// Shooters as [building, or -1 for a vehicle, -2 for a soldier, x, y,
+    /// range_m, kills] groups. A soldier is drawn as its agent.
     pub fn towers(&self) -> Vec<f32> {
-        self.m.sim().towers.iter().flat_map(|t| [if t.is_unit() { -1.0 } else { t.building as f32 }, t.x, t.y, t.weapon.range_m, t.kills as f32]).collect()
+        let b = |t: &sim_core::sim::Tower| if t.agent != sim_core::sim::NONE { -2.0 } else if t.is_unit() { -1.0 } else { t.building as f32 };
+        self.m.sim().towers.iter().flat_map(|t| [b(t), t.x, t.y, t.weapon.range_m, t.kills as f32]).collect()
     }
 
     // --------------------------------------------------------- record

@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, WALK};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{Sim, Tower, INFECTED, ZOMBIE};
+use sim_core::sim::{Sim, Tower, ABSENT, INFECTED, RUNNER, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -648,11 +648,115 @@ fn paratrooper_lands_after_ten_seconds_and_shoots() {
     let u2 = m2.sim().towers.last().unwrap();
     assert_eq!((u2.x, u2.y), (u.x, u.y));
     // Units leave at the end of the wave; outside the revealed area is refused.
+    assert_eq!(m.sim().state[u.agent as usize], SOLDIER);
     m.apply(Action::NextWave).unwrap();
     assert!(m.sim().towers.iter().all(|t| !t.is_unit()));
+    assert_eq!(m.sim().state[u.agent as usize], ABSENT, "the soldier leaves with its unit");
     one_frozen_zombie(&mut m, target);
     let far = m.radius_m() + 30.0;
     assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx + far, cy]) }), Err(ActionError::OutsideRevealed));
+}
+
+/// The agent of the last unit played (a soldier).
+fn soldier_of(m: &Match) -> usize {
+    m.sim().towers.last().unwrap().agent as usize
+}
+
+#[test]
+fn a_paratrooper_moves_toward_and_shoots_the_nearest_zombie() {
+    let mut m = match_with(frozen_cfg(), vec!["paratrooper".into(); 20], 33);
+    let [cx, cy] = m.center();
+    let sim = m.sim();
+    let c = sim.grid.cell_of(cx, cy);
+    let target = sim.grid.cell_center((c..).find(|&c| sim.grid.kind[c] == WALK).unwrap());
+    let z = one_frozen_zombie(&mut m, target);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    let a = soldier_of(&m);
+    assert_eq!(m.sim().state[a], ABSENT, "not on the map before landing");
+    // Move the zombie out of the rifle's 30 m range, onto open ground.
+    let (lx, ly) = (m.sim().x[a], m.sim().y[a]);
+    let far = {
+        let g = &m.sim().grid;
+        (0..g.kind.len()).filter(|&c| g.kind[c] == WALK).map(|c| g.cell_center(c)).find(|p| {
+            let d2 = (p[0] - lx).powi(2) + (p[1] - ly).powi(2);
+            d2 > 45.0 * 45.0 && d2 < 50.0 * 50.0
+        })
+    }
+    .unwrap();
+    {
+        let sim = m.debug_sim_mut();
+        sim.x[z] = far[0];
+        sim.y[z] = far[1];
+    }
+    let dist = |m: &Match| ((m.sim().x[a] - far[0]).powi(2) + (m.sim().y[a] - far[1]).powi(2)).sqrt();
+    for _ in 0..201 {
+        m.step();
+    }
+    assert_eq!(m.sim().state[a], SOLDIER, "landed");
+    let d0 = dist(&m);
+    assert!(d0 > 30.0, "lands out of range: {d0}");
+    assert_eq!(m.sim().towers.last().unwrap().shots, 0);
+    for _ in 0..20 * 30 {
+        m.step();
+        if m.phase() != Phase::Running {
+            break;
+        }
+    }
+    assert_eq!(m.phase(), Phase::WaveWon, "the paratrooper walked up and shot the zombie");
+    assert_eq!(m.sim().towers.last().unwrap().kills, 1);
+    assert!(dist(&m) <= 30.0 + 1.0, "within range of where the zombie was: {}", dist(&m));
+}
+
+#[test]
+fn a_bitten_paratrooper_turns_into_a_zombie_and_is_never_a_civilian() {
+    let mut cfg = frozen_cfg();
+    cfg.bite_radius_m = 0.8;
+    cfg.zombie_hp = 10_000; // survives the soldier's shots
+    let delay = cfg.infection_delay_ticks as usize;
+    let mut m = match_with(cfg, vec!["paratrooper".into(); 20], 33);
+    let [cx, cy] = m.center();
+    let sim = m.sim();
+    let c = sim.grid.cell_of(cx, cy);
+    let target = sim.grid.cell_center((c..).find(|&c| sim.grid.kind[c] == WALK).unwrap());
+    let z = one_frozen_zombie(&mut m, target);
+    let civilians = m.sim().stats.civilians;
+    let start = m.wave_start_civilians();
+    let threshold = m.defeat_threshold();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    let a = soldier_of(&m);
+    {
+        // The zombie (a walker) waits on the landing spot; every zombie made
+        // from now on rolls a runner.
+        let sim = m.debug_sim_mut();
+        sim.x[z] = sim.x[a] + 0.3;
+        sim.y[z] = sim.y[a];
+        sim.runner_chance = 1.0;
+    }
+    let check = |m: &Match| {
+        assert_eq!(m.sim().stats.civilians, civilians, "soldiers are not civilians");
+        assert_eq!((m.wave_start_civilians(), m.defeat_threshold()), (start, threshold));
+    };
+    for _ in 0..201 {
+        m.step();
+    }
+    assert_eq!(m.sim().state[a], SOLDIER);
+    check(&m);
+    m.step();
+    assert_eq!(m.sim().state[a], INFECTED, "bitten the tick after landing");
+    assert_eq!(m.sim().stats.bites, 1);
+    check(&m);
+    let shots = m.sim().towers.last().unwrap().shots;
+    for _ in 0..delay - 1 {
+        m.step();
+    }
+    assert_eq!(m.sim().state[a], INFECTED, "still infected one tick before the delay");
+    m.step();
+    assert_eq!(m.sim().state[a], ZOMBIE, "turned after the infection delay");
+    // A bitten soldier rolls its zombie type like a civilian.
+    assert_eq!((m.sim().zombie_type[a], m.sim().hp[a]), (RUNNER, m.sim().cfg.runner_hp));
+    assert_eq!(m.sim().stats.zombies, 2);
+    assert_eq!(m.sim().towers.last().unwrap().shots, shots, "an infected soldier no longer shoots");
+    check(&m);
 }
 
 #[test]

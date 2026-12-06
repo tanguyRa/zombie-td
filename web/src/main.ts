@@ -81,7 +81,7 @@ function fenceLengthOf(card: string): number | undefined {
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
 // (walker), corpse, hidden, fresh kill (flashes for kill_flash_seconds, then
-// corpse), runner zombie.
+// corpse), runner zombie, soldier (the units' green).
 const COLORS: [number, number, number, number][] = [
   [0x4a, 0xa3, 0xff, 255],
   [0xff, 0xd2, 0x3f, 255],
@@ -90,6 +90,7 @@ const COLORS: [number, number, number, number][] = [
   [0, 0, 0, 0],
   [0xf3, 0xe8, 0xff, 255],
   [0xff, 0x4f, 0xc8, 255],
+  [40, 200, 110, 255],
 ];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1157,7 +1158,7 @@ function placementData() {
       if (towers[i] >= 0) {
         garrisoned.add(towers[i]);
         towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
-      } else unitData.push({ x: towers[i + 1], y: towers[i + 2] });
+      } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers (-2) are agents
     }
     pdCache.t = towers;
     pdCache.s = structures;

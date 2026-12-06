@@ -277,7 +277,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Scatter",
     icon: "scatter",
     short: "Lands near, not on, the point.",
-    long: (c) => (c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then fights on.` : ""),
+    long: (c) => (c.effect.type === "unit" ? `Lands somewhere within ${fmt(c.effect.scatter_m ?? 0)} m of the point you pick, then hunts the nearest zombie at ${fmt(c.effect.speed_m_s ?? 0)} m/s. Zombies can bite it.` : ""),
   },
   route: {
     name: "Route",

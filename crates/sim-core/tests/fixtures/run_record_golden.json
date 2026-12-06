@@ -1,12 +1,12 @@
 {
   "format": 1,
   "sim": {
-    "rules": 5,
+    "rules": 6,
     "crate_version": "0.1.0",
-    "git": "5a39e338d39f"
+    "git": "a0ba15cbf4ca"
   },
   "config_hash": "5c368919d86f09ae",
-  "cards_hash": "584efc5270a2e551",
+  "cards_hash": "89f2b79197ae42ca",
   "map": {
     "source": "level",
     "snapshot_hash": "e9b1fbac85820411",
@@ -3945,13 +3945,13 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "retry_wave"
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3965,7 +3965,7 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -3978,7 +3978,7 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4089,7 +4089,7 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4376,7 +4376,7 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4475,7 +4475,7 @@
       }
     },
     {
-      "tick": 12854,
+      "tick": 11424,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -4484,13 +4484,13 @@
       }
     },
     {
-      "tick": 12874,
+      "tick": 11444,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 12913,
+      "tick": 11483,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4503,20 +4503,27 @@
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
+      "action": {
+        "type": "repair",
+        "fence_id": 9
+      }
+    },
+    {
+      "tick": 15734,
       "action": {
         "type": "repair",
         "fence_id": 19
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4529,7 +4536,7 @@
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4544,7 +4551,7 @@
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4556,7 +4563,7 @@
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4571,7 +4578,7 @@
       }
     },
     {
-      "tick": 18594,
+      "tick": 15734,
       "action": {
         "type": "keep_cards",
         "hand_indices": [
@@ -4580,46 +4587,32 @@
       }
     },
     {
-      "tick": 18614,
+      "tick": 15754,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 18653,
+      "tick": 15793,
       "action": {
         "type": "play_card",
         "hand_index": 0,
         "target": {
           "point": [
-            695.5073,
-            263.2162
+            170.82251,
+            365.94873
           ]
         }
       }
     },
     {
-      "tick": 26843,
+      "tick": 16299,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 26843,
-      "action": {
-        "type": "repair",
-        "fence_id": 9
-      }
-    },
-    {
-      "tick": 26843,
-      "action": {
-        "type": "repair",
-        "fence_id": 20
-      }
-    },
-    {
-      "tick": 26843,
+      "tick": 16299,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4634,7 +4627,7 @@
       }
     },
     {
-      "tick": 26843,
+      "tick": 16299,
       "action": {
         "type": "play_card",
         "hand_index": 1,
@@ -4647,7 +4640,7 @@
       }
     },
     {
-      "tick": 26843,
+      "tick": 16299,
       "action": {
         "type": "play_card",
         "hand_index": 2,
@@ -4660,7 +4653,7 @@
       }
     },
     {
-      "tick": 26843,
+      "tick": 16299,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4775,26 +4768,304 @@
       }
     },
     {
-      "tick": 26843,
+      "tick": 16299,
+      "action": {
+        "type": "play_card",
+        "hand_index": 0,
+        "target": {
+          "polyline": [
+            [
+              661.63586,
+              701.06726
+            ],
+            [
+              652.9578,
+              708.0946
+            ],
+            [
+              644.03986,
+              714.8147
+            ],
+            [
+              634.8928,
+              721.2195
+            ],
+            [
+              625.5278,
+              727.3012
+            ],
+            [
+              615.95624,
+              733.05237
+            ],
+            [
+              606.1898,
+              738.46594
+            ],
+            [
+              596.24036,
+              743.5354
+            ],
+            [
+              586.1201,
+              748.2546
+            ],
+            [
+              575.8413,
+              752.6177
+            ],
+            [
+              565.4165,
+              756.6194
+            ],
+            [
+              554.85834,
+              760.25476
+            ],
+            [
+              544.1798,
+              763.51953
+            ],
+            [
+              533.3938,
+              766.4096
+            ],
+            [
+              522.5135,
+              768.9215
+            ],
+            [
+              511.5522,
+              771.0521
+            ],
+            [
+              500.52316,
+              772.79895
+            ],
+            [
+              489.43994,
+              774.1598
+            ],
+            [
+              478.31595,
+              775.133
+            ],
+            [
+              467.16476,
+              775.7174
+            ],
+            [
+              456.0,
+              775.91223
+            ],
+            [
+              444.8352,
+              775.71735
+            ],
+            [
+              433.68402,
+              775.13293
+            ],
+            [
+              422.56006,
+              774.15967
+            ],
+            [
+              411.4768,
+              772.7988
+            ],
+            [
+              400.4478,
+              771.052
+            ],
+            [
+              389.4865,
+              768.92126
+            ],
+            [
+              378.60623,
+              766.40936
+            ],
+            [
+              367.82025,
+              763.5193
+            ],
+            [
+              357.1417,
+              760.2545
+            ],
+            [
+              346.58362,
+              756.619
+            ],
+            [
+              336.1588,
+              752.6173
+            ],
+            [
+              325.88004,
+              748.25415
+            ],
+            [
+              315.75977,
+              743.53503
+            ],
+            [
+              305.81036,
+              738.4655
+            ],
+            [
+              296.04398,
+              733.0519
+            ],
+            [
+              286.47247,
+              727.3007
+            ],
+            [
+              277.10748,
+              721.219
+            ],
+            [
+              267.96045,
+              714.81415
+            ],
+            [
+              259.04254,
+              708.094
+            ],
+            [
+              250.36456,
+              701.0667
+            ],
+            [
+              241.93715,
+              693.74084
+            ],
+            [
+              233.77051,
+              686.1253
+            ],
+            [
+              225.87463,
+              678.22943
+            ],
+            [
+              218.25914,
+              670.06274
+            ],
+            [
+              210.9333,
+              661.6353
+            ],
+            [
+              203.90604,
+              652.95734
+            ],
+            [
+              197.18591,
+              644.0394
+            ],
+            [
+              190.78113,
+              634.89233
+            ],
+            [
+              184.69946,
+              625.52734
+            ],
+            [
+              178.94833,
+              615.9558
+            ],
+            [
+              173.53473,
+              606.18945
+            ],
+            [
+              168.4653,
+              596.24005
+            ],
+            [
+              163.74619,
+              586.11975
+            ],
+            [
+              159.38309,
+              575.841
+            ],
+            [
+              155.38144,
+              565.4162
+            ],
+            [
+              151.746,
+              554.8581
+            ],
+            [
+              148.48126,
+              544.17957
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "tick": 16299,
       "action": {
         "type": "keep_cards",
         "hand_indices": []
       }
     },
     {
-      "tick": 26863,
+      "tick": 16319,
       "action": {
         "type": "start_wave"
       }
     },
     {
-      "tick": 27104,
+      "tick": 22403,
       "action": {
         "type": "next_wave"
       }
     },
     {
-      "tick": 27104,
+      "tick": 22403,
+      "action": {
+        "type": "repair",
+        "fence_id": 19
+      }
+    },
+    {
+      "tick": 22403,
+      "action": {
+        "type": "repair",
+        "fence_id": 20
+      }
+    },
+    {
+      "tick": 22403,
+      "action": {
+        "type": "repair",
+        "fence_id": 21
+      }
+    },
+    {
+      "tick": 22403,
+      "action": {
+        "type": "repair",
+        "fence_id": 29
+      }
+    },
+    {
+      "tick": 22403,
+      "action": {
+        "type": "repair",
+        "fence_id": 30
+      }
+    },
+    {
+      "tick": 22403,
       "action": {
         "type": "play_card",
         "hand_index": 0,
@@ -4808,24 +5079,13 @@
       }
     },
     {
-      "tick": 27104,
+      "tick": 22403,
       "action": {
         "type": "play_card",
-        "hand_index": 0,
+        "hand_index": 3,
         "target": {
           "buildings": [
-            84
-          ]
-        }
-      }
-    },
-    {
-      "tick": 27104,
-      "action": {
-        "type": "play_card",
-        "hand_index": 0,
-        "target": {
-          "buildings": [
+            84,
             574,
             655,
             503
@@ -4834,29 +5094,14 @@
       }
     },
     {
-      "tick": 27104,
-      "action": {
-        "type": "play_card",
-        "hand_index": 1,
-        "target": {
-          "buildings": [
-            514,
-            611,
-            49,
-            419
-          ]
-        }
-      }
-    },
-    {
-      "tick": 27104,
+      "tick": 22403,
       "action": {
         "type": "keep_cards",
         "hand_indices": []
       }
     },
     {
-      "tick": 27124,
+      "tick": 22423,
       "action": {
         "type": "start_wave"
       }
@@ -4923,51 +5168,51 @@
       "wave": 5,
       "result": "won",
       "start_tick": 7114,
-      "end_tick": 12854,
+      "end_tick": 11424,
       "prep_hash": "f990019b5f644071",
-      "end_hash": "f78858f7699aefa2"
+      "end_hash": "cbdcfb63914dda9c"
     },
     {
       "wave": 5,
       "result": "won",
-      "start_tick": 12854,
-      "end_tick": 18594,
+      "start_tick": 11424,
+      "end_tick": 15734,
       "prep_hash": "f990019b5f644071",
-      "end_hash": "f78858f7699aefa2"
+      "end_hash": "cbdcfb63914dda9c"
     },
     {
       "wave": 6,
       "result": "won",
-      "start_tick": 18594,
-      "end_tick": 26843,
-      "prep_hash": "66777c0e567d2987",
-      "end_hash": "95602373f42530af"
+      "start_tick": 15734,
+      "end_tick": 16299,
+      "prep_hash": "119ac71b9fb6ef00",
+      "end_hash": "ac2e968e250c17e3"
     },
     {
       "wave": 7,
       "result": "won",
-      "start_tick": 26843,
-      "end_tick": 27104,
-      "prep_hash": "28f8182d1ddcdb08",
-      "end_hash": "56cbaaefa667bd77"
+      "start_tick": 16299,
+      "end_tick": 22403,
+      "prep_hash": "41f23cf251f194e0",
+      "end_hash": "149e2140ca2db49a"
     },
     {
       "wave": 8,
       "result": "won",
-      "start_tick": 27104,
-      "end_tick": 34434,
-      "prep_hash": "0df379f999f5d2c1",
-      "end_hash": "4b7aef35c6ca1169"
+      "start_tick": 22403,
+      "end_tick": 25336,
+      "prep_hash": "7b69cf64779ca563",
+      "end_hash": "608c7390c51eed3d"
     }
   ],
   "end": {
-    "tick": 34434,
+    "tick": 25336,
     "phase": "match_won",
     "wave": 8,
     "abandoned": false,
-    "hash": "8b992b652541bf51",
-    "prep_hash": "0df379f999f5d2c1",
-    "attempt_start_tick": 27104,
+    "hash": "f513fbec30081b95",
+    "prep_hash": "7b69cf64779ca563",
+    "attempt_start_tick": 22403,
     "waves_won": 8,
     "retries": 4,
     "restarts": 1,
@@ -5004,29 +5249,29 @@
         "wave": 5,
         "won": true,
         "start_civilians": 2677,
-        "end_civilians": 1998,
-        "saved": 0.74635786
+        "end_civilians": 2181,
+        "saved": 0.81471795
       },
       {
         "wave": 6,
         "won": true,
-        "start_civilians": 2809,
-        "end_civilians": 1862,
-        "saved": 0.66286933
+        "start_civilians": 2992,
+        "end_civilians": 2962,
+        "saved": 0.98997325
       },
       {
         "wave": 7,
         "won": true,
-        "start_civilians": 3291,
-        "end_civilians": 3277,
-        "saved": 0.99574596
+        "start_civilians": 4391,
+        "end_civilians": 1824,
+        "saved": 0.41539514
       },
       {
         "wave": 8,
         "won": true,
-        "start_civilians": 4248,
-        "end_civilians": 1466,
-        "saved": 0.3451036
+        "start_civilians": 2795,
+        "end_civilians": 2516,
+        "saved": 0.9001789
       }
     ]
   }

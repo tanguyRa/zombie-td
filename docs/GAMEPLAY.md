@@ -66,7 +66,7 @@ Example cards:
 | Heavy stockade | Fortification | 100 m, very resistant |
 | Rifles | Armament | Equip 3 buildings with rifles |
 | Mortar | Armament | Equip 2 buildings with mortars |
-| Paratrooper | Tactical | During a wave: a soldier with an assault rifle lands after a 10 s delay |
+| Paratrooper | Tactical | During a wave: a soldier with an assault rifle lands after a 10 s delay and hunts the nearest zombie; zombies can bite it |
 
 ## Collection
 

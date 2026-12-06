@@ -14,13 +14,24 @@ pub const DEAD: u8 = 3;
 /// A slot not in play yet (the match sizes agent arrays for every wave up
 /// front). Never moves, pushes, bites or gets bitten. Render state 4.
 pub const ABSENT: u8 = 4;
+/// A soldier on foot (a unit's agent): it moves, shoots through its unit's
+/// `Tower` and can be bitten, but is not a civilian. Its render state is
+/// `sim_wasm::SOLDIER_RENDER`, since render states 5 and 6 are taken.
+pub const SOLDIER: u8 = 5;
 
 /// Zombie types (`Sim::zombie_type`): the baseline walker and the runner
 /// (faster, less HP), rolled when a zombie is made (`Sim::runner_chance`).
 pub const WALKER: u8 = 0;
 pub const RUNNER: u8 = 1;
 
-const NONE: u32 = u32::MAX;
+pub const NONE: u32 = u32::MAX;
+/// `nearest_slot_beyond`'s state for what zombies bite: civilians and soldiers.
+const PREY: u8 = u8::MAX;
+
+#[inline]
+fn is_prey(state: u8) -> bool {
+    state == CIVILIAN || state == SOLDIER
+}
 
 /// Longest fence polyline accepted as drawn, before clipping (meters). Caps
 /// the rasterization work of one fence action (DoS guard for replays); far
@@ -113,7 +124,9 @@ pub struct Weapon {
 }
 
 /// A shooter: a garrisoned building, or a unit (`building == NO_BUILDING`)
-/// such as a paratrooper or a convoy vehicle.
+/// such as a paratrooper or a convoy vehicle. A soldier unit is also an
+/// agent (`agent`): it moves and can be bitten as one, and shoots from
+/// where it stands while it is a `SOLDIER`.
 #[derive(Clone, Debug)]
 pub struct Tower {
     pub building: u32,
@@ -127,8 +140,10 @@ pub struct Tower {
     pub active_from: u32,
     /// Waypoints still ahead, sim coordinates (a convoy). Empty: static.
     pub path: Vec<[f32; 2]>,
-    /// Meters per tick along `path`.
+    /// Meters per tick along `path`, or a soldier's speed.
     pub speed_m_tick: f32,
+    /// The soldier's agent slot. `NONE`: not a person (garrison, vehicle).
+    pub agent: u32,
 }
 
 /// A timed area attack (airstrike, napalm): `pulses_left` pulses of
@@ -149,11 +164,11 @@ pub struct AreaEffect {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0 }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, agent: NONE }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, agent: NONE }
     }
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
@@ -932,6 +947,19 @@ impl Sim {
         self.stats.dead += 1;
     }
 
+    /// A new agent slot for a soldier at (x, y), `ABSENT` until its unit
+    /// lands (`update_soldiers`). None when every slot is taken.
+    pub(crate) fn add_soldier(&mut self, x: f32, y: f32) -> Option<u32> {
+        let a = self.n;
+        if a >= self.x.len() {
+            return None;
+        }
+        self.n += 1;
+        (self.x[a], self.y[a]) = (x, y);
+        self.state[a] = ABSENT;
+        Some(a as u32)
+    }
+
     /// Convert local level coordinates (meters from the level centre) to sim coordinates.
     pub fn to_sim(&self, x: f32, y: f32) -> [f32; 2] {
         [x - self.grid.origin[0], y - self.grid.origin[1]]
@@ -973,6 +1001,9 @@ impl Sim {
         }
         mark(1, clock, &mut ms);
         self.update_civilians(running);
+        if running {
+            self.update_soldiers();
+        }
         mark(2, clock, &mut ms);
         if running {
             self.update_zombies();
@@ -1014,9 +1045,9 @@ impl Sim {
         by * self.hash_w + bx
     }
 
-    /// Counting sort of agents into buckets. Inside a bucket, civilians come
-    /// first, so queries for civilians (bites) or for zombies (towers) only
-    /// scan their own run.
+    /// Counting sort of agents into buckets. Inside a bucket, the prey
+    /// (civilians and soldiers) come first, so queries for prey (bites) or
+    /// for zombies (towers) only scan their own run.
     fn rebuild_hash(&mut self) {
         let nb = self.hash_w * self.hash_h;
         self.bucket_start.fill(0);
@@ -1029,8 +1060,8 @@ impl Sim {
             let b = self.bucket_of(self.x[i], self.y[i]);
             self.agent_bucket[i] = b as u32;
             self.bucket_start[b + 1] += 1;
-            if self.state[i] == CIVILIAN {
-                self.bucket_civ_end[b] += 1; // civilian count for now
+            if is_prey(self.state[i]) {
+                self.bucket_civ_end[b] += 1; // prey count for now
             }
         }
         for b in 0..nb {
@@ -1041,25 +1072,25 @@ impl Sim {
             self.bucket_civ_end[b] = self.bucket_start[b] + civ;
             self.bucket_fill[b] = self.bucket_start[b];
         }
-        // Civilians first...
+        // Prey first...
         for i in 0..self.n {
             let b = self.agent_bucket[i];
-            if b != NONE && self.state[i] == CIVILIAN {
+            if b != NONE && is_prey(self.state[i]) {
                 let slot = self.bucket_fill[b as usize] as usize;
                 self.bucket_fill[b as usize] += 1;
                 self.agent_ids[slot] = i as u32;
                 self.hx[slot] = self.x[i];
                 self.hy[slot] = self.y[i];
-                self.hs[slot] = CIVILIAN;
+                self.hs[slot] = self.state[i];
             }
         }
-        // ...then everyone else, after the civilian run.
+        // ...then everyone else, after the prey run.
         for b in 0..nb {
             self.bucket_fill[b] = self.bucket_civ_end[b];
         }
         for i in 0..self.n {
             let b = self.agent_bucket[i];
-            if b != NONE && self.state[i] != CIVILIAN {
+            if b != NONE && !is_prey(self.state[i]) {
                 let slot = self.bucket_fill[b as usize] as usize;
                 self.bucket_fill[b as usize] += 1;
                 self.agent_ids[slot] = i as u32;
@@ -1070,7 +1101,8 @@ impl Sim {
         }
     }
 
-    /// Nearest agent in `state` within `r` of (x, y), excluding `skip`.
+    /// Nearest agent in `state` (or any prey for `PREY`) within `r` of
+    /// (x, y), excluding `skip`.
     fn nearest_of_state(&self, x: f32, y: f32, r: f32, state: u8, skip: usize) -> Option<(usize, f32)> {
         self.nearest_of_state_beyond(x, y, r, 0.0, state, skip)
     }
@@ -1095,7 +1127,7 @@ impl Sim {
         for by in by0..=by1 {
             for bx in bx0..=bx1 {
                 let b = by * self.hash_w + bx;
-                let range = if state == CIVILIAN {
+                let range = if state == CIVILIAN || state == PREY {
                     self.bucket_start[b]..self.bucket_civ_end[b]
                 } else {
                     self.bucket_civ_end[b]..self.bucket_start[b + 1]
@@ -1104,7 +1136,8 @@ impl Sim {
                     let k = k as usize;
                     let (dx, dy) = (self.hx[k] - x, self.hy[k] - y);
                     let j = self.agent_ids[k] as usize;
-                    if j == skip || self.state[j] != state {
+                    let want = if state == PREY { is_prey(self.state[j]) } else { self.state[j] == state };
+                    if j == skip || !want {
                         continue;
                     }
                     let d2 = dx * dx + dy * dy;
@@ -1493,6 +1526,41 @@ impl Sim {
         self.stats.dormant = if running { dormant } else { 0 };
     }
 
+    /// Soldiers land at their unit's `active_from`, then hunt: they walk
+    /// down the threat field toward the nearest zombie (by path) and stop
+    /// once one is within their weapon's range. Beyond the threat field's
+    /// exact part (`threat_limit`) they hold their ground.
+    fn update_soldiers(&mut self) {
+        let keep = self.cfg.velocity_keep;
+        let blend = 1.0 - keep;
+        let off = field::offsets(self.grid.w);
+        let limit = self.threat_limit();
+        for t in 0..self.towers.len() {
+            let tw = &self.towers[t];
+            let i = tw.agent as usize;
+            if tw.agent == NONE || self.tick < tw.active_from {
+                continue;
+            }
+            if self.state[i] == ABSENT {
+                self.state[i] = SOLDIER;
+            }
+            if self.state[i] != SOLDIER {
+                continue;
+            }
+            let (speed, range) = (tw.speed_m_tick / self.cfg.dt(), tw.weapon.range_m);
+            self.step_mul[i] = 1;
+            let c = self.grid.cell_of(self.x[i], self.y[i]);
+            let in_range = self.nearest_of_state(self.x[i], self.y[i], range, ZOMBIE, usize::MAX).is_some();
+            let (dx, dy) = match field::downhill_masked(self.grid.step_flee[c], &self.threat, c, &off) {
+                Some(d) if !in_range && self.threat[c] <= limit => (DIR_UNIT[d][0] * speed, DIR_UNIT[d][1] * speed),
+                _ => (0.0, 0.0),
+            };
+            let (vx, vy) = clamp_speed(keep * self.vx[i] + blend * dx, keep * self.vy[i] + blend * dy, speed);
+            self.vx[i] = vx;
+            self.vy[i] = vy;
+        }
+    }
+
     fn update_zombies(&mut self) {
         let keep = self.cfg.velocity_keep;
         let blend = 1.0 - keep;
@@ -1511,22 +1579,24 @@ impl Sim {
             }
             let (x, y) = (self.x[i], self.y[i]);
             let c = self.grid.cell_of(x, y);
-            let mut target = self.nearest_of_state(x, y, seek_r, CIVILIAN, i);
+            let mut target = self.nearest_of_state(x, y, seek_r, PREY, i);
             if let Some((j, d2)) = target {
                 if self.bite_cd[i] == 0 && d2 <= bite_r * bite_r {
+                    if self.state[j] == CIVILIAN {
+                        self.stats.civilians -= 1;
+                    }
                     self.state[j] = INFECTED;
                     // +1: the Infected phase of this same tick decrements it once.
                     self.timer[j] = self.cfg.infection_delay_ticks + 1;
                     self.vx[j] = 0.0;
                     self.vy[j] = 0.0;
-                    self.stats.civilians -= 1;
                     self.stats.infected += 1;
                     self.stats.bites += 1;
                     self.bite_cd[i] = self.cfg.bite_cooldown_ticks;
                     target = None;
                 }
             }
-            // Steer straight at a close civilian only when it is in this cell or
+            // Steer straight at close prey only when it is in this cell or
             // a reachable open neighbour; otherwise follow the chase field.
             let mut desired = None;
             if let Some((j, d2)) = target {
@@ -1729,7 +1799,14 @@ impl Sim {
             if self.tick < self.towers[t].active_from {
                 continue;
             }
-            if !self.towers[t].path.is_empty() {
+            let a = self.towers[t].agent;
+            if a != NONE {
+                if self.state[a as usize] != SOLDIER {
+                    continue;
+                }
+                self.towers[t].x = self.x[a as usize];
+                self.towers[t].y = self.y[a as usize];
+            } else if !self.towers[t].path.is_empty() {
                 let tw = &mut self.towers[t];
                 let [px, py] = tw.path[0];
                 let (dx, dy) = (px - tw.x, py - tw.y);

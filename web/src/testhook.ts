@@ -142,7 +142,7 @@ export interface TestHook {
   readonly structures: Structure[];
   readonly results: WaveResult[];
   readonly attempts: WaveAttempt[];
-  /** Shooters: building (or -1 for units), position, range, kills. */
+  /** Shooters: building (or -1 for a vehicle, -2 for a soldier), position, range, kills. */
   readonly towers: { building: number; x: number; y: number; range: number; kills: number }[];
   readonly buildings: HookBuilding[];
   readonly level: { place: string | null; buildings: number; center: [number, number]; rings: number[]; cell: number; gridW: number } | null;
@@ -181,8 +181,9 @@ export interface TestHook {
   // Read-only queries answered by the worker.
   pick(x: number, y: number): Promise<Pick>;
   fenceLength(pts: [number, number][]): Promise<number | null>;
-  /** Every agent in play: position and render state (0 civilian, 1 infected, 2 walker zombie, 3 corpse, 5 fresh kill, 6 runner zombie). */
+  /** Every agent in play: position and render state (0 civilian, 1 infected, 2 walker zombie, 3 corpse, 5 fresh kill, 6 runner zombie, 7 soldier). */
   agents(): Promise<{ x: number; y: number; state: number }[]>;
+  /** Walker and runner zombies (render states 2 and 6; a soldier, 7, is not one). */
   zombies(): Promise<[number, number][]>;
   // Clock (never reaches the sim).
   pause(paused: boolean): void;
