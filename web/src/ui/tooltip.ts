@@ -2,7 +2,9 @@
 // with a `data-tip` text, plus an optional heading from `data-tip-icon`,
 // `data-tip-name` and `data-tip-value` (a card keyword's icon, name and
 // value). Placed above its target, flipped below near the top edge, and
-// clamped inside the viewport at the sides.
+// clamped inside the viewport at the sides. Placed again whenever a
+// transition ends, as its target may be moving (the fanned hand opening, a
+// card growing under the pointer).
 
 import { icon } from "./icons";
 
@@ -28,6 +30,17 @@ export function installTooltip() {
   tip.hidden = true;
   document.body.appendChild(tip);
 
+  let shown: HTMLElement | null = null;
+  const place = () => {
+    if (!shown) return;
+    const p = placeTip(shown.getBoundingClientRect(), { width: tip.offsetWidth, height: tip.offsetHeight }, innerWidth);
+    tip.style.left = `${p.left}px`;
+    tip.style.top = `${p.top}px`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    shown = null;
+  };
   const show = (t: HTMLElement) => {
     const d = t.dataset;
     tip.replaceChildren();
@@ -40,20 +53,20 @@ export function installTooltip() {
     }
     tip.appendChild(Object.assign(document.createElement("p"), { textContent: d.tip }));
     tip.hidden = false;
-    const p = placeTip(t.getBoundingClientRect(), { width: tip.offsetWidth, height: tip.offsetHeight }, innerWidth);
-    tip.style.left = `${p.left}px`;
-    tip.style.top = `${p.top}px`;
+    shown = t;
+    place();
   };
   const target = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>("[data-tip]") ?? null;
   const update = (e: Event) => {
     const t = target(e);
     if (t?.dataset.tip) show(t);
-    else tip.hidden = true;
+    else hide();
   };
   document.addEventListener("pointerover", update);
   document.addEventListener("focusin", update);
   document.addEventListener("pointerout", (e) => {
-    if (!(e.relatedTarget as Element | null)?.closest?.("[data-tip]")) tip.hidden = true;
+    if (!(e.relatedTarget as Element | null)?.closest?.("[data-tip]")) hide();
   });
-  document.addEventListener("focusout", () => (tip.hidden = true));
+  document.addEventListener("focusout", hide);
+  document.addEventListener("transitionend", place);
 }

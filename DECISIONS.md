@@ -2650,7 +2650,9 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   The hand writes each icon's tooltip into `data-tip*` attributes with a
   tab stop, and the HUD sets the corner panels' texts; `ui/tooltip.ts`
   shows any `[data-tip]` on hover and keyboard focus, above its target,
-  flipped below near the top edge, clamped 8 px inside the viewport. The
+  flipped below near the top edge, clamped 8 px inside the viewport, and
+  placed again whenever a CSS transition ends, as the fanned hand moves
+  its target (Tab onto an icon of a resting hand opens it). The
   native `title` tooltips of the corner panels became `data-tip`, so only
   one tooltip ever shows. Each card keyword name on a Poster card
   (`.c-keywords`) carries its tooltip (Surplus's supply from
@@ -2672,13 +2674,14 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   At rest `y = cw·1.4 − 82px + o²·3px`, so about 82 px of the middle card
   shows and every cost stays on screen. Open (pointer in an invisible
   zone along the bottom edge 60 px wider than the fan each side, which
-  grows to the cards' height once open; or a card with keyboard focus,
+  grows to the cards' height once open; or keyboard focus in the hand,
   `:focus-visible`, so a mouse click leaves no hand open behind it)
   `y = (o² − omax²)·2px − 8px − |o|·cw·0.031`: the last term, not in the
   prototype, lifts each card by its tilted bottom corner's drop
   (`cw/2·sin(|o|·3.5°)`, linearised upwards), as the prototype's 8 px at
   the bottom centre left the outer cards' corners off screen. The card
-  under the pointer or focus: rotation 0, scale 1.2 from the bottom edge,
+  under the pointer, or holding keyboard focus on itself or one of its
+  tooltip icons (else a neighbour could cover the icon): rotation 0, scale 1.2 from the bottom edge,
   `y = −14px`, in front; its neighbours do not move. Transitions 0.2 s,
   none under reduced motion. The selected card keeps its gold outline
   only (no lift, which would fight the fan's transforms). The hand is a

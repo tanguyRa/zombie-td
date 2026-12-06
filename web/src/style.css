@@ -165,8 +165,8 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 /* The fanned Peek hand (DECISIONS.md, Match overlay): cards on a shallow arc
    around the bottom centre, only their tops showing at rest. The pointer in
    the invisible zone along the bottom edge (::before, wider than the fan) or
-   keyboard focus on a card opens it; the card under the pointer straightens,
-   grows and comes to the front. hand.ts sets each card's offset from the
+   keyboard focus on a card or one of its icons opens it; the card under the
+   pointer or holding the focus straightens, grows and comes to the front. hand.ts sets each card's offset from the
    middle card (--o) and the outer cards' (--omax). The hand clips what is
    off screen, so focusing a resting card never scrolls the page. */
 /* --step, the gap between card centres: cw·0.78, less when the open fan
@@ -193,7 +193,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
    (each card also lifted by its tilted corner's drop, |o| * cw * 0.031). */
 #hand:hover .hcard, #hand:has(:focus-visible) .hcard {
   transform: translateX(var(--x)) translateY(calc((var(--o) * var(--o) - var(--omax) * var(--omax)) * 2px - 8px - max(var(--o), -1 * var(--o)) * var(--cw) * 0.031)) rotate(var(--rot)); }
-#hand .hcard:hover, #hand .hcard:focus-visible { z-index: 1; transform: translateX(var(--x)) translateY(-14px) scale(1.2); }
+#hand .hcard:hover, #hand .hcard:focus-visible, #hand .hcard:has(:focus-visible) { z-index: 1; transform: translateX(var(--x)) translateY(-14px) scale(1.2); }
 @media (prefers-reduced-motion: reduce) { .hcard { transition: none; } }
 .hcard.armament { --kc: #a9bb5c; }
 .hcard.tactical { --kc: #ea6a43; }

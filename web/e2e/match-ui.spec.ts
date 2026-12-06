@@ -2,8 +2,8 @@
 // and their messages, phase rules, keep marks, fog, and that pause and speed
 // never change the simulation.
 import { expect, hook, hookWith, test } from "./offline";
-import type { Page } from "@playwright/test";
-import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, openHand, openLevel, openMenu, runTo, uiAction } from "./ui";
+import type { Locator, Page } from "@playwright/test";
+import { centreOn, clickCard, clickKeep, clickSim, CORNERS, expectApart, openHand, openLevel, openMenu, pointAtCard, runTo, uiAction } from "./ui";
 
 const MARAIS = "Paris — Le Marais";
 
@@ -122,6 +122,17 @@ test("HUD and hand show the match state", async ({ page }) => {
   await expect.poll(() => hook(page, (h) => h.tick)).toBeGreaterThan(t0 + 200);
 });
 
+/** Each hand card's on-screen box (transforms included), in hand order. */
+const cardBoxes = (page: Page) =>
+  page.locator("#hand .hcard").evaluateAll((els) =>
+    els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    }),
+  );
+type Box = { x: number; y: number; w: number; h: number };
+const inside = (b: Box, vp: { width: number; height: number }) => b.x >= 0 && b.y >= 0 && b.x + b.w <= vp.width && b.y + b.h <= vp.height;
+
 /** The shared tooltip's text, once shown, and whether it sits fully inside the viewport. */
 async function shownTip(page: Page) {
   const tip = page.locator("#tip");
@@ -131,6 +142,16 @@ async function shownTip(page: Page) {
   return { text: await tip.textContent(), inside: box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height };
 }
 
+/** Whether the shared tooltip sits right above (or below) a target, once the
+ *  fanned hand has settled: it follows a card that moves. */
+const tipBy = (page: Page, target: Locator) =>
+  expect
+    .poll(async () => {
+      const [t, b] = [(await page.locator("#tip").boundingBox())!, (await target.boundingBox())!];
+      return Math.abs(t.y + t.height - (b.y - 10)) < 1 || Math.abs(t.y - (b.y + b.height + 10)) < 1;
+    })
+    .toBe(true);
+
 test("tooltips: card keywords with the card's numbers on hover and focus, corner gauges and counters", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   // Seed 1's hand: hunting rifles, light fence, rifles, rifles, mortar.
@@ -138,30 +159,50 @@ test("tooltips: card keywords with the card's numbers on hover and focus, corner
   await expect(cards).toHaveCount(5);
   const mortar = cards.nth(4);
 
-  // Hover: the mortar's damage, worked out from zombie HP (100).
+  // Hover: the mortar's damage, worked out from zombie HP (100), on the
+  // card under the pointer in the open hand.
+  await pointAtCard(page, 4);
   await mortar.locator('.c-stat[data-kw="damage"]').hover();
   expect(await shownTip(page)).toEqual({ text: "Damage6060 damage per hit. Zombies have 100 HP, so one needs 2 hits.", inside: true });
   // Leaving it hides the tooltip.
   await page.mouse.move(640, 300);
   await expect(page.locator("#tip")).toBeHidden();
 
-  // Keyboard: Tab from the mortar's range to its damage shows the same.
+  // Keyboard, the hand at rest: Tab from the mortar's range to its damage
+  // opens the hand, brings the mortar to the front (its icons not under a
+  // neighbour) and shows the same tooltip, next to the icon once settled.
   await mortar.locator('.c-stat[data-kw="range"]').focus();
   await page.keyboard.press("Tab");
-  await expect(mortar.locator('.c-stat[data-kw="damage"]')).toBeFocused();
+  const damage = mortar.locator('.c-stat[data-kw="damage"]');
+  await expect(damage).toBeFocused();
   expect((await shownTip(page)).text).toBe("Damage6060 damage per hit. Zombies have 100 HP, so one needs 2 hits.");
+  await expect.poll(async () => (await cardBoxes(page)).map((b) => inside(b, page.viewportSize()!))).toEqual([true, true, true, true, true]);
+  await tipBy(page, damage);
+  expect(await damage.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })).toBe(true);
+  expect((await shownTip(page)).inside).toBe(true);
   await page.keyboard.press("Tab");
   expect((await shownTip(page)).text).toBe("Fire rate0.5/s0.5 shots per second: 30 damage per second, about one zombie every 4.0 s.");
+  // Every icon of the first card, which its neighbour overlaps, is on top
+  // when focused, its tooltip next to it.
+  const stops = cards.nth(0).locator("[data-tip]");
+  for (let i = 0; i < (await stops.count()); i++) {
+    await stops.nth(i).focus();
+    await tipBy(page, stops.nth(i));
+    expect(await stops.nth(i).evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), String(i)).toBe(true);
+  }
 
   // The cards at either end of the hand: the light fence's toughness and
   // the first card's cost, their tooltips fully inside the viewport.
+  await pointAtCard(page, 1);
   await cards.nth(1).locator('.c-stat[data-kw="toughness"]').hover();
   expect(await shownTip(page)).toEqual({
     text: "Toughness300Each segment has 300 HP (medium). A zombie claws at 10 HP per second, so a lone zombie needs ~30 s to break through.",
     inside: true,
   });
+  await pointAtCard(page, 0);
   await cards.nth(0).locator(".c-cost").hover();
   expect(await shownTip(page)).toMatchObject({ text: expect.stringMatching(/^Cost2Costs 2 supply\. Winning a wave earns 6 supply/), inside: true });
+  await pointAtCard(page, 4);
   for (const sel of [".c-rarity", ".c-phase", ".c-kind"]) {
     await mortar.locator(sel).hover();
     expect((await shownTip(page)).inside, sel).toBe(true);
@@ -194,17 +235,6 @@ test("tooltips: card keywords with the card's numbers on hover and focus, corner
   await page.locator("#h-deck-row").focus();
   expect((await shownTip(page)).text).toBe("Deck: 15 cards left to draw.");
 });
-
-/** Each hand card's on-screen box (transforms included), in hand order. */
-const cardBoxes = (page: Page) =>
-  page.locator("#hand .hcard").evaluateAll((els) =>
-    els.map((e) => {
-      const r = e.getBoundingClientRect();
-      return { x: r.x, y: r.y, w: r.width, h: r.height };
-    }),
-  );
-type Box = { x: number; y: number; w: number; h: number };
-const inside = (b: Box, vp: { width: number; height: number }) => b.x >= 0 && b.y >= 0 && b.x + b.w <= vp.width && b.y + b.h <= vp.height;
 
 test("the fanned hand: costs show at rest, whole cards when open, a hovered card leaves its neighbours", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
@@ -284,8 +314,8 @@ test("the fanned hand: keyboard focus opens it, Enter selects, Esc cancels", asy
   await openLevel(page, MARAIS, 1);
   const vp = page.viewportSize()!;
   await page.mouse.move(vp.width / 2, vp.height / 2);
-  // Tab from card 0's Keep button back to card 0: keyboard focus.
-  await page.locator('#hand .hcard[data-index="0"] .c-keep').focus();
+  // Tab from card 0's cost back to card 0: keyboard focus.
+  await page.locator('#hand .hcard[data-index="0"] .c-cost').focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.locator('#hand .hcard[data-index="0"]')).toBeFocused();
   await expect.poll(async () => (await cardBoxes(page)).map((b) => inside(b, vp))).toEqual([true, true, true, true, true]);
@@ -426,6 +456,7 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   expect(hand[1].keywords).toEqual(["surplus"]);
   await expect(page.locator('#hand .hcard[data-index="1"] .c-keywords')).toHaveText("Surplus");
   // Its tooltip, with the supply from the config.
+  await pointAtCard(page, 1);
   await page.locator('#hand .hcard[data-index="1"] .c-keywords span').hover();
   expect(await shownTip(page)).toEqual({ text: "SurplusDiscarded unplayed when the next prep opens (not played, not kept), it gives 1 supply.", inside: true });
   const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
