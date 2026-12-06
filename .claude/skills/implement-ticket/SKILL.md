@@ -1,13 +1,29 @@
 ---
 name: implement-ticket
-description: "Implement one GitHub-issue ticket in its own git worktree and commit it to the ticket branch. Use when handed an issue number and a worktree, or verifier findings to fix."
+description: "Implement one GitHub-issue ticket in its own git worktree and temp dir, and commit it to the ticket branch. Use when handed an issue number (and a worktree, or verifier findings to fix); creates the worktree itself when run alone."
 ---
 
 # Implement a ticket
 
 Adapted from Matt Pocock's `implement` skill, for one ticket in one worktree, driven by a coordinator.
 
-You are given: a **ticket** (GitHub issue number), a **worktree** path, a **branch**, a **port**, and sometimes **findings** from the verifier and simplicity reviewer or a **rebase** instruction. Work only inside the worktree: start every shell command with `cd <worktree> &&` and edit files under it by absolute path. The main checkout belongs to the coordinator.
+You are given: a **ticket** (GitHub issue number), a **worktree** path, a **branch**, a **tmpdir**, a **port**, and sometimes **findings** from the verifier and simplicity reviewer or a **rebase** instruction.
+
+Other agents work on other tickets at the same time, each in its own worktree. To never collide with them:
+
+- **Files**: work only inside your worktree. Edit files under it by absolute path. The main checkout and every other `.worktrees/*` belong to someone else: never edit, build, test or run git in them.
+- **Shell**: start every command with `cd <worktree> && export TMPDIR=<tmpdir> &&`, so tests and tools that use the system temp dir (Rust's `std::env::temp_dir()`, Node's `os.tmpdir()`, `mktemp`) write to your private folder, not a shared `/tmp`.
+- **Scratch files** you write yourself (notes, logs, captured output) go in `<tmpdir>`, never `/tmp` or the worktree.
+- **Ports**: use only the port you were given.
+
+## Running alone
+
+If you were given an issue number but no worktree (the user ran `/implement-ticket <n>` directly), make your own before step 1, from the main checkout:
+
+1. `.claude/skills/implement-tickets/scripts/worktree.sh add issue-<n> <cache dirs from testing.md>`. It prints `worktree=`, `tmpdir=`, `branch=` and `base=`. If it says the worktree exists, another agent may own it: stop and ask the user.
+2. Take a port that no other worktree is using: the highest slot in [`docs/agents/testing.md`](../../../docs/agents/testing.md)'s range that `lsof -iTCP:<port> -sTCP:LISTEN` shows free.
+
+Then follow the steps. At the end, leave the worktree and branch in place and tell the user how to merge it (`git merge --ff-only ticket/issue-<n>` from the main checkout) and how to clean up afterwards (`worktree.sh remove issue-<n>`).
 
 ## Steps
 
@@ -27,15 +43,21 @@ Build the simplest version that meets the criteria (KISS, `AGENTS.md`). Use the 
 
 - Run the typechecker and the single test file you are working on after every change, not the full suite.
 - Keep to the ticket's scope. Work you notice outside it goes in your report, not in the diff.
-- Follow the repo rules in `testing.md` (decision log, data files, determinism, whatever it names).
+- Follow the repo rules in `testing.md` (decision log, data files, determinism, whatever it names). A change to a sim hash follows its "Rules version and golden files".
 
 Done when: every acceptance criterion has a test that was red before your change and is green now, or a stated reason it cannot be tested.
 
 ### 3. Prove it
 
-Run the **full** test suite from `testing.md`, in the worktree, with the port you were given. Every command must pass. A failure you believe is pre-existing still gets reported with its output; check by running it on the base commit before claiming so.
+Run, in the worktree, with the port you were given (commands and logging in `testing.md`):
 
-Done when: the full suite is green, or you return `BLOCKED` with the failing output.
+- the **headless suite**;
+- every e2e spec you added or changed, in all three browsers, serially;
+- the **browser suite** too only when you are running alone or your prompt asks for it: the coordinator runs it once per batch.
+
+Every command must pass. A failure you believe is pre-existing still gets reported with its output; check by running it on the base commit before claiming so. A browser timeout goes through `testing.md`'s "Load flakes" check before you call it either way.
+
+Done when: those runs are green, or you return `BLOCKED` with the failing output.
 
 ### 4. Commit
 
@@ -45,11 +67,13 @@ Done when: `git status` in the worktree shows no tracked changes and the commits
 
 ## Fix rounds
 
-When given **findings**, fix each blocking finding, adding a test that fails without the fix where the finding is a behaviour bug. Then steps 3 and 4. Answer every finding in your report: fixed (how), or disputed (why, with evidence).
+When given **findings**, fix each blocking finding, adding a test that fails without the fix where the finding is a behaviour bug. Find the cause before you change anything: a test that fails every time is a bug in the product or the test, so check the state it expects (headlessly, through sim-core or sim-wasm, where you can) before you touch timeouts or waits. When a fix changes behaviour, update everything that describes it: `DECISIONS.md` bullets, tooltips, glossary text. Then steps 3 and 4. Answer every finding in your report: fixed (how), or disputed (why, with evidence).
 
 ## Rebase
 
-When told to rebase, run `git rebase <target>` in the worktree and resolve conflicts with the `resolving-merge-conflicts` skill (`mattpocock-skills:resolving-merge-conflicts`), keeping both the ticket's intent and the target's changes. Then step 3. Never commit a conflict marker.
+When told to rebase, run `git rebase <target>` in the worktree and resolve conflicts with the `resolving-merge-conflicts` skill (`mattpocock-skills:resolving-merge-conflicts`), keeping both the ticket's intent and the target's changes: in `DECISIONS.md` that usually means keeping both sides' bullets. Rules-version and golden conflicts follow `testing.md`. Then step 3, headless suite only unless told otherwise. Never commit a conflict marker.
+
+Your branch may carry other tickets' commits under yours (a stack). Then list every rebased commit in `COMMITS` as `<old sha> -> <new sha> <subject>`, so the coordinator can move the other tickets' branches.
 
 ## Report
 

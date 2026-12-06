@@ -1,13 +1,13 @@
 ---
 name: verify-ticket
-description: "Verify one GitHub-issue ticket branch: run the full test suite and a two-axis code review (Spec, Standards) of its diff, and return PASS or FAIL with blocking findings."
+description: "Verify one GitHub-issue ticket branch: run the headless suite (or, in mode browser, the browser suite over a batch) and a two-axis code review (Spec, Standards) of its diff, and return PASS or FAIL with blocking findings."
 ---
 
 # Verify a ticket
 
 Independent check of a ticket branch before it merges. Adapted from Matt Pocock's `code-review` skill (two axes) plus a test run. You judge the code, not anyone's account of it: you are given pointers only, and the implementer's claims are not among them.
 
-Inputs: **ticket** (GitHub issue number), **worktree** path, **branch**, **base** commit, **port**, **mode** (`full` or `tests`). Work read-only: run commands in the worktree (`cd <worktree> && ...`), change no tracked file, make no commit, and only read the issue (no comments, labels or state changes).
+Inputs: **ticket** (GitHub issue number), **worktree** path, **branch**, **base** commit, **tmpdir**, **port**, **mode** (`full`, `tests` or `browser`). Other tickets are tested at the same time in other worktrees. Work read-only: run commands in the worktree with your temp dir (`cd <worktree> && export TMPDIR=<tmpdir> && ...`), keep any scratch files in `<tmpdir>`, never `/tmp`, change no tracked file, make no commit, and only read the issue (no comments, labels or state changes).
 
 ## Steps
 
@@ -17,9 +17,14 @@ In the worktree: `git rev-parse <base>` resolves, `git diff --stat <base>...HEAD
 
 ### 2. Run the tests
 
-Run every command of the full suite in [`docs/agents/testing.md`](../../../docs/agents/testing.md), in the worktree, with the given port. Record each as pass or fail with the failing tests' names and the relevant output lines. Any failure is blocking.
+Commands, logging and the load-flake check are in [`docs/agents/testing.md`](../../../docs/agents/testing.md). In the worktree, with the given port, run:
 
-In mode `tests`, stop here and report.
+- modes `full` and `tests`: the **headless suite**, plus every e2e spec the diff adds or changes, in all three browsers, serially;
+- mode `browser`: the **browser suite** (the batch run, over several stacked tickets), plus any headless command the prompt names.
+
+Record each as pass or fail with the failing tests' names and the relevant output lines. Put each browser failure through the load-flake check. A real failure is blocking; a load flake is not, but report it with its rerun result. For a real failure in mode `browser`, name the ticket whose commits it likely touches (`git log <base>..HEAD -- <file>`).
+
+In modes `tests` and `browser`, stop here and report.
 
 ### 3. Spec axis
 
@@ -62,9 +67,10 @@ Done when: every test command has a result, every acceptance criterion has a ver
 
 ```
 VERDICT: PASS | FAIL
-MODE: full | tests
+MODE: full | tests | browser
 TESTS:
-- <command>: pass | fail (<failing tests, key output>)
+- <command>: pass | fail (<failing tests, key output>; load flakes with their reruns)
+LOGS: <tmpdir path of the logs>
 SPEC:
 - <criterion>: met | partial | missing | wrong (<evidence>)
 BLOCKING:
