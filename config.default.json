@@ -61,7 +61,9 @@
     "mulligan_cost": 1,
     "surplus_supply": 1,
     "repair_cost_factor": 0.5,
-    "pull_down_refund": 0.5
+    "pull_down_refund": 0.5,
+    "building_band_area_m2": [100.0, 300.0, 1000.0],
+    "building_band_scale": [0.75, 1.0, 1.25, 1.5]
   },
 
   "difficulty": {

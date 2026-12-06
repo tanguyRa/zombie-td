@@ -56,8 +56,10 @@ fn bot_clears_the_marais_on_seed_1() {
 fn bot_is_deterministic_and_its_record_verifies() {
     let level = marais();
     // Seed 8 loses wave 2: retries exercise every building-choice variant.
-    let (a, acts_a) = bot_match(&level, 8, 3, 6_000);
-    let (b, acts_b) = bot_match(&level, 8, 3, 6_000);
+    // Its wave 2 outlasts 6,000 ticks since garrison ranges scale with the
+    // building's size band.
+    let (a, acts_a) = bot_match(&level, 8, 3, 12_000);
+    let (b, acts_b) = bot_match(&level, 8, 3, 12_000);
     assert_eq!(acts_a, acts_b);
     assert_eq!(a.state_hash(), b.state_hash());
     assert!(acts_a.iter().filter(|x| **x == Action::RetryWave).count() >= 1, "seed 8 needs retries");

@@ -19,8 +19,8 @@ function api(m: WasmMatch): ScenarioApi {
     const st = JSON.parse(m.status_json());
     const info = m.building_info();
     const buildings = [];
-    for (let i = 0; i < info.length / 6; i++)
-      buildings.push({ index: i, x: info[6 * i], y: info[6 * i + 1], area: info[6 * i + 2], floors: info[6 * i + 3], cells: info[6 * i + 4], wave: info[6 * i + 5] });
+    for (let i = 0; i < info.length / 8; i++)
+      buildings.push({ index: i, x: info[8 * i], y: info[8 * i + 1], area: info[8 * i + 2], floors: info[8 * i + 3], cells: info[8 * i + 4], wave: info[8 * i + 5] });
     const t = m.towers();
     const towers = [];
     for (let i = 0; i < t.length; i += 5) towers.push({ building: t[i], x: t[i + 1], y: t[i + 2] });

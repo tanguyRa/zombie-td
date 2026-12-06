@@ -251,7 +251,8 @@ export interface StaticLevel {
 export interface Geometry {
   buildingCoords: Float32Array;
   buildingOffsets: Uint32Array;
-  /** 6 per building: centroid x, y, area m², floors, cells, wave (WasmMatch.building_info). */
+  /** 8 per building: centroid x, y, area m², floors, cells, wave, size band,
+   *  band scale (WasmMatch.building_info). */
   buildingInfo: Float32Array;
 }
 

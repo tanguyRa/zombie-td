@@ -31,6 +31,7 @@ const REGEN: &str = "ZT_REGEN_GOLDEN=1 cargo test --release -p sim-core --test t
 const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (1, "b6f30157787dde36", "ceabf38252a0c4ba", "3e157f5ac2531906", "e9b1fbac85820411"),
     (2, "b6f30157787dde36", "7d1915d41b3f59d7", "584efc5270a2e551", "e9b1fbac85820411"),
+    (3, "01385d9c5a5418b3", "0acbc07c34398642", "584efc5270a2e551", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {

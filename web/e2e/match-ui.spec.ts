@@ -536,16 +536,31 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
     await expect(page.locator("#hint")).toHaveText("Click up to 3 highlighted buildings (0/3)");
     // `drawn` is rebuilt each animation frame: poll, a one-shot read can see the previous frame.
     await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("valid");
-    for (const k of inner.slice(0, 3)) {
+    const bands = ["small", "medium", "large", "landmark"];
+    const picked: string[] = [];
+    for (const [n, k] of inner.slice(0, 3).entries()) {
       const p = (await hookWith(page, (h, i) => h.buildingPoint(i), k))!;
+      const b = (await hookWith(page, (h, i) => h.buildings[i], k))!;
+      // Hovering the building shows its size band and the range Rifles would have there.
+      const s = await centreOn(page, p[0], p[1]);
+      await page.mouse.move(s.x + 1, s.y);
+      await page.mouse.move(s.x, s.y);
+      await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[b.band]} building · range ${(40 * b.scale).toFixed(0)} m`);
       await clickSim(page, p[0], p[1]);
+      picked.push(bands[b.band]);
+      // Selected buildings: their bands in the hint.
+      if (n < 2) await expect(page.locator("#hint")).toHaveText(`Click up to 3 highlighted buildings (${n + 1}/3: ${picked.join(", ")})`);
     }
   });
   expect(err).toBeNull();
   expect(await hook(page, (h) => h.towers.map((t) => t.building).sort((x, y) => x - y))).toEqual([...inner.slice(0, 3)].sort((x, y) => x - y));
+  // Each garrison's range (what the range circles draw) is Rifles' 40 m × its building's band scale.
+  const scales = await hookWith(page, (h, k) => k.map((i) => h.buildings[i].scale), inner.slice(0, 3));
+  expect(new Set(scales).size).toBeGreaterThan(1);
+  for (const [i, k] of inner.slice(0, 3).entries()) expect(await hookWith(page, (h, b) => h.towers.find((t) => t.building === b)!.range, k)).toBeCloseTo(40 * scales[i], 4);
   await expect(page.locator("#h-supply")).toHaveText("11");
   const e3 = await hookWith(page, (h, k) => h.playCard(2, { buildings: [k] }), inner[0]);
-  expect(e3).toMatchObject({ error: "already_garrisoned" });
+  expect(e3).toMatchObject({ error: "building_has_card", message: "that building already holds a card" });
 
   // Mulligan after a play: the button is disabled and the core says why.
   await expect(page.locator("#mulligan")).toBeDisabled();

@@ -641,7 +641,8 @@ Every choice the spec left open, and every simplification, in one place.
   - `no_such_card`; `card_wrong_phase {card, kind, phase}`, whose message
     says "can only be played during prep / during a wave";
   - `not_enough_supply {need, have}`; `wrong_target {card, expected}`;
-  - `too_many_buildings {card, max}`; `already_garrisoned {building}`;
+  - `too_many_buildings {card, max}`; `building_has_card {building}`
+    (was `already_garrisoned`, see "Building size bands");
     `not_revealed {building}`;
   - `outside_revealed`: a point or route point outside the revealed disc;
   - `placement {reason}`: geometry, or a fence longer than its card, e.g.
@@ -823,6 +824,46 @@ Every choice the spec left open, and every simplification, in one place.
     native = WASM test on its prep (`bot_prep_hash.json`, attempts 0–3)
     that pins `cos`/`sin` agreeing on its angles. Moving it changed no
     output: same rows, hashes and run record for the same flags.
+
+### Building size bands
+
+- **Four bands by ground area** (`match.building_band_area_m2`, the
+  polygon area `BuildingInfo::area_m2`, floors ignored): small below
+  100 m², medium from 100, large from 300, landmark from 1,000. On the
+  Marais that puts about 27% small, 49% medium, 21% large, 3% landmark
+  (quartiles 91 / 172 / 293 m², 95th percentile 770 m²). A threshold
+  belongs to the band above it.
+- **Scale by band** (`match.building_band_scale`, ×0.75 / ×1 / ×1.25 /
+  ×1.5). Garrisons scale their weapon's `range_m` only: a mortar's
+  minimum range, damage, fire rate and splash stay the card's. The scaled
+  range is the tower's own, so the range circles the browser draws show
+  it with no extra code.
+- **One card per building.** A building card on a building that already
+  holds one is refused with `building_has_card {building}`, "that
+  building already holds a card", checked against the card structures
+  (`Match::structure_of_building`), not the towers. It replaces
+  `already_garrisoned`: a garrison is today's only building card, the
+  rule is the card's.
+- **The browser shows the band** on hover (deck.gl tooltip on the
+  pickable `buildings` layer: "large building · garrison range ×1.25", or
+  "large building · range 50 m" while a garrison card is selected) and,
+  for the picked buildings, in the targeting hint ("(2/3: small, large)").
+  `WasmMatch::building_info` grows to 8 numbers a building (band, scale):
+  the band comes from the core, the browser only names it.
+- **Rules version 3.** Scaled ranges change the play and the config
+  hash, so `SIM_RULES_VERSION` is 3 (on top of the card keywords' 2) and
+  the golden record is regenerated (`GOLDEN_HASHES` entry: final
+  `01385d9c5a5418b3`, config `0acbc07c34398642`); records of earlier
+  versions no longer verify. Fixtures
+  moved: `match_hash.json`, `bot_prep_hash.json`; the starter-deck script
+  plays [5, 5, 5, 3, 4, 4, 3, 3] cards per wave (was [5, 5, 4, 3, 3, 3, 4,
+  3]); the golden record's wave 1 ends with 616 civilians (was 627). The
+  bot test's seed 8 still loses wave 2, but that wave now outlasts 6,000
+  ticks, so its cap is 12,000. The full-match browser test moves from
+  seed 2 to seed 1: seed 2's scenario no longer damages a fence, so it
+  has no repair to click; seed 1 has the pull-down and repairs (23,337
+  ticks, 9 attempts, under `node e2e/bot-check.mts 1`), checked among
+  seeds 1–6.
 
 ## Player tools
 
@@ -1106,7 +1147,7 @@ Every choice the spec left open, and every simplification, in one place.
   building picks that garrison even with a fence within 3 m (T5 review).
 - **Building picks (T5 review).** An armament only takes highlighted
   buildings (`validBuildings`); a click on any other building leaves the
-  picks as they are and says why ("Not available: already garrisoned",
+  picks as they are and says why ("Not available: already holds a card",
   "outside the revealed area", "too small to garrison"). A play the core
   refuses keeps the card selected (the picks too; a line draft is
   dropped), so the player fixes the target instead of starting over.
@@ -1179,7 +1220,8 @@ Every choice the spec left open, and every simplification, in one place.
   counts the actions the UI controls sent and keeps the last refusal, so a
   test can wait for a click's outcome.
 - **The full-match test** (`web/e2e/match.spec.ts`) plays a scripted
-  scenario (`e2e/scenario.ts`) on the Marais with seed 2: wave 1 lost with
+  scenario (`e2e/scenario.ts`) on the Marais with seed 2 (seed 1 since
+  building size bands, see there): wave 1 lost with
   no defence and retried, a mulligan in wave 2, keep choices every wave,
   one armament by building clicks, one fence by a drag pulled down again
   by a click on it, the first repair by a click on the damaged fence and

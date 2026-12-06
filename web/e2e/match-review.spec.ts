@@ -172,7 +172,7 @@ test("an unavailable building click keeps the picks", async ({ page }) => {
   expect(await hook(page, (h) => h.selection)).toEqual({ handIndex: 2, card: "rifles", picked: [inner[0]] });
   const b = await point(inner[1]);
   await clickSim(page, b[0], b[1]);
-  await expect(page.locator("#hint")).toHaveText("Not available: already garrisoned. 1/3 picked.");
+  await expect(page.locator("#hint")).toHaveText("Not available: already holds a card. 1/3 picked.");
   expect(await hook(page, (h) => h.selection)).toEqual({ handIndex: 2, card: "rifles", picked: [inner[0]] });
   // A building of the next ring: refused the same way, picks kept.
   const outer = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 2 && x.area > 50)?.index))!;

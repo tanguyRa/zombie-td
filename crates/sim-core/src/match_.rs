@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, WALK, WALL};
 use crate::level::{Building, LevelPack};
 use crate::rng::Pcg32;
-use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, CIVILIAN, DEAD};
+use crate::sim::{AreaEffect, Clock, GamePhase, NoClock, Outcome, Sim, Tower, Weapon, CIVILIAN, DEAD};
 
 /// Waves in a match.
 pub const WAVES: u8 = 8;
@@ -169,7 +169,8 @@ pub enum ActionError {
     WrongTarget { card: String, expected: TargetKind },
     /// More buildings than the card equips.
     TooManyBuildings { card: String, max: u32 },
-    AlreadyGarrisoned { building: u32 },
+    /// A building holds at most one building card.
+    BuildingHasCard { building: u32 },
     /// A point (or route point) outside the revealed area.
     OutsideRevealed,
     /// One mulligan per wave.
@@ -208,7 +209,7 @@ impl std::fmt::Display for ActionError {
             ActionError::NotEnoughSupply { need, have } => write!(f, "needs {need} supply, you have {have}"),
             ActionError::WrongTarget { card, expected } => write!(f, "{card} must target {expected}"),
             ActionError::TooManyBuildings { card, max } => write!(f, "{card} equips at most {max} buildings"),
-            ActionError::AlreadyGarrisoned { .. } => write!(f, "that building already has a garrison"),
+            ActionError::BuildingHasCard { .. } => write!(f, "that building already holds a card"),
             ActionError::OutsideRevealed => write!(f, "the target is outside the revealed area"),
             ActionError::MulliganUsed => write!(f, "only one mulligan per wave"),
             ActionError::MulliganAfterPlay => write!(f, "mulligan only before playing a card"),
@@ -1233,15 +1234,18 @@ impl Match {
                     if !self.building_revealed(b) {
                         return Err(ActionError::NotRevealed { building: b });
                     }
-                    if self.state.sim.towers.iter().any(|t| t.building == b) {
-                        return Err(ActionError::AlreadyGarrisoned { building: b });
+                    if self.structure_of_building(b).is_some() {
+                        return Err(ActionError::BuildingHasCard { building: b });
                     }
                 }
                 let w = weapon.weapon(&self.cfg);
+                let mc = &self.cfg.match_;
                 let sim = &mut self.state.sim;
                 for &b in bs {
-                    let [x, y] = sim.grid.buildings[b as usize].centroid;
-                    sim.towers.push(Tower::garrison(b, x, y, w));
+                    let info = &sim.grid.buildings[b as usize];
+                    let [x, y] = info.centroid;
+                    let range_m = w.range_m * mc.building_band_scale[mc.building_band(info.area_m2)];
+                    sim.towers.push(Tower::garrison(b, x, y, Weapon { range_m, ..w }));
                 }
                 structure = Some(StructureKind::Garrison { buildings: bs.clone() });
             }
@@ -2024,6 +2028,11 @@ impl Match {
     /// selects for repair or pull-down).
     pub fn structure_at_cell(&self, c: u32) -> Option<&Structure> {
         self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Fence { cells, .. } if cells.contains(&c)))
+    }
+    /// Size band of building `b` (`MatchConfig::building_band`), `None` if
+    /// there is no such building.
+    pub fn building_band(&self, b: u32) -> Option<usize> {
+        self.state.sim.grid.buildings.get(b as usize).map(|i| self.cfg.match_.building_band(i.area_m2))
     }
     /// The garrison structure on building `b`.
     pub fn structure_of_building(&self, b: u32) -> Option<&Structure> {

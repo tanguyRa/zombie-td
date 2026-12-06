@@ -624,16 +624,21 @@ impl WasmMatch {
         self.m.sim().grid.buildings.iter().flat_map(|b| b.centroid).collect()
     }
     /// Per applied building, `[centroid x, centroid y, area m², floors,
-    /// cell count, wave of the centroid]` (6 numbers each): what the UI needs
-    /// to highlight garrison targets (`cell_count > 0` and the wave at most
-    /// the current one, the core's `not_revealed` rule). Marshalling only.
+    /// cell count, wave of the centroid, size band, band scale]` (8 numbers
+    /// each): what the UI needs to highlight garrison targets (`cell_count >
+    /// 0` and the wave at most the current one, the core's `not_revealed`
+    /// rule) and show a building's band. Marshalling only.
     pub fn building_info(&self) -> Vec<f32> {
         let m = &self.m;
+        let mc = &m.config().match_;
         m.sim()
             .grid
             .buildings
             .iter()
-            .flat_map(|b| [b.centroid[0], b.centroid[1], b.area_m2, b.floors, b.cell_count as f32, m.wave_of_point(b.centroid[0], b.centroid[1]) as f32])
+            .flat_map(|b| {
+                let band = mc.building_band(b.area_m2);
+                [b.centroid[0], b.centroid[1], b.area_m2, b.floors, b.cell_count as f32, m.wave_of_point(b.centroid[0], b.centroid[1]) as f32, band as f32, mc.building_band_scale[band]]
+            })
             .collect()
     }
     /// Debug views (copies): the chase and flee fields and the spatial-hash

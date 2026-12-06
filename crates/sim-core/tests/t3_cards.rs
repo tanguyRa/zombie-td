@@ -423,17 +423,90 @@ fn garrison_cards_equip_buildings() {
     m.apply(Action::PlayCard { hand_index: r, target: Target::Buildings(four[..3].to_vec()) }).unwrap();
     let t = &m.sim().towers;
     assert_eq!(t.len(), 3);
-    assert!(t.iter().all(|t| t.weapon == cfg.tower_weapon() && !t.is_unit()));
+    assert!(t.iter().all(|t| t.weapon.damage == cfg.tower_damage && !t.is_unit()));
     assert_eq!(m.structures().len(), 1);
     assert_eq!(m.structures()[0].kind, StructureKind::Garrison { buildings: four[..3].to_vec() });
     assert_eq!(m.structure_of_building(four[1]).unwrap().id, m.structures()[0].id);
     {
         let h = m.hand().into_iter().find(|c| c.card == "hunting_rifles").expect("hunting rifles in hand");
-        assert_eq!(m.apply(Action::PlayCard { hand_index: h.hand_index, target: Target::Buildings(vec![four[2]]) }), Err(ActionError::AlreadyGarrisoned { building: four[2] }));
+        assert_eq!(m.apply(Action::PlayCard { hand_index: h.hand_index, target: Target::Buildings(vec![four[2]]) }), Err(ActionError::BuildingHasCard { building: four[2] }));
         m.apply(Action::PlayCard { hand_index: h.hand_index, target: Target::Buildings(vec![four[3]]) }).unwrap();
         let w = m.sim().towers[3].weapon;
-        assert_eq!((w.range_m, w.damage, w.period_ticks), (55.0, 50, 20));
+        assert_eq!((w.range_m, w.damage, w.period_ticks), (55.0 * band_scale(&m, four[3]), 50, 20));
     }
+}
+
+/// The range multiplier of building `b`'s size band.
+fn band_scale(m: &Match, b: u32) -> f32 {
+    m.config().match_.building_band_scale[m.building_band(b).unwrap()]
+}
+
+#[test]
+fn building_bands_from_ground_area() {
+    let cfg = common::cfg();
+    let mc = &cfg.match_;
+    let [a, b, c] = [mc.building_band_area_m2[0], mc.building_band_area_m2[1], mc.building_band_area_m2[2]];
+    assert_eq!(mc.building_band_area_m2.len(), 3);
+    assert_eq!(mc.building_band_scale, vec![0.75, 1.0, 1.25, 1.5]);
+    for (area, band) in [(0.0, 0), (a - 0.5, 0), (a, 1), (b - 0.5, 1), (b, 2), (c - 0.5, 2), (c, 3), (c * 10.0, 3)] {
+        assert_eq!(mc.building_band(area), band, "area {area}");
+    }
+    // Every building of a match has a band from its ground area, all four
+    // bands occur on the Marais.
+    let m = starter(1);
+    let g = &m.sim().grid;
+    let mut seen = [false; 4];
+    for (i, info) in g.buildings.iter().enumerate() {
+        let band = m.building_band(i as u32).unwrap();
+        assert_eq!(band, mc.building_band(info.area_m2));
+        seen[band] = true;
+    }
+    assert_eq!(seen, [true; 4]);
+    assert_eq!(m.building_band(g.buildings.len() as u32), None);
+    // The thresholds increase and every band has a positive scale.
+    let mut bad = common::cfg();
+    bad.match_.building_band_area_m2 = vec![300.0, 100.0, 1000.0];
+    assert!(bad.match_.validate(bad.wave8_radius_m).is_err());
+    let mut bad = common::cfg();
+    bad.match_.building_band_scale = vec![1.0, 1.0, 1.0];
+    assert!(bad.match_.validate(bad.wave8_radius_m).is_err());
+    let mut bad = common::cfg();
+    bad.match_.building_band_scale[0] = 0.0;
+    assert!(bad.match_.validate(bad.wave8_radius_m).is_err());
+}
+
+#[test]
+fn garrison_range_scales_with_building_band() {
+    let mut m = mono("sniper_nest", 30);
+    let cfg = common::cfg();
+    let free = free_buildings(&m, 10_000);
+    // One building of each band.
+    let mut by_band = [None; 4];
+    for &b in &free {
+        by_band[m.building_band(b).unwrap()].get_or_insert(b);
+    }
+    for (band, b) in by_band.iter().enumerate() {
+        let b = b.unwrap_or_else(|| panic!("no revealed building in band {band}"));
+        let h = hand_index_of(&m, "sniper_nest");
+        m.apply(Action::PlayCard { hand_index: h, target: Target::Buildings(vec![b]) }).unwrap();
+        let t = m.sim().towers.iter().find(|t| t.building == b).unwrap();
+        assert_eq!(t.weapon.range_m, 120.0 * cfg.match_.building_band_scale[band], "band {band}");
+    }
+}
+
+#[test]
+fn a_building_holds_one_card() {
+    let mut m = match_with(common::cfg(), ids(&[("rifles", 10), ("machine_gun_nest", 10)]), 30);
+    let b = free_buildings(&m, 1)[0];
+    let r = hand_index_of(&m, "rifles");
+    m.apply(Action::PlayCard { hand_index: r, target: Target::Buildings(vec![b]) }).unwrap();
+    let n = m.log().len();
+    let mg = hand_index_of(&m, "machine_gun_nest");
+    let e = m.apply(Action::PlayCard { hand_index: mg, target: Target::Buildings(vec![b]) }).unwrap_err();
+    assert_eq!(e, ActionError::BuildingHasCard { building: b });
+    assert_eq!(e.to_string(), "that building already holds a card");
+    assert_eq!(m.log().len(), n);
+    assert_eq!(m.sim().towers.len(), 1);
 }
 
 /// A single-wave sim with a few civilians and frozen, harmless zombies.
@@ -879,8 +952,10 @@ fn scripted_match_with_the_starter_deck() {
     let played: Vec<u32> = m.results().iter().map(|r| r.cards_played).collect();
     // Was [5, 5, 3, 4, 3, 4, 4, 3] before the match grid's margin grew to
     // `ring_band_m` + one cell (second T2 review): the grid origin, so every
-    // sim coordinate, moved and the play diverges from wave 3.
-    assert_eq!(played, vec![5, 5, 4, 3, 3, 3, 4, 3], "cards played per wave");
+    // sim coordinate, moved and the play diverges from wave 3. Was
+    // [5, 5, 4, 3, 3, 3, 4, 3] before garrison ranges scaled with the
+    // building's size band.
+    assert_eq!(played, vec![5, 5, 5, 3, 4, 4, 3, 3], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }

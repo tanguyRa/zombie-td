@@ -74,6 +74,10 @@ export interface HookBuilding {
   floors: number;
   cells: number;
   wave: number;
+  /** Size band: 0 small, 1 medium, 2 large, 3 landmark. */
+  band: number;
+  /** What a building card here scales its stat by (a garrison: its range). */
+  scale: number;
 }
 
 /** What main.ts hands to the hook: live views of its state and its own UI entry points. */
@@ -274,7 +278,7 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
       return out;
     },
     get buildings() {
-      return d.buildings().map(({ index, x, y, area, floors, cells, wave }) => ({ index, x, y, area, floors, cells, wave }));
+      return d.buildings().map(({ index, x, y, area, floors, cells, wave, band, scale }) => ({ index, x, y, area, floors, cells, wave, band, scale }));
     },
     get level() {
       const l = d.level();

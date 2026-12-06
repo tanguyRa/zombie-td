@@ -42,7 +42,7 @@ fn no_debug_names_or_hidden_indices() {
     let phases = [Phase::Prep, Phase::Running, Phase::WaveWon, Phase::WaveLost, Phase::MatchWon];
     let mut all = vec![
         ActionError::NotRevealed { building: 4711 },
-        ActionError::AlreadyGarrisoned { building: 4711 },
+        ActionError::BuildingHasCard { building: 4711 },
         ActionError::NoSuchCard { hand_index: 4711 },
         ActionError::DuplicateIndex { hand_index: 4711 },
         ActionError::NoSuchStructure { placement_id: 4711 },
@@ -184,7 +184,7 @@ fn tampered_golden_diverges_in_words(check: &dyn Fn(String) -> String) {
     rec.end.waves[0].end_civilians += 1;
     let n = golden.end.waves[0].end_civilians;
     assert_eq!(outcome(&rec), format!("outcome wave 1 end civilians: record says {}, replay gives {n}", n + 1));
-    assert_eq!(n, 627);
+    assert_eq!(n, 616); // 627 before garrison ranges scaled with the building's size band
     let mut rec = golden.clone();
     rec.end.waves[2].won = false;
     assert_eq!(outcome(&rec), "outcome wave 3 result: record says lost, replay gives won");

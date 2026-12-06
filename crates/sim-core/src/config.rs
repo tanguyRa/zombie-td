@@ -112,6 +112,12 @@ pub struct MatchConfig {
     /// Pulling down a structure from an earlier wave refunds
     /// `floor(card cost × this × condition)` (condition: fence hp left).
     pub pull_down_refund: f32,
+    /// Ground area (m²) where each size band after the first starts: a
+    /// building is small below the first, then medium, large, landmark.
+    pub building_band_area_m2: Vec<f32>,
+    /// What a building card on a building of each band (small, medium,
+    /// large, landmark) scales its stat by (a garrison: its range).
+    pub building_band_scale: Vec<f32>,
 }
 
 impl MatchConfig {
@@ -149,10 +155,20 @@ impl MatchConfig {
         if !(self.repair_cost_factor >= 0.0) || !(0.0..=1.0).contains(&self.pull_down_refund) {
             return Err("match.repair_cost_factor must be >= 0 and pull_down_refund in [0, 1]".into());
         }
+        let (areas, scales) = (&self.building_band_area_m2, &self.building_band_scale);
+        if areas.len() != 3 || scales.len() != 4 || areas.windows(2).any(|p| p[1] <= p[0]) || !(areas[0] > 0.0) || scales.iter().any(|s| !(*s > 0.0)) {
+            return Err("match.building_band_area_m2 must be 3 increasing areas > 0 and building_band_scale 4 factors > 0".into());
+        }
         if self.fatigue_curve.windows(2).any(|p| p[1][0] <= p[0][0]) {
             return Err("match.fatigue_curve times must increase".into());
         }
         Ok(())
+    }
+
+    /// Size band (0 small, 1 medium, 2 large, 3 landmark) of a building
+    /// with this ground area.
+    pub fn building_band(&self, area_m2: f32) -> usize {
+        self.building_band_area_m2.iter().filter(|&&a| area_m2 >= a).count()
     }
 
     /// Fatigue factor `t` seconds into a wave.

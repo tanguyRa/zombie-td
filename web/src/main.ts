@@ -138,8 +138,18 @@ interface Bld {
   floors: number;
   cells: number;
   wave: number;
+  /** Size band (index in BANDS) and what a building card here scales by. */
+  band: number;
+  scale: number;
 }
 let buildings: Bld[] = [];
+const BANDS = ["small", "medium", "large", "landmark"];
+/** A building's size band, and the range a garrison of `card` would have there. */
+function bandText(b: Bld, card?: string): string {
+  const e = card ? CARDS.get(card)?.effect : undefined;
+  const range = e?.type === "garrison" ? e.weapon.range_m : undefined;
+  return `${BANDS[b.band]} building · ${range !== undefined ? `range ${(range * b.scale).toFixed(0)} m` : `garrison range ×${b.scale}`}`;
+}
 let fieldKind: "none" | "chase" | "flee" = "none";
 let fieldImage: HTMLCanvasElement | null = null;
 let showHash = false;
@@ -311,7 +321,12 @@ async function waveAct(action: Action): Promise<void> {
 // footprints land on the map's buildings.
 const explore = createExplore({ presets: PRESETS, onStart: enterGame });
 const map = explore.map;
-const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
+// Hovering a building shows its size band (the `buildings` layer is pickable).
+const overlay = new MapboxOverlay({
+  interleaved: false,
+  layers: [],
+  getTooltip: ({ object, layer }) => (layer?.id === "buildings" && object ? bandText(object as Bld, sel?.card.target === "buildings" ? sel.card.card : undefined) : null),
+});
 map.addControl(overlay);
 
 // The local profile (T7b, ui/profileui.ts): match setup (deck, tier,
@@ -534,7 +549,7 @@ async function onMapClick(x: number, y: number) {
  *  highlighted `validBuildings`). */
 function unavailable(b: number): string | null {
   if (validBuildings().some((v) => v.index === b)) return null;
-  for (let i = 0; i < towers.length; i += 5) if (towers[i] === b) return "already garrisoned";
+  for (let i = 0; i < towers.length; i += 5) if (towers[i] === b) return "already holds a card";
   const bld = buildings[b];
   if (bld && bld.cells === 0) return "too small to garrison";
   return "outside the revealed area";
@@ -864,7 +879,8 @@ function updateTargeting() {
     }
   } else if (c.target === "buildings") {
     const max = buildingsOf(c.card);
-    setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max})`);
+    const bands = sel.picked.map((b) => BANDS[buildings[b]?.band]).join(", ");
+    setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max}${bands ? `: ${bands}` : ""})`);
     setText(place, `Place (${sel.picked.length}/${max})`);
     place.disabled = sel.picked.length === 0 || sel.busy;
   } else if (c.target === "polyline") {
@@ -1224,6 +1240,7 @@ function renderLayers(pos: F32, col: U8) {
       ...g,
       id: "buildings",
       data: buildings,
+      pickable: true,
       getPolygon: (d: Bld) => d.polygon,
       getFillColor: [70, 62, 56, 40],
       getLineColor: [70, 62, 56, 90],
@@ -1545,8 +1562,8 @@ function setGeometry(g: Geometry) {
   for (let b = 0; b + 1 < o.length; b++) {
     const poly: number[][] = [];
     for (let k = o[b]; k < o[b + 1]; k++) poly.push([c[2 * k], c[2 * k + 1]]);
-    const j = 6 * b;
-    buildings.push({ polygon: poly, index: b, x: info[j], y: info[j + 1], area: info[j + 2], floors: info[j + 3], cells: info[j + 4], wave: info[j + 5] });
+    const j = 8 * b;
+    buildings.push({ polygon: poly, index: b, x: info[j], y: info[j + 1], area: info[j + 2], floors: info[j + 3], cells: info[j + 4], wave: info[j + 5], band: info[j + 6], scale: info[j + 7] });
   }
   pdCache.t = null;
 }
