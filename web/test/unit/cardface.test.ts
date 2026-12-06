@@ -35,6 +35,8 @@ const EXPECTED: Record<string, [string, string][]> = {
   armored_patrol: [["route", "5 m/s"], ["toughness", "1000"], ["range", "40 m"], ["fire_rate", "8/s"]],
   spike_strip: [["length", "30 m"], ["damage", "20"]],
   landmines: [["area", "8 m"], ["damage", "150"], ["scatter", "10 m"]],
+  gas_trap: [["area", "15 m"], ["damage", "15"]],
+  fuel_ditch: [["length", "60 m"], ["damage", "25"], ["burn", "10 s"]],
   bait: [["pull", "80 m"], ["toughness", "300"]],
   car_alarm: [["pull", "100 m"], ["duration", "10 s"]],
   radio_hq: [["draw", "2"]],
@@ -57,6 +59,8 @@ const LINES: Record<string, string> = {
   escort_team: "Follows the fleeing civilians nearby all wave.",
   spike_strip: "Slows each zombie crossing it for 2 s.",
   landmines: "3 mines. Each bursts once, hurting people too.",
+  gas_trap: "Hurts everyone inside, people too.",
+  fuel_ditch: "Lit by the first zombie: burns 10 s.",
   quartermaster: "Draws the first fortification from the top of the deck.",
 };
 
@@ -83,6 +87,8 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   armored_patrol: { radius: 40, deadZone: 0 },
   spike_strip: null,
   landmines: { radius: 10, deadZone: 0 },
+  gas_trap: { radius: 15, deadZone: 0 },
+  fuel_ditch: null,
   bait: { radius: 80, deadZone: 0 },
   car_alarm: { radius: 100, deadZone: 0 },
   radio_hq: null,
@@ -230,6 +236,15 @@ const TIPS: Record<string, Record<string, string>> = {
   spike_strip: {
     length: "A strip up to 30 m long, dragged across a street.",
     damage: "20 damage per hit. Zombies have 100 HP, so one needs 5 hits.",
+  },
+  gas_trap: {
+    area: "Hits everyone within 15 m of the point every second while a wave runs, people included, for the rest of the match.",
+    damage: "15 damage per hit. Zombies have 100 HP, so one needs 7 hits.",
+  },
+  fuel_ditch: {
+    length: "A ditch up to 60 m long, dragged across a street.",
+    damage: "25 damage per hit. Zombies have 100 HP, so one needs 4 hits.",
+    burn: "The first zombie to reach it lights it: it burns for 10 s, dealing 25 damage every second to anything on it, people included (250 in total), then it is gone.",
   },
   landmines: {
     area: "Each mine that bursts hits everyone within 8 m of it, people included.",

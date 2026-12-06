@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SOLDIER, ZOMBIE};
+use sim_core::sim::{FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -2876,4 +2876,146 @@ fn quartermaster_skips_traps_and_lures_and_draws_a_checkpoint_or_quarantine_zone
     let mut rest = before.clone();
     rest.remove(top);
     assert_eq!(owned(m.debug_deck_ids()), rest, "traps and lures above it stay in order");
+}
+
+#[test]
+fn gas_trap_and_fuel_ditch_in_cards_json() {
+    let db = CardDb::default_cards();
+    let gas = db.get("gas_trap").unwrap();
+    assert_eq!((gas.kind, gas.rarity, gas.cost), (CardKind::Trap, Rarity::Uncommon, 3));
+    assert_eq!(gas.effect, Effect::Gas { radius_m: 15.0, damage: 15, interval_s: 1.0 });
+    assert_eq!(gas.effect.target_kind(), TargetKind::Point);
+    let ditch = db.get("fuel_ditch").unwrap();
+    assert_eq!((ditch.kind, ditch.rarity, ditch.cost), (CardKind::Trap, Rarity::Rare, 4));
+    assert_eq!(ditch.effect, Effect::Ditch { length_m: 60.0, damage: 25, interval_s: 1.0, burn_s: 10.0 });
+    assert_eq!(ditch.effect.target_kind(), TargetKind::Polyline);
+}
+
+/// Agent `i` made a soldier on foot at `p` (it no longer counts as a civilian).
+fn soldier_at(sim: &mut Sim, i: usize, p: [f32; 2]) {
+    sim.state[i] = SOLDIER;
+    sim.stats.civilians -= 1;
+    (sim.x[i], sim.y[i]) = (p[0], p[1]);
+}
+
+#[test]
+fn a_gas_trap_hurts_everyone_inside_it_every_second() {
+    use sim_core::sim::{CIVILIAN, DEAD};
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    sim.force_zombie(0, x + 10.0, y); // inside
+    sim.force_zombie(1, x, y + 20.0); // outside
+    (sim.x[2], sim.y[2]) = (x - 5.0, y); // a civilian inside
+    (sim.x[3], sim.y[3]) = (x - 20.0, y); // a civilian outside
+    soldier_at(&mut sim, 4, [x, y - 5.0]);
+    sim.start_without_outbreak();
+    let (hp, civilians, dead) = (sim.cfg.zombie_hp, sim.stats.civilians, sim.stats.dead);
+    // 3 s: 3 pulses of 15.
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!((sim.state[0], sim.hp[0]), (ZOMBIE, hp - 45));
+    assert_eq!((sim.state[1], sim.hp[1]), (ZOMBIE, hp));
+    assert_eq!((sim.state[2], sim.state[3], sim.state[4]), (DEAD, CIVILIAN, DEAD), "people inside die");
+    assert_eq!((sim.stats.civilians, sim.stats.dead), (civilians - 1, dead + 2), "a soldier is not a civilian");
+    assert_eq!(sim.gas.len(), 1, "it stays");
+}
+
+#[test]
+fn a_fuel_ditch_lights_on_the_first_zombie_burns_10_s_then_is_gone() {
+    use sim_core::sim::{CIVILIAN, DEAD};
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let p = open_spot(&sim, cx, cy);
+    let q = open_spot(&sim, cx + 20.0, cy);
+    let mut cells = vec![sim.grid.cell_of(p[0], p[1]) as u32, sim.grid.cell_of(q[0], q[1]) as u32];
+    cells.sort_unstable();
+    sim.ditches.push(FuelDitch { cells, damage: 25, interval_ticks: 20, burn_ticks: 200, lit: None });
+    sim.force_zombie(0, p[0], p[1] + 15.0); // off the ditch
+    sim.hp[0] = 1000;
+    (sim.x[1], sim.y[1]) = (q[0], q[1]); // a civilian on it
+    soldier_at(&mut sim, 2, q);
+    (sim.x[3], sim.y[3]) = (p[0], p[1] - 15.0); // a civilian off it
+    sim.start_without_outbreak();
+    for _ in 0..20 {
+        sim.step();
+    }
+    assert_eq!(sim.ditches[0].lit, None, "civilians on it don't light it");
+    assert_eq!((sim.state[1], sim.hp[0]), (CIVILIAN, 1000));
+    // The zombie reaches it: lit, the first pulse at once, everyone on it hit.
+    (sim.x[0], sim.y[0]) = (p[0], p[1]);
+    sim.step();
+    assert_eq!(sim.ditches[0].lit, Some(1));
+    assert_eq!((sim.hp[0], sim.state[1], sim.state[2], sim.state[3]), (975, DEAD, DEAD, CIVILIAN));
+    // 25 a second for 10 s (200 ticks), then gone.
+    for _ in 0..198 {
+        sim.step();
+    }
+    assert_eq!(sim.ditches.len(), 1);
+    sim.step();
+    assert!(sim.ditches.is_empty(), "used up");
+    assert_eq!(sim.hp[0], 1000 - 250);
+    for _ in 0..40 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], 750, "nothing burns any more");
+}
+
+#[test]
+fn gas_traps_are_played_in_prep_and_stay_all_match() {
+    let mut m = match_with(frozen_cfg(), ids(&[("gas_trap", 20)]), 39);
+    let [cx, cy] = m.center();
+    let target = open_spot(m.sim(), cx, cy);
+    let far = m.radius_m() + 30.0;
+    assert_eq!(m.apply(Action::PlayCard { hand_index: 0, target: Target::Point([cx + far, cy]) }), Err(ActionError::OutsideRevealed));
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(target) }).unwrap();
+    assert_eq!(m.supply(), supply - 3);
+    let gas = m.sim().gas.clone();
+    assert_eq!(gas, vec![GasTrap { x: target[0], y: target[1], radius_m: 15.0, damage: 15, interval_ticks: 20 }]);
+    let hp = m.sim().cfg.zombie_hp;
+    let z = one_frozen_zombie(&mut m, [target[0] + 5.0, target[1]]);
+    for _ in 0..20 {
+        m.step();
+    }
+    assert_eq!(m.sim().hp[z], hp - 15);
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.sim().gas, gas, "it stays for the next wave");
+}
+
+#[test]
+fn a_fuel_ditch_is_a_60_m_line_that_waits_until_lit_and_burns_out_with_the_wave() {
+    let mut m = match_with(frozen_cfg(), ids(&[("fuel_ditch", 20)]), 36);
+    let [cx, cy] = m.center();
+    let long: Vec<[f32; 2]> = (0..8).map(|k| [cx - 90.0 + 24.0 * k as f32, cy + 2.0 * (k % 2) as f32]).collect();
+    let e = m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(long) }).unwrap_err();
+    assert!(matches!(&e, ActionError::Placement { reason } if reason.contains("allows 60 m")), "{e}");
+    let supply = m.supply();
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(vec![[cx - 25.0, cy - 50.0], [cx + 25.0, cy - 50.0]]) }).unwrap();
+    assert_eq!(m.supply(), supply - 4);
+    let ditch = m.sim().ditches[0].clone();
+    assert!(!ditch.cells.is_empty() && ditch.cells.iter().all(|&c| m.sim().grid.kind[c as usize] == WALK), "on open ground");
+    assert_eq!((ditch.damage, ditch.interval_ticks, ditch.burn_ticks, ditch.lit), (25, 20, 200, None));
+    // A wave with no zombie on it: it waits for the next one.
+    m.apply(Action::StartWave).unwrap();
+    clear_outbreak(&mut m);
+    m.step();
+    m.apply(Action::NextWave).unwrap();
+    assert_eq!(m.sim().ditches, vec![ditch.clone()]);
+    // Lit, then the wave is won: a ditch still burning is used up.
+    let p = m.sim().grid.cell_center(ditch.cells[0] as usize);
+    let z = one_frozen_zombie(&mut m, p);
+    m.step();
+    assert_eq!(m.sim().ditches[0].lit, Some(1));
+    assert_eq!(m.sim().hp[z], m.sim().cfg.zombie_hp - 25);
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    assert!(m.sim().ditches.is_empty());
 }

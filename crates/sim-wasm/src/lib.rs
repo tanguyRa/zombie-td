@@ -698,6 +698,18 @@ impl WasmMatch {
     pub fn mines(&self) -> Vec<f32> {
         self.m.sim().mines.iter().flat_map(|m| [m.x, m.y]).collect()
     }
+    /// Gas traps as [x, y, radius] triples.
+    pub fn gas(&self) -> Vec<f32> {
+        self.m.sim().gas.iter().flat_map(|g| [g.x, g.y, g.radius_m]).collect()
+    }
+    /// Fuel ditch cells as [x, y, burning 0/1] triples (cell centres).
+    pub fn ditches(&self) -> Vec<f32> {
+        let sim = self.m.sim();
+        sim.ditches.iter().flat_map(|d| d.cells.iter().map(move |&c| (c, d.lit.is_some()))).flat_map(|(c, lit)| {
+            let [x, y] = sim.grid.cell_center(c as usize);
+            [x, y, lit as u8 as f32]
+        }).collect()
+    }
     /// Shooters as [building, or -1 for a unit drawn as a marker, -2 for a
     /// soldier drawn as its agent, x, y, range_m, kills, hp, max_hp] groups
     /// (hp: a garrison's building HP or a patrol vehicle's; 0 and 0 for

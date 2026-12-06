@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
-use crate::sim::{AreaEffect, Clock, GamePhase, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
+use crate::sim::{AreaEffect, Clock, FuelDitch, GamePhase, GasTrap, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
 /// Waves in a match.
 pub const WAVES: u8 = 8;
@@ -1384,19 +1384,21 @@ impl Match {
                 sim.effects.push(AreaEffect { x: *x, y: *y, radius_m: *radius_m, damage: *damage, next_tick, interval_ticks, pulses_left: *pulses, kills: 0 });
             }
             (Effect::Spikes { length_m, damage, slow_s }, Target::Polyline(pts)) => {
-                let sim = &mut self.state.sim;
-                let (len, open) = sim.fence_preview(pts).map_err(|reason| ActionError::Placement { reason })?;
-                if len > length_m + 1e-3 {
-                    return Err(ActionError::Placement { reason: format!("spike strip is {len:.0} m, {} allows {length_m:.0} m", def.name) });
-                }
-                let mut cells: Vec<u32> = open.iter().filter(|&&c| sim.grid.kind[c] == WALK).map(|&c| c as u32).collect();
-                if cells.is_empty() {
-                    return Err(ActionError::Placement { reason: "spikes go on open ground".into() });
-                }
-                cells.sort_unstable();
-                cells.dedup();
+                let cells = self.trap_cells(pts, *length_m, "spike strip", &def.name)?;
                 let slow_ticks = self.cfg.ticks(*slow_s).min(u16::MAX as u32) as u16;
-                sim.spikes.push(SpikeStrip { cells, damage: *damage, slow_ticks });
+                self.state.sim.spikes.push(SpikeStrip { cells, damage: *damage, slow_ticks });
+            }
+            (Effect::Ditch { length_m, damage, interval_s, burn_s }, Target::Polyline(pts)) => {
+                let cells = self.trap_cells(pts, *length_m, "fuel ditch", &def.name)?;
+                let (interval_ticks, burn_ticks) = (self.cfg.ticks(*interval_s).max(1), self.cfg.ticks(*burn_s).max(1));
+                self.state.sim.ditches.push(FuelDitch { cells, damage: *damage, interval_ticks, burn_ticks, lit: None });
+            }
+            (Effect::Gas { radius_m, damage, interval_s }, Target::Point([x, y])) => {
+                if !self.point_revealed(*x, *y) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                let interval_ticks = self.cfg.ticks(*interval_s).max(1);
+                self.state.sim.gas.push(GasTrap { x: *x, y: *y, radius_m: *radius_m, damage: *damage, interval_ticks });
             }
             (Effect::Mines { mines, scatter_m, trigger_m, radius_m, damage }, Target::Point(p)) => {
                 if !self.point_revealed(p[0], p[1]) {
@@ -1460,6 +1462,23 @@ impl Match {
             self.update_garrison_weapons();
         }
         Ok(())
+    }
+
+    /// The open cells, sorted, under a trap's line (spike strip, fuel ditch):
+    /// measured and refused like a fence's, at most `length_m` placed.
+    fn trap_cells(&self, pts: &[[f32; 2]], length_m: f32, what: &str, card: &str) -> Result<Vec<u32>, ActionError> {
+        let sim = &self.state.sim;
+        let (len, open) = sim.fence_preview(pts).map_err(|reason| ActionError::Placement { reason })?;
+        if len > length_m + 1e-3 {
+            return Err(ActionError::Placement { reason: format!("{what} is {len:.0} m, {card} allows {length_m:.0} m") });
+        }
+        let mut cells: Vec<u32> = open.iter().filter(|&&c| sim.grid.kind[c] == WALK).map(|&c| c as u32).collect();
+        if cells.is_empty() {
+            return Err(ActionError::Placement { reason: format!("a {what} goes on open ground") });
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        Ok(cells)
     }
 
     /// A spot uniform in the disc of radius `s` around `p` (rejection, no
@@ -1857,6 +1876,8 @@ impl Match {
         }
         sim.towers.retain(|t| !t.is_unit());
         sim.effects.clear();
+        // A fuel ditch still burning is used up.
+        sim.ditches.retain(|d| d.lit.is_none());
         // Car alarms too; a bait stays until zombies destroy it.
         sim.lures.retain(|l| l.until_tick.is_none());
         sim.rng = Pcg32::new(self.setup.seed, streams::stream(streams::PREP_WANDER, k));
@@ -2457,6 +2478,29 @@ impl Match {
                 eat(&m.damage.to_le_bytes());
             }
         }
+        if !sim.gas.is_empty() {
+            eat(&[8]);
+            for g in &sim.gas {
+                for v in [g.x, g.y, g.radius_m] {
+                    eat(&v.to_bits().to_le_bytes());
+                }
+                eat(&g.damage.to_le_bytes());
+                eat(&g.interval_ticks.to_le_bytes());
+            }
+        }
+        if !sim.ditches.is_empty() {
+            eat(&[9]);
+            for d in &sim.ditches {
+                eat(&(d.cells.len() as u32).to_le_bytes());
+                for c in &d.cells {
+                    eat(&c.to_le_bytes());
+                }
+                eat(&d.damage.to_le_bytes());
+                for v in [d.interval_ticks, d.burn_ticks, d.lit.unwrap_or(u32::MAX)] {
+                    eat(&v.to_le_bytes());
+                }
+            }
+        }
         // Lures after a marker byte, only when there are some (runs
         // without a lure keep their hashes).
         if !sim.lures.is_empty() {
@@ -2636,6 +2680,8 @@ mod tests {
             ("cells broken under the threat job", |m| m.state.sim.threat_breaks.push(7)),
             ("spike strip", |m| m.state.sim.spikes.push(SpikeStrip { cells: vec![7], damage: 20, slow_ticks: 40 })),
             ("mine", |m| m.state.sim.mines.push(Mine { x: 1.0, y: 2.0, trigger_m: 1.5, radius_m: 8.0, damage: 150 })),
+            ("gas trap", |m| m.state.sim.gas.push(GasTrap { x: 1.0, y: 2.0, radius_m: 15.0, damage: 15, interval_ticks: 20 })),
+            ("fuel ditch", |m| m.state.sim.ditches.push(FuelDitch { cells: vec![7], damage: 25, interval_ticks: 20, burn_ticks: 200, lit: None })),
             ("lure", |m| m.state.sim.lures.push(Lure { x: 1.0, y: 2.0, radius_m: 80.0, hp: Some(300.0), until_tick: None })),
             ("building hp", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().hp -= 0.5),
             ("building max hp", |m| m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap().max_hp += 1.0),
@@ -2657,6 +2703,15 @@ mod tests {
         let mut slowed = with_strip();
         slowed.state.sim.slow[3] = 1;
         assert_ne!(slowed.state_hash(), with_strip().state_hash(), "slow is not in the hash");
+        // A lit fuel ditch.
+        let with_ditch = || {
+            let mut m = running();
+            m.state.sim.ditches.push(FuelDitch { cells: vec![7], damage: 25, interval_ticks: 20, burn_ticks: 200, lit: None });
+            m
+        };
+        let mut lit = with_ditch();
+        lit.state.sim.ditches[0].lit = Some(3);
+        assert_ne!(lit.state_hash(), with_ditch().state_hash(), "a ditch's burn is not in the hash");
         // A clawed bait.
         let with_bait = || {
             let mut m = running();

@@ -290,8 +290,8 @@ export type FromWorker =
   | { type: "state"; hand: HandCard[]; structures: Structure[]; results: WaveResult[]; attempts: WaveAttempt[] }
   /** Shooters (`TOWER_STRIDE` numbers each), fence and gate cells [x, y, hp
    *  share, gate 0/1], spike strip cells and mines not burst yet [x, y],
-   *  lures [x, y, radius]. */
-  | { type: "placements"; towers: Float32Array; fences: Float32Array; spikes: Float32Array; mines: Float32Array; lures: Float32Array }
+   *  lures and gas traps [x, y, radius], fuel ditch cells [x, y, burning 0/1]. */
+  | { type: "placements"; towers: Float32Array; fences: Float32Array; spikes: Float32Array; mines: Float32Array; lures: Float32Array; gas: Float32Array; ditches: Float32Array }
   | { type: "action"; id: number; action: Action; error: ActionError | null }
   /** `aborted` instead of a result when there is no match to ask (stopped,
    *  re-initialised) or the query is not allowed: the request settles. */

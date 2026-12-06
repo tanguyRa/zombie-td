@@ -166,8 +166,8 @@ building's band:
 |---|---|---|---|
 | Spike strip *(existing)* | common | 1 | Permanent. 30 m line across a street: 20 damage to each zombie crossing, slows it for 2 s. |
 | Landmines *(existing)* | common | 2 | 3 mines. Each bursts on the first zombie: 150 damage within 8 m. Hurts humans too. |
-| Gas trap | uncommon | 3 | Permanent. 15 m area: 15 damage/s to everyone inside. |
-| Fuel ditch | rare | 4 | 60 m line; the first zombie to reach it ignites it: 25 damage/s for 10 s along the line. |
+| Gas trap *(existing)* | uncommon | 3 | Permanent. 15 m area: 15 damage/s to everyone inside. |
+| Fuel ditch *(existing)* | rare | 4 | 60 m line; the first zombie to reach it ignites it: 25 damage/s for 10 s along the line. |
 
 ### Kill: garrisons (P, building; range scales)
 

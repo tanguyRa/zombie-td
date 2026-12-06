@@ -3583,3 +3583,51 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   final `2adbcffeb17f5f43` and config unchanged, cards
   `2c47474bb27dc16f`). No troop is in the starter deck, so no
   other fixture hash moved.
+
+## Traps: Gas trap, Fuel ditch
+
+- **Two more trap cards** (`CardKind::Trap`, played in prep), appended
+  last in `cards.json`: Gas trap (uncommon, 3, `Effect::Gas`: 15 m
+  radius, 15 damage every 1 s) and Fuel ditch (rare, 4, `Effect::Ditch`:
+  60 m, 25 damage every 1 s, 10 s burn). "15 m area" is a radius, as for
+  the strikes ("20 m area" is napalm's `radius_m`).
+- **"Damage per second" is a pulse every `interval_s` (1 s, in the
+  card)**, like napalm, not a fraction each tick: zombie HP is a `u16`,
+  and 15/s at 20 Hz is 0.75 a tick. Both cards keep the interval in
+  `cards.json` so it stays a tunable.
+- **People in the gas or on the burning ditch die**, like in a mine blast
+  (people have no HP: any hit kills), soldiers on foot included and never
+  counted as civilians. A gas trap next to a street of fleeing civilians
+  kills them: the player has to mind where it goes, as with mines. One
+  helper, `Sim::hit_agent` (zombie: damage; person: dead), now serves the
+  mines, the gas and the ditch.
+- **The gas pulses on sim ticks that are a multiple of its interval**,
+  while a wave runs (`trigger_traps`), so it needs no timer state: the
+  first pulse is on the wave's first tick. It is a disc around the
+  clicked point (agents' current positions), on any revealed point, not
+  moved to open ground: a cloud may cover a building's corner or water.
+  It stays all match, with no structure and no pull-down, like a spike
+  strip.
+- **The fuel ditch is laid like a spike strip** (`Match::trap_cells`, now
+  shared: a dragged line measured and refused like a fence's, its open
+  cells only, refused over 60 m placed). The grid does not change. It
+  lights when a zombie stands on one of its cells (not a civilian or a
+  soldier); the first pulse is on that tick, then one every interval
+  while it burns, so 10 pulses (250 damage) in 10 s; then it is removed.
+  "On the line" is standing on one of its cells. `FuelDitch::lit` counts
+  the ticks burnt (None: waiting).
+- **A ditch still burning when the wave ends is used up** (removed with
+  the strikes at the end of the wave), rather than carried into the next
+  wave half burnt; an unlit ditch waits for the next wave.
+- **Hashes**: gas traps (marker 8) and ditches (9, with their burn) enter
+  `Match::state_hash` only when some are on the map, so runs without them
+  keep their hashes. The cards hash changed: `SIM_RULES_VERSION` 15
+  (`GOLDEN_HASHES`: cards `2e02f49da304bf90`; final hash unchanged,
+  `2adbcffeb17f5f43`, the starter deck has neither card). The bots don't
+  play traps.
+- **On the map**: a gas trap is a translucent green disc of its radius
+  (`gas` layer); a ditch's cells are dark squares (`ditches` layer) that
+  turn bright orange while it burns, from the worker's placements message
+  (`Match.gas()`, `Match.ditches()`, sent every 250 ms during a wave). The
+  card faces show area and damage (gas, with the targeting ring) and
+  length, damage and burn (ditch, dragged like a spike strip).

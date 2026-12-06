@@ -205,6 +205,31 @@ pub struct Mine {
     pub damage: u16,
 }
 
+/// A gas trap (trap card), for the whole match: while a wave runs, every
+/// `interval_ticks` (on sim ticks that are multiples of it) `damage` to
+/// every zombie within `radius_m`, and people there die.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GasTrap {
+    pub x: f32,
+    pub y: f32,
+    pub radius_m: f32,
+    pub damage: u16,
+    pub interval_ticks: u32,
+}
+
+/// A fuel ditch (trap card): the open cells it lies on, sorted. The first
+/// zombie on one lights it; then every `interval_ticks` from that tick
+/// `damage` to every zombie on it, and people on it die, until it has burnt
+/// `burn_ticks` and is gone. `lit`: ticks it has burnt (None: not lit).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FuelDitch {
+    pub cells: Vec<u32>,
+    pub damage: u16,
+    pub interval_ticks: u32,
+    pub burn_ticks: u32,
+    pub lit: Option<u32>,
+}
+
 /// A point zombies head for (bait, car alarm): every zombie within
 /// `radius_m` that has no civilian to steer to walks straight at it, and
 /// within `Config::lure_reach_m` claws at it. `hp`: HP left (None: can't be
@@ -436,6 +461,8 @@ pub struct Sim {
     /// Traps on the map (match trap cards); they last the whole match.
     pub spikes: Vec<SpikeStrip>,
     pub mines: Vec<Mine>,
+    pub gas: Vec<GasTrap>,
+    pub ditches: Vec<FuelDitch>,
     /// Active lures (match lure cards), in play order.
     pub lures: Vec<Lure>,
     pub placements: Vec<Placement>,
@@ -597,6 +624,8 @@ impl Sim {
             effects: Vec::new(),
             spikes: Vec::new(),
             mines: Vec::new(),
+            gas: Vec::new(),
+            ditches: Vec::new(),
             lures: Vec::new(),
             placements: Vec::new(),
             fence_used_m: 0.0,
@@ -2262,8 +2291,9 @@ impl Sim {
         }
     }
 
-    /// Spike strips hit the zombies on them, then mines burst. Zombies in
-    /// index order, mines in placement order.
+    /// Spike strips hit the zombies on them, then mines burst, gas traps
+    /// hurt and fuel ditches light and burn. Agents in index order, traps in
+    /// placement order.
     fn trigger_traps(&mut self) {
         let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
         if !self.spikes.is_empty() {
@@ -2293,30 +2323,60 @@ impl Sim {
                 continue;
             }
             self.mines.remove(k);
-            let r2 = m.radius_m * m.radius_m;
-            for i in 0..self.n {
-                let (dx, dy) = (self.x[i] - m.x, self.y[i] - m.y);
-                if dx * dx + dy * dy > r2 {
-                    continue;
-                }
-                // People (soldiers too) have no HP: any hit kills.
-                match self.state[i] {
-                    ZOMBIE => {
-                        self.hit_zombie(i, m.damage, dead_ticks);
-                        continue;
-                    }
-                    CIVILIAN => self.stats.civilians -= 1,
-                    INFECTED => self.stats.infected -= 1,
-                    SOLDIER => {}
-                    _ => continue,
-                }
-                self.state[i] = DEAD;
-                self.timer[i] = dead_ticks;
-                self.vx[i] = 0.0;
-                self.vy[i] = 0.0;
-                self.stats.dead += 1;
+            self.hit_everyone_within(m.x, m.y, m.radius_m, m.damage, dead_ticks);
+        }
+        for g in 0..self.gas.len() {
+            let g = self.gas[g];
+            if self.tick % g.interval_ticks == 0 {
+                self.hit_everyone_within(g.x, g.y, g.radius_m, g.damage, dead_ticks);
             }
         }
+        let mut ditches = std::mem::take(&mut self.ditches);
+        ditches.retain_mut(|d| {
+            let on: Vec<usize> = (0..self.n).filter(|&i| d.cells.binary_search(&(self.grid.cell_of(self.x[i], self.y[i]) as u32)).is_ok()).collect();
+            if d.lit.is_none() && !on.iter().any(|&i| self.state[i] == ZOMBIE) {
+                return true;
+            }
+            let t = d.lit.unwrap_or(0);
+            if t % d.interval_ticks == 0 {
+                for &i in &on {
+                    self.hit_agent(i, d.damage, dead_ticks);
+                }
+            }
+            d.lit = Some(t + 1);
+            t + 1 < d.burn_ticks
+        });
+        self.ditches = ditches;
+    }
+
+    /// Hit every agent within `r` of (x, y) (`hit_agent`), in index order.
+    fn hit_everyone_within(&mut self, x: f32, y: f32, r: f32, damage: u16, dead_ticks: u16) {
+        for i in 0..self.n {
+            let (dx, dy) = (self.x[i] - x, self.y[i] - y);
+            if dx * dx + dy * dy <= r * r {
+                self.hit_agent(i, damage, dead_ticks);
+            }
+        }
+    }
+
+    /// `damage` to agent `i` if it is a zombie; a person (civilian, infected,
+    /// soldier) has no HP: any hit kills.
+    fn hit_agent(&mut self, i: usize, damage: u16, dead_ticks: u16) {
+        match self.state[i] {
+            ZOMBIE => {
+                self.hit_zombie(i, damage, dead_ticks);
+                return;
+            }
+            CIVILIAN => self.stats.civilians -= 1,
+            INFECTED => self.stats.infected -= 1,
+            SOLDIER => {}
+            _ => return,
+        }
+        self.state[i] = DEAD;
+        self.timer[i] = dead_ticks;
+        self.vx[i] = 0.0;
+        self.vy[i] = 0.0;
+        self.stats.dead += 1;
     }
 
     /// Break fence cell `c` (open ground, 0 hp). The one way the grid

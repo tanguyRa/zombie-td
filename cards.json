@@ -173,6 +173,18 @@
       "text": "From the wave start: 3 soldiers with rifles follow the fleeing civilians within 60 m all wave. Can be bitten.",
       "line": "Follows the fleeing civilians nearby all wave.",
       "effect": { "type": "troop", "units": 3, "behaviour": "protect", "radius_m": 60.0, "scatter_m": 5.0, "speed_m_s": 4.0, "weapon": { "range_m": 40.0, "damage": 34, "fire_rate": 2.0 } }
+    },
+    {
+      "id": "gas_trap", "name": "Gas trap", "rarity": "uncommon", "kind": "trap", "cost": 3,
+      "text": "A 15 m gas cloud around a point, for the rest of the match: 15 damage per second to everyone inside, people too.",
+      "line": "Hurts everyone inside, people too.",
+      "effect": { "type": "gas", "radius_m": 15.0, "damage": 15, "interval_s": 1.0 }
+    },
+    {
+      "id": "fuel_ditch", "name": "Fuel ditch", "rarity": "rare", "kind": "trap", "cost": 4,
+      "text": "A 60 m fuel ditch. The first zombie to reach it lights it: 25 damage per second to everyone on it for 10 s, then it is gone.",
+      "line": "Lit by the first zombie: burns 10 s.",
+      "effect": { "type": "ditch", "length_m": 60.0, "damage": 25, "interval_s": 1.0, "burn_s": 10.0 }
     }
   ]
 }

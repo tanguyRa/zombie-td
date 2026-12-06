@@ -87,11 +87,11 @@ function gateOnFence(card: string, x: number, y: number): boolean {
   const r = e?.type === "gate" ? e.width_m / 2 : 0;
   return placementData().fenceData.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= r * r);
 }
-/** A fence, quarantine zone or spike strip card's length limit in meters
+/** A fence, quarantine zone, spike strip or fuel ditch card's length limit in meters
  *  (undefined otherwise). */
 function fenceLengthOf(card: string): number | undefined {
   const e = CARDS.get(card)?.effect;
-  return e?.type === "fence" || e?.type === "quarantine" || e?.type === "spikes" ? e.length_m : undefined;
+  return e?.type === "fence" || e?.type === "quarantine" || e?.type === "spikes" || e?.type === "ditch" ? e.length_m : undefined;
 }
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
@@ -152,9 +152,12 @@ let towers: F32 = new Float32Array(0);
 /** Active lures (bait, car alarms) as [x, y, radius] triples. */
 let lures: F32 = new Float32Array(0);
 let fences: F32 = new Float32Array(0);
-// Traps on the map: spike strip cells and mines not burst yet.
+// Traps on the map: spike strip cells, mines not burst yet, gas traps and
+// fuel ditch cells.
 let spikeData: Pt[] = [];
 let mineData: Pt[] = [];
+let gasData: (Pt & { r: number })[] = [];
+let ditchData: (Pt & { lit: boolean })[] = [];
 /** [x, y, x, y, …] as points. */
 const points = (a: F32): Pt[] => Array.from({ length: a.length / 2 }, (_, i) => ({ x: a[2 * i], y: a[2 * i + 1] }));
 interface Bld {
@@ -659,7 +662,8 @@ let fenceCornersRefused = 0;
 /** A fence or quarantine zone card: placed corner by corner (clicks), not
  *  dragged like a spike strip or a route. */
 function isFence(s: Selection | null): boolean {
-  return !!s && fenceLengthOf(s.card.card) !== undefined && CARDS.get(s.card.card)?.effect.type !== "spikes";
+  const t = s && CARDS.get(s.card.card)?.effect.type;
+  return !!s && fenceLengthOf(s.card.card) !== undefined && t !== "spikes" && t !== "ditch";
 }
 /** The fence line through `corners`: from 3 corners it closes back to the
  *  first one (a fenced-off area); 2 corners are a single stretch. */
@@ -1503,6 +1507,33 @@ function renderLayers(pos: F32, col: U8) {
         ],
         getFillColor: [150, 100, 30, 230],
       }),
+    gasData.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "gas",
+        data: gasData,
+        getPosition: (d: Pt) => [d.x, d.y],
+        getRadius: (d: { r: number }) => d.r,
+        radiusUnits: "meters",
+        stroked: true,
+        getFillColor: [120, 190, 60, 70],
+        getLineColor: [90, 150, 40, 200],
+        lineWidthMinPixels: 1.2,
+      }),
+    ditchData.length > 0 &&
+      new SolidPolygonLayer({
+        ...g,
+        id: "ditches",
+        data: ditchData,
+        getPolygon: (d: Pt) => [
+          [d.x - half * 0.8, d.y - half * 0.8],
+          [d.x + half * 0.8, d.y - half * 0.8],
+          [d.x + half * 0.8, d.y + half * 0.8],
+          [d.x - half * 0.8, d.y + half * 0.8],
+        ],
+        // Dark fuel; bright flame once a zombie has lit it.
+        getFillColor: (d: { lit: boolean }) => (d.lit ? [255, 110, 20, 240] : [60, 45, 35, 220]),
+      }),
     mineData.length > 0 &&
       new ScatterplotLayer({
         ...g,
@@ -1808,6 +1839,8 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fences = m.fences;
       spikeData = points(m.spikes);
       mineData = points(m.mines);
+      gasData = Array.from({ length: m.gas.length / 3 }, (_, i) => ({ x: m.gas[3 * i], y: m.gas[3 * i + 1], r: m.gas[3 * i + 2] }));
+      ditchData = Array.from({ length: m.ditches.length / 3 }, (_, i) => ({ x: m.ditches[3 * i], y: m.ditches[3 * i + 1], lit: m.ditches[3 * i + 2] > 0 }));
       lures = m.lures;
       // Fence damage changes the inspected fence's repair cost and refund.
       void refreshInspect();
@@ -1916,6 +1949,8 @@ async function newMatch() {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   spikeData = mineData = [];
+  gasData = [];
+  ditchData = [];
   lures = new Float32Array(0);
   buildings = [];
   waterImage = null;
@@ -2044,6 +2079,8 @@ function enterReplay(src: ReplaySource) {
   towers = new Float32Array(0);
   fences = new Float32Array(0);
   spikeData = mineData = [];
+  gasData = [];
+  ditchData = [];
   lures = new Float32Array(0);
   buildings = [];
   waterImage = null;

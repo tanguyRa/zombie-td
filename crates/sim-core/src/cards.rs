@@ -133,8 +133,8 @@ pub enum Behaviour {
 }
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
-/// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `lure`, `draw`,
-/// `draw_first`.
+/// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `gas`, `ditch`,
+/// `lure`, `draw`, `draw_first`, `garrison_buff`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -188,6 +188,14 @@ pub enum Effect {
     /// once, when a zombie comes within `trigger_m`: `damage` to every
     /// zombie within `radius_m`, and civilians there die.
     Mines { mines: u32, scatter_m: f32, trigger_m: f32, radius_m: f32, damage: u16 },
+    /// A gas cloud around a point, for the rest of the match: every
+    /// `interval_s` while a wave runs, `damage` to every zombie within
+    /// `radius_m`, and people there die.
+    Gas { radius_m: f32, damage: u16, interval_s: f32 },
+    /// A fuel ditch along a line of at most `length_m` placed meters. The
+    /// first zombie on it lights it: for `burn_s`, every `interval_s`,
+    /// `damage` to every zombie on it, and people on it die; then it is gone.
+    Ditch { length_m: f32, damage: u16, interval_s: f32, burn_s: f32 },
     /// A point every zombie within `radius_m` heads for: until zombies
     /// destroy its `hp` (bait), or for `duration_s` (car alarm). 0: no HP
     /// (can't be destroyed) / no time limit. A timed lure is tactical.
@@ -219,11 +227,11 @@ pub enum Effect {
 impl Effect {
     pub fn target_kind(&self) -> TargetKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } => TargetKind::Polyline,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } | Effect::Ditch { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
             Effect::Garrison { .. } | Effect::GarrisonBuff { .. } => TargetKind::Buildings,
             Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Lure { .. } => TargetKind::Point,
+            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
         }
     }
@@ -235,7 +243,7 @@ impl Effect {
             Effect::GarrisonBuff { .. } => CardKind::Buff,
             Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
             Effect::Troop { .. } => CardKind::Troop,
-            Effect::Spikes { .. } | Effect::Mines { .. } => CardKind::Trap,
+            Effect::Spikes { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Ditch { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
             Effect::Lure { .. } => CardKind::Lure,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => CardKind::Logistics,
@@ -383,6 +391,8 @@ impl CardDb {
                 Effect::Strike { delay_s, radius_m, pulses, interval_s, .. } => *delay_s >= 0.0 && *radius_m > 0.0 && *pulses > 0 && *interval_s > 0.0,
                 Effect::Spikes { length_m, slow_s, .. } => *length_m > 0.0 && *slow_s >= 0.0,
                 Effect::Mines { mines, scatter_m, trigger_m, radius_m, .. } => *mines > 0 && *scatter_m >= 0.0 && *trigger_m > 0.0 && *radius_m > 0.0,
+                Effect::Gas { radius_m, interval_s, .. } => *radius_m > 0.0 && *interval_s > 0.0,
+                Effect::Ditch { length_m, interval_s, burn_s, .. } => *length_m > 0.0 && *interval_s > 0.0 && *burn_s > 0.0,
                 Effect::Lure { radius_m, hp, duration_s } => *radius_m > 0.0 && *hp >= 0.0 && *duration_s >= 0.0 && (*hp > 0.0 || *duration_s > 0.0),
                 Effect::Draw { cards } => *cards > 0,
                 Effect::DrawFirst { .. } => true,
