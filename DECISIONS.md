@@ -2869,7 +2869,10 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
 - **Source:** OSM `natural=water` and `waterway=riverbank`, ways and
   multipolygon relations (rivers, canals, lakes, ponds), and road bridges
   (`highway` with `bridge` other than `no`). The browser's block query
-  asks for them in every block box; `tools/levelgen/levelgen.py` asks for
+  asks for them in every block box, and for the water areas containing
+  each block's centre (Overpass `is_in`, then `way`/`rel(pivot)`): a block
+  lying wholly inside a lake or wide river touches none of its ways, and
+  such an area clips to the whole block. `tools/levelgen/levelgen.py` asks for
   them around the centre (committed levels were not regenerated: no water).
 - **Per block, clipped:** a river crosses many blocks, so unlike a building
   (one block, by its anchor vertex) every block keeps its own part: water
@@ -2896,7 +2899,10 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   would be a fence nobody needs. Swimmers (docs/CARDS.md) are not in yet.
 - **Hash:** the map snapshot's canonical chunk line appends the water
   rings and bridge lines (integer centimetres, chunk order) only when
-  either is present, so maps without water keep their snapshot hashes. The
+  either is present, so maps without water keep their snapshot hashes. A
+  whole level's record hashes its buildings, water and bridges
+  (`mapsnap::level_snapshot_hash`, in `from_match` and the verifier), so a
+  level with its river removed or moved fails on `MapHash`. The
   new `bridge_half_width_m` changed the config hash: `SIM_RULES_VERSION` 5
   (on top of zombie types' 4; `GOLDEN_HASHES` entry: config
   `5c368919d86f09ae`). The golden record's final and map hashes did not

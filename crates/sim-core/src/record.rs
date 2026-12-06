@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::CardDb;
 use crate::config::Config;
-use crate::level::{Building, LevelPack};
-use crate::mapsnap::{hex, shell_hash, snapshot_hash};
+use crate::level::LevelPack;
+use crate::mapsnap::{hex, level_snapshot_hash, shell_hash, snapshot_hash};
 use crate::match_::{Action, ActionError, BuildingChunk, LoggedAction, Match, MatchSetup, Phase, ShellLimits, Target, WaveAttempt};
 
 /// Version of the record layout (`RunRecord::format`). Unknown fields are
@@ -206,12 +206,6 @@ pub struct RunRecord {
     pub end: RunEnd,
 }
 
-/// The snapshot hash of a whole level's buildings (see `mapsnap`).
-fn whole_level_hash(buildings: &[Building]) -> u64 {
-    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: buildings.to_vec(), water: Vec::new(), bridges: Vec::new() };
-    snapshot_hash(std::slice::from_ref(&c)).expect("one chunk")
-}
-
 fn outcome_of(m: &Match) -> (u32, Vec<WaveOutcome>) {
     let waves: Vec<WaveOutcome> =
         m.results().iter().map(|r| WaveOutcome { wave: r.wave, won: r.won, start_civilians: r.start_civilians, end_civilians: r.end_civilians, saved: r.saved() }).collect();
@@ -254,8 +248,12 @@ impl RunRecord {
     /// `Match::state_hash` (~24 ms at wave-8 size).
     pub fn from_match(m: &Match) -> RunRecord {
         let map = if m.is_whole_level() {
-            let buildings = m.chunks().next().map_or(&[][..], |c| &c.buildings[..]);
-            MapRef { source: MapSource::Level, snapshot_hash: whole_level_hash(buildings), blocks: Vec::new(), shell: m.shell().clone() }
+            // The match holds the whole level as one chunk: its buildings, water and bridges.
+            let mut level = m.shell().clone();
+            if let Some(c) = m.chunks().next() {
+                (level.buildings, level.water, level.bridges) = (c.buildings.clone(), c.water.clone(), c.bridges.clone());
+            }
+            MapRef { source: MapSource::Level, snapshot_hash: level_snapshot_hash(&level), blocks: Vec::new(), shell: m.shell().clone() }
         } else {
             let chunks: Vec<BuildingChunk> = m.chunks().cloned().collect();
             let snapshot_hash = snapshot_hash(&chunks).expect("a match holds each block once");
@@ -660,7 +658,7 @@ fn build_match(record: &RunRecord, map: ReplayMap, cfg: Config, cards: CardDb) -
             if !shells_equal(level, &record.map.shell) || !record.map.blocks.is_empty() {
                 return Err(VerifyError::MapShell);
             }
-            let h = whole_level_hash(&level.buildings);
+            let h = level_snapshot_hash(level);
             if h != record.map.snapshot_hash {
                 return Err(mh(h));
             }

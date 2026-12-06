@@ -167,3 +167,20 @@ fn water_enters_the_map_snapshot_hash_only_when_present() {
     let dry_level = LevelPack { water: Vec::new(), bridges: Vec::new(), ..l.clone() };
     assert_ne!(mapsnap::level_snapshot_hash(&l), mapsnap::level_snapshot_hash(&dry_level));
 }
+
+#[test]
+fn a_level_record_hashes_its_water_and_bridges() {
+    use sim_core::record::{replay, ReplayMap, RunRecord, VerifyError};
+    let cfg = common::cfg();
+    let l = river_city(true);
+    let m = Match::new(&l, cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();
+    let rec = RunRecord::from_match(&m);
+    assert_eq!(rec.map.snapshot_hash, mapsnap::level_snapshot_hash(&l));
+    // The same level without its river, or with it moved, fails on the map.
+    let dry = LevelPack { water: Vec::new(), bridges: Vec::new(), ..l.clone() };
+    let mut moved = l.clone();
+    moved.water = vec![vec![rect(82.0, -10.0, 98.0, 274.0)]];
+    for other in [&dry, &moved] {
+        assert!(matches!(replay(&rec, ReplayMap::Level(other)), Err(VerifyError::MapHash { .. })));
+    }
+}

@@ -15,7 +15,11 @@
 // block keeps its own part instead: every water ring and bridge line touching
 // the block's query box is clipped to that box, in lat/lon. A way touching
 // the box is in that block's query whatever the batch, so the clipped parts
-// don't depend on the batching either.
+// don't depend on the batching either. A block lying wholly inside a water
+// area touches none of its ways, so the query also asks for the water areas
+// containing each block's centre (Overpass `is_in`); clipped, such an area is
+// the whole block. An area found that way for one block and not touching
+// another clips to nothing there, so the batching still does not matter.
 
 import { blockAt, blockLatLonBounds, type BlockId } from "./blocks";
 import { clipConvex, floorsOf, kindOf, overpassQuery, type BuildingKind, type FetchFn, type LatLonPt, type OsmWay, type Pt } from "./osm";
@@ -62,15 +66,25 @@ export interface OverpassOptions {
   timeoutMs?: number;
 }
 
+const WATER_FILTERS = ['["natural"="water"]', '["waterway"="riverbank"]'];
+
 /// The Overpass QL query for the buildings, water areas and road bridges of
-/// these blocks (a union of boxes).
+/// these blocks (a union of boxes), plus the water areas containing each
+/// block's centre: a block lying wholly inside a lake or wide river touches
+/// none of its ways, so the box alone would load it dry.
 export function blocksQuery(ids: BlockId[]): string {
-  const parts = ids.map((id) => {
+  const centres = ids.map((id, i) => {
+    const b = blockLatLonBounds(id);
+    return `is_in(${(b.south + b.north) / 2},${(b.west + b.east) / 2})->.a${i};`;
+  });
+  const parts = ids.map((id, i) => {
     const b = queryBox(id);
     const box = `(${b.south},${b.west},${b.north},${b.east});`;
-    return ['way["building"]', 'way["natural"="water"]', 'rel["natural"="water"]', 'way["waterway"="riverbank"]', 'rel["waterway"="riverbank"]', 'way["highway"]["bridge"]'].map((f) => f + box).join("");
+    const inBox = ['way["building"]', ...WATER_FILTERS.flatMap((f) => [`way${f}`, `rel${f}`]), 'way["highway"]["bridge"]'].map((f) => f + box);
+    const around = WATER_FILTERS.flatMap((f) => [`way(pivot.a${i})${f};`, `rel(pivot.a${i})${f};`]);
+    return [...inBox, ...around].join("");
   });
-  return `[out:json][timeout:80];(${parts.join("")});out tags geom;`;
+  return `[out:json][timeout:80];${centres.join("")}(${parts.join("")});out tags geom;`;
 }
 
 export function isWater(tags: Record<string, string> = {}): boolean {

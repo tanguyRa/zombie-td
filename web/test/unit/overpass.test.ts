@@ -236,6 +236,26 @@ describe("water and bridges", () => {
     expect(parseBboxes(q)).toHaveLength(1);
   });
 
+  it("also asks for the water areas containing each block's centre", () => {
+    // A block lying wholly inside a lake or wide river touches none of its
+    // ways, so a box query alone would load it dry.
+    const q = blocksQuery([home]);
+    expect(q).toContain(`is_in(${midLat},${midLon})->.a0;`);
+    for (const f of ['way(pivot.a0)["natural"="water"]', 'rel(pivot.a0)["natural"="water"]', 'way(pivot.a0)["waterway"="riverbank"]', 'rel(pivot.a0)["waterway"="riverbank"]']) expect(q).toContain(f);
+  });
+
+  it("fills a block lying wholly inside a lake with water", () => {
+    const lake = way(12, { natural: "water" }, [[b.south - dLat, b.west - dLat], [b.south - dLat, b.east + dLat], [b.north + dLat, b.east + dLat], [b.north + dLat, b.west - dLat]]);
+    const got = waterOfBlocks([lake], [home]).get(home)!;
+    expect(got.water).toHaveLength(1);
+    expect(got.water[0]).toHaveLength(1);
+    const r = got.water[0][0];
+    flatInBox(r);
+    const lats = r.filter((_, i) => i % 2 === 0);
+    const lons = r.filter((_, i) => i % 2 === 1);
+    expect([Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)].map((v) => +v.toFixed(5))).toEqual([b.south, b.north, b.west, b.east].map((v) => +v.toFixed(5)));
+  });
+
   it("stitches a multipolygon's member ways into rings, in any direction", () => {
     const [a, c, d, e] = [pt(0, 0), pt(0, 1), pt(1, 1), pt(1, 0)];
     const rings = stitchRings([[a, c], [e, d], [d, c], [a, e]]);
