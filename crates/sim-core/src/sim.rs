@@ -1968,8 +1968,10 @@ impl Sim {
     /// none found: it looks again a second later, `cooldown`). Full, or with
     /// people on board and no civilians to drive to, it drives down the
     /// shelter field; on an open door of a safe zone with room, as many as
-    /// fit go in. It keeps to the cells people walk (`step_flee`), one cell
-    /// centre at a time.
+    /// fit go in, and in a fenced safe zone (`safe_area`) everyone gets out
+    /// there as a civilian. Civilians standing in a fenced safe zone are
+    /// never picked up nor driven to. It keeps to the cells people walk
+    /// (`step_flee`), one cell centre at a time.
     fn drive_bus(&mut self, t: usize) {
         let tw = &mut self.towers[t];
         if tw.hp <= 0.0 {
@@ -1984,7 +1986,7 @@ impl Sim {
             if self.towers[t].crew == seats {
                 break;
             }
-            if self.state[i] == CIVILIAN && (self.x[i] - x) * (self.x[i] - x) + (self.y[i] - y) * (self.y[i] - y) <= reach * reach {
+            if self.state[i] == CIVILIAN && (self.x[i] - x) * (self.x[i] - x) + (self.y[i] - y) * (self.y[i] - y) <= reach * reach && !self.in_safe_area(self.grid.cell_of(self.x[i], self.y[i])) {
                 (self.state[i], self.timer[i], self.vx[i], self.vy[i]) = (SHELTERED, t as u16, 0.0, 0.0);
                 self.towers[t].crew += 1;
             }
@@ -2004,7 +2006,9 @@ impl Sim {
             Some(p)
         } else if crew > 0 && !self.shelter.is_empty() {
             if self.shelter[c] == 0 {
-                if let Some(s) = self.towers.iter().position(|s| s.has_room() && s.doors.binary_search(&(c as u32)).is_ok()) {
+                if self.in_safe_area(c) {
+                    self.let_out(t);
+                } else if let Some(s) = self.towers.iter().position(|s| s.has_room() && s.doors.binary_search(&(c as u32)).is_ok()) {
                     for i in 0..self.n {
                         if !self.towers[s].has_room() {
                             break;
@@ -2039,11 +2043,11 @@ impl Sim {
     }
 
     /// Cell centres from cell `from` (excluded, unless it is the end) to
-    /// the nearest cell holding a civilian, by breadth-first search over the
-    /// steps people take (`step_flee`, directions in order). Empty: no
-    /// civilian can be reached.
+    /// the nearest cell holding a civilian outside a fenced safe zone, by
+    /// breadth-first search over the steps people take (`step_flee`,
+    /// directions in order). Empty: no civilian can be reached.
     fn path_to_civilians(&self, from: usize) -> Vec<[f32; 2]> {
-        let mut civilians: Vec<u32> = (0..self.n).filter(|&i| self.state[i] == CIVILIAN).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).collect();
+        let mut civilians: Vec<u32> = (0..self.n).filter(|&i| self.state[i] == CIVILIAN).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).filter(|&c| !self.in_safe_area(c as usize)).collect();
         civilians.sort_unstable();
         let off = field::offsets(self.grid.w);
         // Each reached cell's previous cell + 1 (0: not reached yet).

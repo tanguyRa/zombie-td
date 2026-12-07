@@ -3961,6 +3961,13 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   forgotten whenever they change. A civilian inside stands still (0, no
   way down) and stays a normal civilian: once the area ends, it flees as
   usual. They get in through gates only (fences block civilians).
+- **An evac bus unloads in it**: a loaded bus drives down the same shelter
+  field, so it may reach a fenced safe zone rather than a safe house's
+  door; there everyone on board gets out where it stands, as civilians
+  standing in the area (`Sim::let_out`), and it carries on. It never picks
+  up, nor drives to, a civilian standing in a live fenced safe zone, which
+  would ferry them out again. Before this a bus stopped there with its
+  passengers until the wave ended (issue #41).
 - **On the map**: a translucent green wash over the areas' cells (a
   `BitmapLayer`, "safe-areas", one pixel per cell like the water),
   `WasmMatch::safe_area_cells` sent with the placements.

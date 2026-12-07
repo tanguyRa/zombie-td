@@ -4100,3 +4100,52 @@ fn a_pocket_closed_by_the_levels_own_fences_is_a_safe_zone_from_the_first_prep()
     assert_eq!(m.phase(), Phase::Prep);
     assert!(safe_at(&m, p), "enclosed by the level's fences, before any action or step");
 }
+
+#[test]
+fn an_evac_bus_lets_its_passengers_out_in_a_fenced_safe_zone_and_leaves_them_there() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 60_000;
+    let deck = ids(&[("evac_bus", 6), ("light_fence", 7), ("checkpoint", 7)]);
+    let mut m = match_with(cfg, deck, 55);
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    while !["evac_bus", "light_fence", "checkpoint"].iter().all(|c| m.hand_ids().contains(c)) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    let p = open_near_centre(&m);
+    let cells = fence_square(&mut m, p, 10.0);
+    gate_in(&mut m, &cells);
+    let start = open_between(&m, p, 25.0, 40.0);
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "evac_bus"), target: Target::Point(start) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    m.debug_sim_mut().towers[k].capacity = 3;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    let mut ticks = 0;
+    while on_board(&m, k) < 3 {
+        m.step();
+        ticks += 1;
+        assert!(ticks < 20 * 60, "fills up");
+    }
+    let riders = sheltered_in(&m, k);
+    let mut ticks = 0;
+    while m.sim().towers[k].crew > 0 {
+        m.step();
+        ticks += 1;
+        assert!(ticks < 20 * 120, "lets them out in the safe zone");
+        assert_counts(&m);
+    }
+    let s = m.sim();
+    for &i in &riders {
+        assert_eq!(s.state[i], sim_core::sim::CIVILIAN, "out of the bus");
+        assert!(s.in_safe_area(s.grid.cell_of(s.x[i], s.y[i])), "inside the fence");
+    }
+    // It carries on, but never takes anyone standing in the safe zone.
+    for _ in 0..20 * 30 {
+        let s = m.sim();
+        let safe: Vec<usize> = (0..s.n).filter(|&i| s.state[i] == sim_core::sim::CIVILIAN && s.in_safe_area(s.grid.cell_of(s.x[i], s.y[i]))).collect();
+        m.step();
+        assert!(safe.iter().all(|&i| !sheltered_in(&m, k).contains(&i)), "picked up someone already safe");
+        assert_counts(&m);
+    }
+    assert_eq!(m.phase(), Phase::Running);
+}
