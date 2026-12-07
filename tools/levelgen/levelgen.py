@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Generate a Zombie TD level pack from OpenStreetMap buildings, water, bridges and barriers.
+"""Generate a Zombie TD level pack from OpenStreetMap buildings, water, bridges, barriers and gates.
 
     python3 tools/levelgen/levelgen.py --name paris-marais --lat 48.8580 --lon 2.3580
+    python3 tools/levelgen/levelgen.py --merge levels/paris-marais.json
 
 Queries the Overpass API once (building ways, water areas and road bridges
 around the centre, at the largest radius that could be needed), then grows the
 radius locally in 50 m steps until the building count is inside the target
 range. Water areas are cut to the chosen disc; bridges and barrier lines
-(walls, fences, hedges, tree rows) touching it are kept whole, with the same
-tags as the browser's block loader
+(walls, fences, hedges, tree rows) touching it are kept whole, and gates
+inside it, with the same tags as the browser's block loader
 (web/src/map/overpass.ts). Writes
 levels/<name>.json.
+
+--merge queries only the barriers and gates of an existing pack's disc and
+replaces its `barriers` and `gates`, leaving every other field as it was.
 
 Only this tool touches the network. Tests and the web app read the committed
 JSON.
@@ -27,7 +31,8 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
 from shapely.validation import make_valid
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# The browser's servers (web/src/map/osm.ts), tried in turn.
+OVERPASS_URLS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
 USER_AGENT = "zombie-td-levelgen/0.1 (proof-of-concept level generator; one query per run)"
 
 RESIDENTIAL = {
@@ -46,6 +51,11 @@ BARRIERS = {
     "fence": ["fence", "railing", "wire_fence", "chain", "handrail"],
     "hedge": ["hedge"],
 }
+GATES = ["gate", "lift_gate", "swing_gate", "sliding_gate", "kissing_gate"]
+
+OBSTACLE_FILTERS = ['way["barrier"~"^(' + "|".join(b for bs in BARRIERS.values() for b in bs) + ')$"]', 'way["man_made"="wall"]',
+                    'way["natural"="tree_row"]', 'node["barrier"~"^(' + "|".join(GATES) + ')$"]']
+ALL_FILTERS = ['way["building"]', 'nwr["natural"="water"]', 'nwr["waterway"="riverbank"]', 'way["highway"]["bridge"]', *OBSTACLE_FILTERS]
 
 MIN_AREA_M2 = 15.0
 RADIUS_STEP_M = 50.0
@@ -81,18 +91,17 @@ def kind_of(tags):
     return "other"
 
 
-def query(lat, lon, radius):
+def query(lat, lon, radius, filters=ALL_FILTERS):
     around = f"(around:{radius:.0f},{lat},{lon});"
-    filters = ['way["building"]', 'nwr["natural"="water"]', 'nwr["waterway"="riverbank"]', 'way["highway"]["bridge"]',
-               'way["barrier"~"^(' + "|".join(b for bs in BARRIERS.values() for b in bs) + ')$"]', 'way["man_made"="wall"]', 'way["natural"="tree_row"]']
     q = "[out:json][timeout:120];(" + "".join(f + around for f in filters) + ");out tags geom;"
     for attempt in range(4):
-        r = requests.post(OVERPASS_URL, data={"data": q}, headers={"User-Agent": USER_AGENT}, timeout=180)
+        url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
+        r = requests.post(url, data={"data": q}, headers={"User-Agent": USER_AGENT}, timeout=180)
         if r.status_code == 200:
             return r.json()["elements"]
-        if r.status_code in (429, 504):
+        if r.status_code in (429, 502, 504):
             wait = 30 * (attempt + 1)
-            print(f"overpass busy ({r.status_code}), waiting {wait}s", file=sys.stderr)
+            print(f"{url} busy ({r.status_code}), waiting {wait}s", file=sys.stderr)
             time.sleep(wait)
             continue
         r.raise_for_status()
@@ -127,6 +136,39 @@ def barriers_within(elements, lat0, lon0, radius):
             if line.intersects(circle):
                 out.append({"kind": kind, "line": rnd(line.coords)})
     return out
+
+
+def gates_within(elements, lat0, lon0, radius):
+    """Gate nodes inside the disc, in OSM id order."""
+    out = []
+    for el in sorted(elements, key=lambda e: e["id"]):
+        if el.get("type") == "node" and el.get("tags", {}).get("barrier") in GATES:
+            x, y = project(el["lat"], el["lon"], lat0, lon0)
+            if x * x + y * y <= radius * radius:
+                out += rnd([(x, y)])
+    return out
+
+
+def obstacles(pack, elements):
+    """`pack` with its barriers and gates from `elements` (omitted when empty, like sim-core does)."""
+    lat, lon, radius = pack["center_lat"], pack["center_lon"], pack["radius_m"]
+    out = {k: v for k, v in pack.items() if k not in ("barriers", "gates")}
+    barriers, gates = barriers_within(elements, lat, lon, radius), gates_within(elements, lat, lon, radius)
+    if barriers:
+        out["barriers"] = barriers
+    if gates:
+        out["gates"] = gates
+    return out
+
+
+def merge(path):
+    with open(path) as f:
+        pack = json.load(f)
+    elements = query(pack["center_lat"], pack["center_lon"], pack["radius_m"], OBSTACLE_FILTERS)
+    pack = obstacles(pack, elements)
+    with open(path, "w") as f:
+        json.dump(pack, f, separators=(",", ":"))
+    print(f"merged into {path}: {len(pack.get('barriers', []))} barriers, {len(pack.get('gates', []))} gates", file=sys.stderr)
 
 
 def rnd(coords):
@@ -202,15 +244,20 @@ def buildings_within(elements, lat0, lon0, radius):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--name", required=True)
-    ap.add_argument("--lat", type=float, required=True)
-    ap.add_argument("--lon", type=float, required=True)
+    ap.add_argument("--merge", metavar="PACK", help="replace only the barriers and gates of an existing level pack")
+    ap.add_argument("--name")
+    ap.add_argument("--lat", type=float)
+    ap.add_argument("--lon", type=float)
     ap.add_argument("--min-buildings", type=int, default=600)
     ap.add_argument("--max-buildings", type=int, default=1200)
     ap.add_argument("--start-radius", type=float, default=100.0)
     ap.add_argument("--query-radius", type=float, default=700.0, help="radius of the single Overpass query")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    if a.merge:
+        return merge(a.merge)
+    if a.name is None or a.lat is None or a.lon is None:
+        ap.error("--name, --lat and --lon are required without --merge")
 
     elements = query(a.lat, a.lon, a.query_radius)
     print(f"overpass returned {len(elements)} ways within {a.query_radius:.0f} m", file=sys.stderr)
@@ -231,7 +278,6 @@ def main():
                          "adjust --query-radius or the range")
     radius, buildings = best
     water, bridges = water_within(elements, a.lat, a.lon, radius)
-    barriers = barriers_within(elements, a.lat, a.lon, radius)
     pack = {
         "name": a.name,
         "center_lat": a.lat,
@@ -246,12 +292,11 @@ def main():
         pack["water"] = water
     if bridges:
         pack["bridges"] = bridges
-    if barriers:
-        pack["barriers"] = barriers
+    pack = obstacles(pack, elements)
     out = a.out or f"levels/{a.name}.json"
     with open(out, "w") as f:
         json.dump(pack, f, separators=(",", ":"))
-    print(f"wrote {out}: {len(buildings)} buildings, {len(water)} water areas, {len(bridges)} bridges, {len(barriers)} barriers, radius {radius:.0f} m", file=sys.stderr)
+    print(f"wrote {out}: {len(buildings)} buildings, {len(water)} water areas, {len(bridges)} bridges, {len(pack.get('barriers', []))} barriers, {len(pack.get('gates', []))} gates, radius {radius:.0f} m", file=sys.stderr)
 
 
 if __name__ == "__main__":

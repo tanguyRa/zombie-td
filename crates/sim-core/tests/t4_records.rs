@@ -54,6 +54,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (23, "ba0b10722caf18fb", "163572520099a56e", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (24, "ba0b10722caf18fb", "cb6425e4cff8d40f", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (25, "ba0b10722caf18fb", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "e9b1fbac85820411"),
+    (26, "c708883a8cf12683", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -74,7 +75,8 @@ fn marais() -> &'static LevelPack {
     L.get_or_init(|| common::level("paris-marais"))
 }
 
-/// The scripted 8-wave Marais match (seed 8, starter deck):
+/// The scripted 8-wave Marais match (seed 12, starter deck; seed 8 until
+/// the Marais had OSM walls, #44, when it no longer damaged a fence):
 /// - wave 1: 30 idle prep ticks, plays, then a restart; an attempt with no
 ///   defence (lost); a retry; an attempt with plays abandoned by a retry
 ///   200 ticks into the wave; then the real attempt;
@@ -91,7 +93,7 @@ fn marais() -> &'static LevelPack {
 ///   and fences elsewhere: this script would replay the lost attempt.
 fn scripted_match() -> Match {
     let cfg = common::cfg();
-    let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(8, &cfg)).unwrap();
+    let mut m = Match::new(marais(), cfg.clone(), MatchSetup::new(12, &cfg)).unwrap();
     let mut arc = 0;
     steps(&mut m, 30);
     play_prep(&mut m, &mut arc, false);
@@ -387,22 +389,28 @@ fn tamper_changed_action() {
 
 /// A tactical play 3 ticks late: its wave diverges. The whole record (the
 /// replay stops at the divergence): since buildings have HP the prefix's
-/// waves end before a tactical play. The last such play: moving the first
-/// one (wave 2 since heavies) makes that wave outlast its recorded end, so
-/// the replay refuses its `next_wave` instead of finding a divergence.
+/// waves end before a tactical play. The latest play whose wave the late
+/// play doesn't stretch: a later one can make its wave outlast its
+/// recorded end, so the replay refuses its `next_wave` instead (rejected
+/// too; the last play did so once the Marais had OSM walls, #44, as the
+/// first did since heavies).
 #[test]
 fn tamper_changed_tick() {
     let r0 = scripted();
-    let i = (0..r0.actions.len() - 1)
-        .rfind(|&i| {
-            let a = &r0.actions[i];
-            matches!(a.action, Action::PlayCard { target: Target::Point(_), .. }) && r0.actions[i + 1].tick > a.tick + 3 && r0.attempts[attempt_at(r0, a.tick)].end_tick > a.tick + 10
-        })
-        .expect("a tactical play");
-    let mut r = r0.clone();
-    r.actions[i].tick += 3;
-    let k = attempt_at(r0, r0.actions[i].tick);
-    assert_diverged(rejected(&r, level_map()), k, r0.attempts[k].wave);
+    let late = (0..r0.actions.len() - 1).rev().filter(|&i| {
+        let a = &r0.actions[i];
+        matches!(a.action, Action::PlayCard { target: Target::Point(_), .. }) && r0.actions[i + 1].tick > a.tick + 3 && r0.attempts[attempt_at(r0, a.tick)].end_tick > a.tick + 10
+    });
+    for i in late {
+        let mut r = r0.clone();
+        r.actions[i].tick += 3;
+        let k = attempt_at(r0, r0.actions[i].tick);
+        match rejected(&r, level_map()) {
+            VerifyError::IllegalAction { action, reason: ActionError::WrongPhase { .. }, .. } if action == "next_wave" => continue,
+            e => return assert_diverged(e, k, r0.attempts[k].wave),
+        }
+    }
+    panic!("no tactical play whose late version diverges");
 }
 
 #[test]
@@ -647,7 +655,7 @@ struct ChunksMeta {
 fn chunks_fixture() -> (LevelPack, Vec<u64>, Vec<BuildingChunk>) {
     let meta: ChunksMeta = serde_json::from_str(&std::fs::read_to_string(fixture_path("map_chunks.meta.json")).unwrap()).unwrap();
     let chunks: Vec<BuildingChunk> = serde_json::from_str(&std::fs::read_to_string(fixture_path("map_chunks.json")).unwrap()).unwrap();
-    let shell = LevelPack { name: "map-chunks-fixture".into(), center_lat: meta.center_lat, center_lon: meta.center_lon, radius_m: Some(meta.level_radius_m), buildings: Vec::new(), fences: Vec::new(), bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new() };
+    let shell = LevelPack { name: "map-chunks-fixture".into(), center_lat: meta.center_lat, center_lon: meta.center_lon, radius_m: Some(meta.level_radius_m), buildings: Vec::new(), fences: Vec::new(), bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
     (shell, meta.initial_block_ids, chunks)
 }
 

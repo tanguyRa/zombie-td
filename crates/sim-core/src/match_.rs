@@ -881,6 +881,7 @@ impl Match {
         shell.water = Vec::new();
         shell.bridges = Vec::new();
         shell.barriers = Vec::new();
+        shell.gates = Vec::new();
         let all = BuildingChunk {
             block_id: 0,
             bounds: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
@@ -888,7 +889,7 @@ impl Match {
             water: level.water.clone(),
             bridges: level.bridges.clone(),
             barriers: level.barriers.clone(),
-            gates: Vec::new(),
+            gates: level.gates.clone(),
         };
         let mut m = Match::new_streaming_with_cards(&shell, cfg, cards, setup, vec![all])?;
         m.whole_level = true;
@@ -915,7 +916,7 @@ impl Match {
         }
         ShellLimits::for_config(&cfg).check(shell).map_err(MatchError::BadShell)?;
         let deck_list: Vec<u16> = setup.deck.iter().map(|id| cards.index(id).expect("validated") as u16).collect();
-        if !shell.buildings.is_empty() || !shell.water.is_empty() || !shell.bridges.is_empty() || !shell.barriers.is_empty() {
+        if !shell.buildings.is_empty() || !shell.water.is_empty() || !shell.bridges.is_empty() || !shell.barriers.is_empty() || !shell.gates.is_empty() {
             return Err(MatchError::LevelHasBuildings);
         }
         let (center, level_r) = match (shell.radius_m, shell.bounds) {

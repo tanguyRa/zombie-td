@@ -23,7 +23,7 @@ pub const RECORD_FORMAT: u32 = 1;
 /// fixtures, the golden run record), then regenerate the golden record. A
 /// replay always runs on the version it was recorded with, so a verifier
 /// refuses records of another version.
-pub const SIM_RULES_VERSION: u32 = 25;
+pub const SIM_RULES_VERSION: u32 = 26;
 
 /// A `u64` as 16 lowercase hex digits (hashes: JS numbers can't hold them).
 pub mod hex64 {
@@ -248,10 +248,11 @@ impl RunRecord {
     /// `Match::state_hash` (~24 ms at wave-8 size).
     pub fn from_match(m: &Match) -> RunRecord {
         let map = if m.is_whole_level() {
-            // The match holds the whole level as one chunk: its buildings, water and bridges.
+            // The match holds the whole level as one chunk: its buildings, water, bridges, barriers and gates.
             let mut level = m.shell().clone();
             if let Some(c) = m.chunks().next() {
                 (level.buildings, level.water, level.bridges) = (c.buildings.clone(), c.water.clone(), c.bridges.clone());
+                (level.barriers, level.gates) = (c.barriers.clone(), c.gates.clone());
             }
             MapRef { source: MapSource::Level, snapshot_hash: level_snapshot_hash(&level), blocks: Vec::new(), shell: m.shell().clone() }
         } else {

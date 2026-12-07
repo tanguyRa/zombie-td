@@ -26,8 +26,21 @@ fn relaxed() -> CardDb {
 }
 
 fn match_with(cfg: Config, deck: Vec<String>, seed: u64) -> Match {
+    match_on(&marais(), cfg, deck, seed)
+}
+
+fn match_on(level: &LevelPack, cfg: Config, deck: Vec<String>, seed: u64) -> Match {
     let setup = MatchSetup::new(seed, &cfg).with_deck(deck);
-    Match::new_with_cards(&marais(), cfg, relaxed(), setup).unwrap()
+    Match::new_with_cards(level, cfg, relaxed(), setup).unwrap()
+}
+
+/// The Marais without its OSM walls (#44): the courtyards they close are
+/// fenced safe zones, which the safe-zone tests' fields leave out.
+fn marais_without_walls() -> LevelPack {
+    let mut l = marais();
+    l.barriers.retain(|b| b.kind != sim_core::level::BarrierKind::Wall);
+    l.gates.clear();
+    l
 }
 
 /// A match whose deck is 20 copies of `card`.
@@ -983,11 +996,14 @@ fn gates_can_only_be_placed_on_fences() {
     assert_ne!(m.sim().grid.kind[m.sim().grid.cell_of(off[0], off[1])], FENCE, "the test point is off the fence");
     let (a, b) = (on_fence(&m, &line, 0.25), on_fence(&m, &line, 0.75));
     let refused = |m: &mut Match, t: Target| m.apply(Action::PlayCard { hand_index: k, target: t }).unwrap_err();
+    // The Marais's OSM walls hold gates of their own (#44).
+    let gates = |m: &Match| m.sim().grid.kind.iter().filter(|&&k| k == GATE).count();
+    let osm_gates = gates(&m);
     assert_eq!(refused(&mut m, Target::Point(a)), ActionError::WrongTarget { card: "checkpoint".into(), expected: TargetKind::Points });
     assert!(matches!(refused(&mut m, Target::Points(vec![a, off])), ActionError::Placement { reason } if reason.contains("fence")));
     assert!(matches!(refused(&mut m, Target::Points(vec![a, b, a])), ActionError::Placement { reason } if reason.contains("at most 2")));
     assert!(matches!(refused(&mut m, Target::Points(vec![])), ActionError::Placement { .. }));
-    assert!(m.sim().grid.kind.iter().all(|&k| k != GATE), "a refused play places nothing");
+    assert_eq!(gates(&m), osm_gates, "a refused play places nothing");
     let supply = m.supply();
     m.apply(Action::PlayCard { hand_index: k, target: Target::Points(vec![a, b]) }).unwrap();
     assert_eq!(m.supply(), supply - 1);
@@ -1182,6 +1198,9 @@ fn a_bitten_paratrooper_turns_into_a_zombie_and_is_never_a_civilian() {
     let mut cfg = frozen_cfg();
     cfg.bite_radius_m = 0.8;
     cfg.zombie_hp = 10_000; // survives the soldier's shots
+    // Civilians stand still: since the Marais has OSM walls (#44) some
+    // walked past the zombie and were bitten.
+    (cfg.civilian_wander_speed, cfg.civilian_flee_speed) = (0.0, 0.0);
     let delay = cfg.infection_delay_ticks as usize;
     let mut m = match_with(cfg, vec!["paratrooper".into(); 20], 33);
     let [cx, cy] = m.center();
@@ -1678,7 +1697,7 @@ fn scripted_match_with_the_starter_deck() {
     // mid-wave, until the match ends or a wave is lost twice in a row.
     let cfg = common::cfg();
     let mc = cfg.match_.clone();
-    let mut m = starter(1);
+    let mut m = starter(2);
     let mut lost = 0;
     let mut attempts = Vec::new(); // (wave, won)
     let mut prev_end_hand: Option<usize> = None;
@@ -1748,8 +1767,9 @@ fn scripted_match_with_the_starter_deck() {
             _ => break,
         }
     }
-    // Seed 1 with this script: every wave held on the first try (seed 39
-    // lost wave 5 once heavies came in).
+    // Seed 2 with this script: every wave held on the first try (seed 39
+    // lost wave 5 once heavies came in; seed 1 lost wave 7 since the Marais
+    // has OSM walls, #44).
     assert_eq!(attempts, (1..=8).map(|w| (w, true)).collect::<Vec<_>>());
     assert_eq!(m.phase(), Phase::MatchWon);
     assert_eq!(m.results().len(), 8);
@@ -1761,8 +1781,9 @@ fn scripted_match_with_the_starter_deck() {
     // building's size band, then [5, 5, 5, 3, 4, 4, 3, 3] until runners
     // (zombie types) from wave 3, then [5, 5, 5, 3, 5, 3, 4, 3] until
     // buildings had HP and could be overrun, then [5, 5, 5, 3, 4, 3, 3, 3]
-    // on seed 39 until heavies from wave 5.
-    assert_eq!(played, vec![5, 4, 5, 4, 4, 5, 5, 4], "cards played per wave");
+    // on seed 39 until heavies from wave 5, then [5, 4, 5, 4, 4, 5, 5, 4]
+    // on seed 1 until the Marais had OSM walls.
+    assert_eq!(played, vec![5, 4, 5, 3, 4, 4, 5, 3], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }
@@ -2603,7 +2624,9 @@ fn a_mine_blast_kills_a_soldier_without_counting_it_as_a_civilian() {
     {
         let sim = m.debug_sim_mut();
         let (x, y) = (sim.x[a], sim.y[a]);
-        sim.mines.push(Mine { x, y, trigger_m: 1.5, radius_m: 8.0, damage: 0 });
+        // A 1 m blast: since the Marais has OSM walls (#44), civilians
+        // stood within 8 m of the soldier.
+        sim.mines.push(Mine { x, y, trigger_m: 1.5, radius_m: 1.0, damage: 0 });
         (sim.x[z], sim.y[z]) = (x + 0.5, y);
     }
     m.step();
@@ -3226,14 +3249,15 @@ fn a_safe_zone_takes_in_civilians_by_band_and_has_hp_by_band() {
 }
 
 /// Every civilian awake, zombies frozen (biting only with `bite`), and safe
-/// houses on the first `n` free buildings (towers `0..n`).
+/// houses on the first `n` free buildings (towers `0..n`), on the Marais
+/// without its walls.
 fn sheltering(n: usize, bite: bool, seed: u64) -> Match {
     let mut cfg = frozen_cfg();
     cfg.wake_radius_m = 10_000.0;
     if bite {
         cfg.bite_radius_m = common::cfg().bite_radius_m;
     }
-    let mut m = match_with(cfg, ids(&[("safe_house", 20)]), seed);
+    let mut m = match_on(&marais_without_walls(), cfg, ids(&[("safe_house", 20)]), seed);
     m.debug_edit_cards(DebugCardEdit::Supply(100));
     for b in free_buildings(&m, n) {
         m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
@@ -3961,9 +3985,10 @@ fn a_river_patrol_is_played_on_water_and_guards_it() {
 
 // ------------------------------------------------------- fenced safe zones
 
-/// A match in wave 1's prep with a light fence and a checkpoint in hand.
+/// A match in wave 1's prep with a light fence and a checkpoint in hand,
+/// on the Marais without its walls.
 fn fence_and_gate_hand(cfg: Config, seed: u64) -> Match {
-    let mut m = match_with(cfg, ids(&[("light_fence", 10), ("checkpoint", 10)]), seed);
+    let mut m = match_on(&marais_without_walls(), cfg, ids(&[("light_fence", 10), ("checkpoint", 10)]), seed);
     m.debug_edit_cards(DebugCardEdit::Supply(100));
     while !(m.hand_ids().contains(&"light_fence") && m.hand_ids().contains(&"checkpoint")) {
         m.apply(Action::Mulligan).unwrap();

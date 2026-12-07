@@ -1,6 +1,6 @@
 //! M1: population and wall safety on the real levels.
 mod common;
-use sim_core::grid::WALK;
+use sim_core::grid::{GATE, WALK};
 use sim_core::sim::DEAD;
 use sim_core::Sim;
 
@@ -12,7 +12,8 @@ fn assert_all_walkable(sim: &Sim, when: &str) {
         let (x, y) = (sim.x[i], sim.y[i]);
         assert!(x >= 0.0 && y >= 0.0, "{when}: agent {i} at negative position");
         let c = sim.grid.cell_of(x, y);
-        assert_eq!(sim.grid.kind[c], WALK, "{when}: agent {i} on a non-walkable cell at ({x}, {y})");
+        // Civilians pass gates (on the Marais's OSM walls since #44).
+        assert!(matches!(sim.grid.kind[c], WALK | GATE), "{when}: agent {i} on a non-walkable cell (kind {}) at ({x}, {y})", sim.grid.kind[c]);
     }
 }
 

@@ -248,3 +248,58 @@ fn a_chunk_with_a_non_finite_barrier_or_gate_is_refused() {
     bad.gates = vec![[f32::INFINITY, 2000.0]];
     assert!(m.add_buildings(bad).is_err());
 }
+
+/// Issue #44: a level pack's walls and gates are laid by `Grid::from_level`
+/// (building > water > wall > slow ground) and by a whole-level match.
+#[test]
+fn a_level_pack_lays_its_walls_and_gates_too() {
+    let cfg = cfg();
+    let mut lvl = level::open_field(100.0);
+    lvl.buildings = vec![building(1, [40.0, 40.0, 60.0, 60.0])];
+    lvl.barriers = vec![wall(&[[11.0, 51.0], [89.0, 51.0]]), Barrier { kind: BarrierKind::Hedge, line: vec![[21.0, 41.0], [21.0, 61.0]] }];
+    lvl.gates = vec![[31.0, 51.0]];
+    lvl.fences = vec![vec![[71.0, 41.0], [71.0, 61.0]]];
+    let g = Grid::from_level(&lvl, &cfg);
+    let at = |g: &Grid, x: f32, y: f32| (g.kind[cell(g, x, y)], g.fence_hp[cell(g, x, y)], g.slow_ground[cell(g, x, y)]);
+    assert_eq!(at(&g, 15.0, 51.0), (FENCE, cfg.osm_wall_cell_hp, 0));
+    assert_eq!(at(&g, 21.0, 51.0), (FENCE, cfg.osm_wall_cell_hp, 0), "a wall wins over a hedge");
+    assert_eq!(at(&g, 21.0, 45.0).2, sim_core::grid::SLOW_HEDGE);
+    assert_eq!(at(&g, 31.0, 51.0), (GATE, cfg.osm_wall_cell_hp, 0), "a gate on the wall");
+    assert_eq!(at(&g, 51.0, 51.0).0, BUILDING, "buildings win");
+    assert_eq!(at(&g, 71.0, 51.0), (FENCE, cfg.osm_wall_cell_hp, 0), "a wall wins over a level fence");
+    assert_eq!(at(&g, 71.0, 45.0), (FENCE, cfg.fence_cell_hp, 0));
+    // A whole-level match lays them at its reveal, gates included.
+    let mut lvl = shell();
+    lvl.barriers = vec![wall(&[[-31.0, 21.0], [31.0, 21.0]])];
+    lvl.gates = vec![[1.0, 21.0]];
+    let m = Match::new(&lvl, cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();
+    let g = &m.sim().grid;
+    assert_eq!(at(g, -11.0, 21.0).0, FENCE);
+    assert_eq!(at(g, 1.0, 21.0).0, GATE);
+    // And the level's gates are part of its map hash.
+    let gateless = LevelPack { gates: Vec::new(), ..lvl.clone() };
+    assert_ne!(mapsnap::level_snapshot_hash(&lvl), mapsnap::level_snapshot_hash(&gateless));
+    // Its run record carries that hash, so the verifier takes it.
+    assert_eq!(sim_core::record::RunRecord::from_match(&m).map.snapshot_hash, mapsnap::level_snapshot_hash(&lvl));
+}
+
+/// Issue #44: the committed levels carry OSM obstacles, laid in wave 1's
+/// ring. The Marais has walls, gates and slow ground; OSM maps only tree
+/// rows within the suburb's 250 m (DECISIONS.md, "Level data").
+#[test]
+fn the_committed_levels_have_walls_and_slow_ground_in_play() {
+    let cfg = common::cfg();
+    for (name, walled) in [("paris-marais", true), ("suburb", false)] {
+        let lvl = common::level(name);
+        assert_eq!(lvl.barriers.iter().any(|b| b.kind == BarrierKind::Wall), walled, "{name}: walls");
+        assert_eq!(!lvl.gates.is_empty(), walled, "{name}: gates");
+        let m = Match::new(&lvl, cfg.clone(), MatchSetup::new(1, &cfg)).unwrap();
+        let g = &m.sim().grid;
+        let cells = 0..g.kind.len();
+        let walls = cells.clone().filter(|&c| m.is_osm_wall(c) && g.kind[c] == FENCE && g.fence_hp[c] == cfg.osm_wall_cell_hp).count();
+        let gates = cells.clone().filter(|&c| m.is_osm_wall(c) && g.kind[c] == GATE).count();
+        let slow: Vec<usize> = cells.filter(|&c| g.slow_ground[c] != sim_core::grid::SLOW_NONE).collect();
+        assert_eq!(walls > 0 && gates > 0, walled, "{name}: {walls} wall cells, {gates} gate cells in wave 1");
+        assert!(!slow.is_empty() && g.slow_factor(slow[0]) < 1.0, "{name}: no slow ground in wave 1");
+    }
+}

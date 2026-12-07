@@ -1,12 +1,13 @@
 //! `sim-headless match` plays the 8-wave match with the starter deck.
-//! Seed 3 on the Marais clears all 8 waves without a retry (DECISIONS.md,
-//! "Cards (T3)", balance table; seed 1 needs a retry at wave 8 since
-//! buildings have HP, seed 2 one since heavies).
+//! Seed 33 on the Marais clears all 8 waves without a retry (DECISIONS.md,
+//! "Cards (T3)", balance table; seed 3 did until the Marais had OSM walls,
+//! #44, seed 1 needs a retry at wave 8 since buildings have HP, seed 2 one
+//! since heavies).
 use std::process::Command;
 
 #[test]
 fn scripted_starter_deck_match_clears_the_marais() {
-    let out = Command::new(env!("CARGO_BIN_EXE_sim-headless")).args(["match", "--level", "paris-marais", "--seed", "3", "--retries", "3"]).output().expect("run sim-headless");
+    let out = Command::new(env!("CARGO_BIN_EXE_sim-headless")).args(["match", "--level", "paris-marais", "--seed", "33", "--retries", "3"]).output().expect("run sim-headless");
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{s}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(s.contains("starter deck"), "{s}");

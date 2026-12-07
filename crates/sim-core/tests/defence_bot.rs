@@ -36,11 +36,12 @@ fn bot_match(level: &LevelPack, seed: u64, retries: u32, max_wave_ticks: u32) ->
     (m, actions)
 }
 
-/// Seed 1 on the Marais: the bot clears all 8 waves without a retry,
-/// playing cards every wave (DECISIONS.md, "Cards (T3)", balance table).
+/// Seed 17 on the Marais: the bot clears all 8 waves without a retry,
+/// playing cards every wave (DECISIONS.md, "Cards (T3)", balance table;
+/// seed 1 did until the Marais had OSM walls, #44).
 #[test]
-fn bot_clears_the_marais_on_seed_1() {
-    let (m, actions) = bot_match(&marais(), 1, 3, 36_000);
+fn bot_clears_the_marais_on_seed_17() {
+    let (m, actions) = bot_match(&marais(), 17, 3, 36_000);
     assert_eq!(m.phase(), Phase::MatchWon);
     assert!(m.results().iter().all(|r| r.won), "no retry needed");
     assert_eq!(m.results().len(), 8);

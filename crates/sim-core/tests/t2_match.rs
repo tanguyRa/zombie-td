@@ -563,8 +563,11 @@ fn marais_chunks() -> (LevelPack, Vec<BuildingChunk>) {
             chunks.push(BuildingChunk { block_id: ((ty + 10) * 100 + tx + 10) as u64, bounds: [x0, y0, x0 + tile, y0 + tile], buildings: bs, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() });
         }
     }
+    // Buildings only: the chunks don't carry the Marais's OSM barriers.
     let mut shell = l;
     shell.buildings.clear();
+    shell.barriers.clear();
+    shell.gates.clear();
     (shell, chunks)
 }
 
@@ -680,7 +683,7 @@ fn ring_cfg(rings: &[f32]) -> Config {
 }
 
 fn disc_level(radius_m: f32, buildings: Vec<Building>) -> LevelPack {
-    LevelPack { name: "t2-review".into(), center_lat: 0.0, center_lon: 0.0, radius_m: Some(radius_m), buildings, fences: vec![], bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new() }
+    LevelPack { name: "t2-review".into(), center_lat: 0.0, center_lon: 0.0, radius_m: Some(radius_m), buildings, fences: vec![], bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() }
 }
 
 /// Every live agent stands on a walkable cell.
@@ -947,9 +950,11 @@ fn match_hash_ignores_field_budgets_and_eager_jobs() {
     fn odd(tick: u32, _job: usize, b: usize) -> usize {
         if tick % 3 == 0 { 1 } else { b / 7 + 1 }
     }
-    let sites = outbreak_sites(19);
+    // Seed 23: on 19 no fence broke in 400 ticks once the Marais had its
+    // OSM walls (#44).
+    let sites = outbreak_sites(23);
     let run = |mode: u8| {
-        let mut m = weak_fence_match(19);
+        let mut m = weak_fence_match(23);
         match mode {
             1 => m.debug_sim_mut().eager_fields = true,
             2 => m.debug_sim_mut().test_budget = Some(odd),

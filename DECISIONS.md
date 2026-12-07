@@ -42,6 +42,19 @@ Every choice the spec left open, and every simplification, in one place.
   buildings are marked as walls, so nobody spawns where zombies can never
   reach (which would otherwise force every game to time out). Level fences are
   applied after this step, so a fenced compound is not removed.
+- **OSM obstacles merged in (#44).** `levelgen.py --merge <pack>` queries
+  only the barrier lines and gate nodes of the pack's disc (its centre and
+  `radius_m`, the block loader's tags), keeps the lines touching the disc
+  whole and the gates inside it, both in OSM id order, and replaces the
+  pack's `barriers` and `gates` (omitted when empty); every other field is
+  written back as read, so the buildings of the committed levels did not
+  move (the old file is a byte prefix of the new one). Both committed
+  levels were merged from the OSM data of **2026-12-07**: the Marais has
+  152 lines (69 walls, 73 fences, 6 hedges, 4 tree rows) and 71 gates;
+  the suburb (Le Vésinet) has only 6 tree rows within its 250 m, as OSM
+  maps no wall, fence, hedge or gate there, so it gains slow ground but no
+  walls. The tool tries the browser's two Overpass servers in turn and
+  waits on a 502 as on a 429 or 504.
 - **Grid border:** the outermost ring of cells is always a wall, in addition
   to the circle edge. Synthetic levels carry rectangular `bounds` and cells
   outside them are walls.
@@ -3999,8 +4012,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   omitted when empty. The canonical chunk line appends
   `water, bridges, [["kind",[x,y,...]],...], [x,y,...]` only when a
   barrier or a gate is present, so maps without them keep their snapshot
-  hashes (the chunk fixture's hashes did not move). Level packs don't
-  carry barriers yet.
+  hashes (the chunk fixture's hashes did not move). Level packs carry
+  them too (issue #44, "Slow ground").
 - **Walls are fence cells:** at the reveal, a wall's cells (one cell
   thick, `Grid::rasterize_polyline`, which fills diagonal corners) whose
   centre is inside the chunk's `bounds` are marked, and laid when their
@@ -4074,12 +4087,16 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   or a standing OSM wall cell is refused when played ("can't drive across
   a wall, fence, hedge or tree row"); buildings stay as they were. The
   River patrol stays on water.
-- **Level packs:** `LevelPack` gains `barriers` (omitted when empty);
-  `Grid::from_level` lays their slow ground (walls are not laid there: a
-  level pack has no gates, and a whole-level match lays them at the
-  reveal, since `Match::new` hands them to its one chunk). They enter the
-  level's snapshot hash through that chunk, so the committed levels (none
-  have any) keep theirs. `tools/levelgen/levelgen.py` writes them, with the
+- **Level packs:** `LevelPack` gains `barriers` and `gates` (#44; both
+  omitted when empty). `Grid::from_level` lays a wall's open cells as
+  fence cells at `osm_wall_cell_hp` (gate cells under a gate), then the
+  slow ground on the open ground left, then the level's fences, so the
+  order is the reveal's (building > water > wall > slow ground, a wall over
+  a level fence); a whole-level match lays them at its reveal, since
+  `Match::new` hands both to its one chunk. They enter the level's
+  snapshot hash through that chunk, and a whole-level record's hash now
+  takes them too (#43 had left barriers out of it, so such a record
+  failed the verifier). `tools/levelgen/levelgen.py` writes them, with the
   block loader's tags; `sim-headless bench --level` takes a name or a
   level file.
 - **Drawing:** `WasmMatch::slow_lines` sends the fence, hedge and tree-row
@@ -4101,3 +4118,31 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   hash: `SIM_RULES_VERSION` 25 (`GOLDEN_HASHES`: config
   `e4a860ff7588a0b2`; final, cards and map hashes as in 24). No committed
   level has barriers, so no golden game moved.
+- **Committed levels with obstacles (#44):** the Marais's new walls,
+  gates and slow ground (Level data) moved its map snapshot hash and every
+  game on it: `SIM_RULES_VERSION` 26 (`GOLDEN_HASHES`: final
+  `c708883a8cf12683`, map `2d3562129d905a76`; config and cards as in 25).
+  The golden game `wave1-lost-then-retried` still plays as written, so
+  none was retired. Re-recorded: `native_hash.json`, `match_hash.json`
+  (its seed 2026 → 2028: wave 2 was won 40 ticks in, before the 200 ticks
+  it runs), `bot_prep_hash.json` and the golden record, whose script moved
+  from seed 8 to 12 (8 no longer damaged a fence, so it had no repair).
+  Seeds moved where a test needs a whole match to go a given way: the
+  bot's clean sweep from seed 1 to 17 (`defence_bot.rs`), `sim-headless
+  match` from seed 3 to 33 (`match_cli.rs`), the starter-deck script from
+  seed 1 to 2 (it lost wave 7; plays [5, 4, 5, 3, 4, 4, 5, 3] cards per
+  wave), the field-budget hash test's weak fences from 19 to 23, and the
+  browser match scenario (`match.spec.ts`) from seed 14 (no fence
+  damaged, so no repair) to 12 (27,623 ticks, 2 retries, a pull-down and
+  5 repairs under `node e2e/bot-check.mts 12`; with up to 5 tries a wave,
+  seeds 2–15 clear 4 times, 7 on the Marais without obstacles). The
+  safe-house and fenced-safe-zone tests (`t3_cards.rs`) run on the Marais
+  without its walls, whose courtyards are fenced safe zones their fields
+  leave out; the bitten paratrooper's civilians stand still, the mine
+  test's blast is 1 m (civilians had come within 8 m), and the
+  late-tactical tamper test takes the latest play whose wave the late play
+  doesn't stretch. The Marais plays somewhat harder: with no retry the
+  bot clears 2 of seeds 13–36 (4 on the Marais without obstacles). A
+  whole-level record's map hash now takes the level's barriers and gates (it
+  left them out, so a record on a level with barriers failed the verifier),
+  and agents on a gate cell count as on open ground in `m1_level.rs`.

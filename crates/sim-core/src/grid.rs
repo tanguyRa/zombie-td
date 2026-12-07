@@ -176,10 +176,20 @@ impl Grid {
 
         g.remove_enclosed_areas();
 
-        // Slow ground on open ground, under the level's fences (below).
-        for b in &level.barriers {
-            let pts: Vec<[f32; 2]> = b.line.iter().map(|&[x, y]| [x - ox, y - oy]).collect();
-            for c in g.rasterize_polyline(&pts) {
+        // OSM walls (fence cells, gate cells under a gate), then slow
+        // ground, both on open ground, then the level's fences (below).
+        let local = |line: &[[f32; 2]]| -> Vec<[f32; 2]> { line.iter().map(|&[x, y]| [x - ox, y - oy]).collect() };
+        let gates: Vec<usize> = level.gates.iter().flat_map(|p| g.rasterize_polyline(&local(&[*p]))).collect();
+        for b in level.barriers.iter().filter(|b| b.kind == BarrierKind::Wall) {
+            for c in g.rasterize_polyline(&local(&b.line)) {
+                if g.kind[c] == WALK {
+                    g.kind[c] = if gates.contains(&c) { GATE } else { FENCE };
+                    g.fence_hp[c] = cfg.osm_wall_cell_hp;
+                }
+            }
+        }
+        for b in level.barriers.iter().filter(|b| b.kind != BarrierKind::Wall) {
+            for c in g.rasterize_polyline(&local(&b.line)) {
                 if g.kind[c] == WALK {
                     g.lay_slow(c, slow_type(b.kind));
                 }

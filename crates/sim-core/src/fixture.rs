@@ -19,7 +19,9 @@ pub fn compute_fixture_hash(level: &LevelPack) -> u64 {
     sim.state_hash()
 }
 
-pub const MATCH_FIXTURE_SEED: u64 = 2026;
+/// 2028 since the Marais gained its OSM walls (#44): on 2026 wave 2 was
+/// won 40 ticks in, before the 200 ticks the fixture runs.
+pub const MATCH_FIXTURE_SEED: u64 = 2028;
 
 /// Play every playable prep card of the hand, in hand order: armaments on
 /// the first revealed buildings holding no card, fences as horizontal
@@ -64,9 +66,9 @@ pub fn fixture_prep_plays(m: &mut crate::match_::Match) {
 }
 
 /// The match fixture: Paris Marais, default config and cards, starter deck,
-/// seed 2026. Wave 1: every playable prep card (`fixture_prep_plays`), 300
-/// ticks with the first tactical card in hand played at the centre on tick
-/// 20, then the outbreak is cleared (test shortcut); wave 2: a mulligan,
+/// seed `MATCH_FIXTURE_SEED`. Wave 1: every playable prep card
+/// (`fixture_prep_plays`), 300 ticks with the first tactical card in hand
+/// played at the centre on tick 20, then the outbreak is cleared (test shortcut); wave 2: a mulligan,
 /// the prep plays again, 200 ticks. Returns `Match::state_hash` at the end.
 /// Must match native and WASM.
 pub fn compute_match_fixture_hash(level: &LevelPack) -> u64 {

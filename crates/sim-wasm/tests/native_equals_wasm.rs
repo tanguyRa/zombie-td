@@ -337,7 +337,8 @@ fn wasm_towers_carry_people_inside_and_capacity() {
 }
 
 /// `safe_area_cells()` lists the open cells a closed fence loop encloses,
-/// once the match has stepped (prep).
+/// once the match has stepped (prep): the loop adds its cells to those of
+/// the courtyards the Marais's OSM walls close (#44).
 #[wasm_bindgen_test]
 fn wasm_safe_area_cells_are_the_cells_a_fence_loop_encloses() {
     let mut deck = sim_core::cards::CardDb::default_cards().starter_deck_ids();
@@ -347,13 +348,13 @@ fn wasm_safe_area_cells_are_the_cells_a_fence_loop_encloses() {
     let hand: Vec<serde_json::Value> = serde_json::from_str(&m.hand_json()).unwrap();
     let h = hand.iter().position(|c| c["card"] == "light_fence").expect("a light fence in hand");
     m.step(1);
-    assert!(m.safe_area_cells().is_empty());
+    let walled = m.safe_area_cells();
     let c = m.center();
     let (x0, y0, x1, y1) = (c[0] - 10.0, c[1] - 10.0, c[0] + 10.0, c[1] + 10.0);
     let square = format!("[[{x0},{y0}],[{x1},{y0}],[{x1},{y1}],[{x0},{y1}],[{x0},{y0}]]");
     m.apply(&format!(r#"{{"type":"play_card","hand_index":{h},"target":{{"polyline":{square}}}}}"#)).map_err(|e| e.as_string()).unwrap();
     m.step(1);
-    let cells = m.safe_area_cells();
+    let cells: Vec<u32> = m.safe_area_cells().into_iter().filter(|c| !walled.contains(c)).collect();
     assert!(!cells.is_empty());
     let (w, cs) = (m.grid_w(), m.cell_size());
     for c in cells {

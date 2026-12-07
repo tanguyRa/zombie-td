@@ -65,11 +65,15 @@ pub struct LevelPack {
     /// `bridge_half_width_m` of one are never water.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bridges: Vec<Vec<[f32; 2]>>,
-    /// OSM barrier lines (local meters, DECISIONS.md "Slow ground"): fences,
-    /// hedges and tree rows are slow ground; in a match a wall's cells are
-    /// fence cells (a level pack has no gates). Omitted when empty.
+    /// OSM barrier lines (local meters, DECISIONS.md "OSM walls", "Slow
+    /// ground"): a wall's open cells are fence cells, fences, hedges and
+    /// tree rows are slow ground. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub barriers: Vec<Barrier>,
+    /// OSM gates (points, local meters): a wall cell holding one is a gate
+    /// cell. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<[f32; 2]>,
     /// Extra playable bounds for synthetic levels: [min_x, min_y, max_x, max_y].
     #[serde(default)]
     pub bounds: Option<[f32; 4]>,
@@ -180,6 +184,7 @@ pub fn grid_city(n_blocks: u32, block_m: f32, street_m: f32, seed: u64) -> Level
         water: Vec::new(),
         bridges: Vec::new(),
         barriers: Vec::new(),
+        gates: Vec::new(),
     }
 }
 
@@ -196,6 +201,7 @@ pub fn open_field(size_m: f32) -> LevelPack {
         water: Vec::new(),
         bridges: Vec::new(),
         barriers: Vec::new(),
+        gates: Vec::new(),
     }
 }
 
@@ -241,6 +247,7 @@ pub fn walled_compound() -> LevelPack {
         water: Vec::new(),
         bridges: Vec::new(),
         barriers: Vec::new(),
+        gates: Vec::new(),
     }
 }
 
