@@ -1871,12 +1871,13 @@ function renderLayers(pos: F32, col: U8) {
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
     wallCells: fenceData.filter((f) => f.wall).length,
     wallGateCells: gateData.filter((f) => f.wall).length,
+    gateCells: gateData.length,
     slowLines: [1, 2, 3].map((t) => slowLines.filter((l) => l.type === t).length) as [number, number, number],
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, slowLines: [0, 0, 0] };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {

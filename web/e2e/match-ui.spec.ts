@@ -483,7 +483,11 @@ test("a checkpoint puts gates in a fence: one click per gate, refused off a fenc
   const at = (k: number) => [((cells[k] % gridW) + 0.5) * cell, (Math.floor(cells[k] / gridW) + 0.5) * cell] as const;
   const [a, b] = [at(Math.floor(cells.length / 4)), at(Math.floor((3 * cells.length) / 4))];
   await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("fences");
-  expect(await hook(page, (h) => h.drawn.layers)).not.toContain("gates");
+  // The Marais has OSM gates on its walls: every gate cell drawn so far is one.
+  const osmGates = await hook(page, (h) => h.drawn.gateCells);
+  expect(osmGates).toBeGreaterThan(0);
+  expect(osmGates).toBe(await hook(page, (h) => h.drawn.wallGateCells));
+  expect((await hook(page, (h) => h.structures)).some((x) => x.kind.type === "fence" && x.kind.gate)).toBe(false);
 
   const cp = (await hook(page, (h) => h.hand.map((c) => c.card))).indexOf("checkpoint");
   await clickCard(page, cp);
@@ -500,8 +504,11 @@ test("a checkpoint puts gates in a fence: one click per gate, refused off a fenc
   expect(await hook(page, (h) => h.selection)).toBeNull();
   const gate = (await hook(page, (h) => h.structures)).find((x) => x.kind.type === "fence" && x.kind.gate)!;
   expect(gate.card).toBe("checkpoint");
-  // Gates have their own layer, beside the fence's.
-  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["fences", "gates"]));
+  // Gates have their own layer, beside the fence's: the player's two gate
+  // cells (at least) join the OSM ones there, none of them a wall's.
+  await expect.poll(() => hook(page, (h) => h.drawn.gateCells)).toBeGreaterThanOrEqual(osmGates + 2);
+  expect(await hook(page, (h) => h.drawn.wallGateCells)).toBe(osmGates);
+  expect(await hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["fences", "gates"]));
 });
 
 test("targeting ring: the selected card's reach follows the pointer, gone on cancel and on play", async ({ page }) => {
