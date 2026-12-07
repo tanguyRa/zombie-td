@@ -335,3 +335,29 @@ fn wasm_towers_carry_people_inside_and_capacity() {
     assert_eq!(t[0], b as f32);
     assert_eq!((t[7], t[8]), (0.0, (40.0 * band_scale).round()));
 }
+
+/// `safe_area_cells()` lists the open cells a closed fence loop encloses,
+/// once the match has stepped (prep).
+#[wasm_bindgen_test]
+fn wasm_safe_area_cells_are_the_cells_a_fence_loop_encloses() {
+    let mut deck = sim_core::cards::CardDb::default_cards().starter_deck_ids();
+    deck[1] = "light_fence".into();
+    let setup = serde_json::json!({ "seed": 1, "deck": deck }).to_string();
+    let mut m = sim_wasm::WasmMatch::new(LEVEL, &setup).map_err(|e| e.as_string()).unwrap();
+    let hand: Vec<serde_json::Value> = serde_json::from_str(&m.hand_json()).unwrap();
+    let h = hand.iter().position(|c| c["card"] == "light_fence").expect("a light fence in hand");
+    m.step(1);
+    assert!(m.safe_area_cells().is_empty());
+    let c = m.center();
+    let (x0, y0, x1, y1) = (c[0] - 10.0, c[1] - 10.0, c[0] + 10.0, c[1] + 10.0);
+    let square = format!("[[{x0},{y0}],[{x1},{y0}],[{x1},{y1}],[{x0},{y1}],[{x0},{y0}]]");
+    m.apply(&format!(r#"{{"type":"play_card","hand_index":{h},"target":{{"polyline":{square}}}}}"#)).map_err(|e| e.as_string()).unwrap();
+    m.step(1);
+    let cells = m.safe_area_cells();
+    assert!(!cells.is_empty());
+    let (w, cs) = (m.grid_w(), m.cell_size());
+    for c in cells {
+        let (x, y) = (((c % w) as f32 + 0.5) * cs, ((c / w) as f32 + 0.5) * cs);
+        assert!(x > x0 && x < x1 && y > y0 && y < y1, "cell {c} inside the square");
+    }
+}

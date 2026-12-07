@@ -691,6 +691,12 @@ impl WasmMatch {
         }
         out
     }
+    /// Indices of the cells of the fenced safe zones (open ground enclosed
+    /// by fences and gates, no zombie inside).
+    pub fn safe_area_cells(&self) -> Vec<u32> {
+        let s = self.m.sim();
+        (0..s.safe_area.len()).filter(|&c| s.in_safe_area(c)).map(|c| c as u32).collect()
+    }
     /// Spike strip cells as [x, y] pairs (cell centres).
     pub fn spikes(&self) -> Vec<f32> {
         let sim = self.m.sim();

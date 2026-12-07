@@ -496,10 +496,11 @@ pub struct Sim {
 
     pub towers: Vec<Tower>,
     /// Path distance (field units, `Mode::Flee`) to the nearest open door
-    /// of a safe zone with room: awake civilians walk down it. Empty: no
-    /// safe zone has room. Recomputed only when `shelter_for` (the towers
-    /// with room) changes, so it keeps the grid of that moment: a fence
-    /// broken later is not a way in until then.
+    /// of a safe zone with room or cell of a fenced safe zone (`safe_area`):
+    /// awake civilians walk down it. Empty: no safe zone has room.
+    /// Recomputed only when `shelter_for` (the towers with room) or the
+    /// fenced safe zones change, so it keeps the grid of that moment: a
+    /// fence broken later is not a way in until then.
     pub shelter: Vec<i32>,
     /// The towers `shelter` was computed for (None: recompute next tick).
     pub(crate) shelter_for: Option<Vec<u32>>,
@@ -515,6 +516,13 @@ pub struct Sim {
     /// megaphone, corridor): awake while one can be reached, even with no
     /// zombie near. Cleared when the next prep opens.
     pub alerted: Vec<bool>,
+    /// Fenced safe zones (DECISIONS.md, "Safe zones: fenced areas"): per
+    /// cell, the enclosed area it is in, `NONE` outside one. Empty until a
+    /// fence first encloses an area. Fleeing civilians head there like to a
+    /// safe house's doors (`shelter`).
+    pub safe_area: Vec<u32>,
+    /// The grid version `safe_area` was found for (None: look again next tick).
+    pub(crate) safe_area_for: Option<u32>,
     /// Area attacks in progress (match tactical cards).
     pub effects: Vec<AreaEffect>,
     /// Traps on the map (match trap cards); they last the whole match.
@@ -685,6 +693,8 @@ impl Sim {
             corridors: Vec::new(),
             corridor: Vec::new(),
             alerted: vec![false; n],
+            safe_area: Vec::new(),
+            safe_area_for: None,
             effects: Vec::new(),
             spikes: Vec::new(),
             mines: Vec::new(),
@@ -1752,16 +1762,19 @@ impl Sim {
     }
 
     /// Recompute `shelter` if the safe zones with room changed since it was
-    /// computed: seeded at 0 on their open (`WALK`) doors, on the live grid.
+    /// computed (`update_safe_areas` forgets it when the fenced ones change):
+    /// seeded at 0 on their open (`WALK`) doors and on the fenced safe zones'
+    /// cells, on the live grid.
     fn update_shelter(&mut self) {
         let open: Vec<u32> = (0..self.towers.len() as u32).filter(|&t| self.towers[t as usize].has_room()).collect();
         if self.shelter_for.as_ref() == Some(&open) {
             return;
         }
         self.shelter.clear();
-        if !open.is_empty() {
-            let g = &self.grid;
-            let mut doors: Vec<u32> = open.iter().flat_map(|&t| self.towers[t as usize].doors.iter().copied()).filter(|&c| g.kind[c as usize] == WALK).collect();
+        let g = &self.grid;
+        let mut doors: Vec<u32> = open.iter().flat_map(|&t| self.towers[t as usize].doors.iter().copied()).filter(|&c| g.kind[c as usize] == WALK).collect();
+        doors.extend((0..self.safe_area.len() as u32).filter(|&c| self.safe_area[c as usize] != NONE));
+        if !doors.is_empty() {
             doors.sort_unstable();
             doors.dedup();
             self.shelter.resize(g.kind.len(), INF);
@@ -1794,6 +1807,75 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Whether cell `c` is in a fenced safe zone.
+    pub fn in_safe_area(&self, c: usize) -> bool {
+        self.safe_area.get(c).is_some_and(|&a| a != NONE)
+    }
+
+    /// Find the fenced safe zones again if the grid changed since (a fence
+    /// placed, pulled down or repaired; a new wave), then end every one with
+    /// a zombie or an infected person in it. An area is a region of open
+    /// ground zombies cross without going through a fence or gate (their
+    /// 8-connected steps, `step_chase`), other than the largest one (the
+    /// town outside).
+    pub(crate) fn update_safe_areas(&mut self) {
+        if self.safe_area_for != Some(self.grid.version) {
+            self.safe_area_for = Some(self.grid.version);
+            let g = &self.grid;
+            let off = field::offsets(g.w);
+            let mut label = vec![NONE; g.kind.len()];
+            let mut sizes: Vec<usize> = Vec::new();
+            let mut stack = Vec::new();
+            for start in 0..label.len() {
+                if g.kind[start] != WALK || label[start] != NONE {
+                    continue;
+                }
+                let id = sizes.len() as u32;
+                label[start] = id;
+                stack.push(start);
+                let mut size = 0;
+                while let Some(c) = stack.pop() {
+                    size += 1;
+                    for (d, o) in off.iter().enumerate() {
+                        let nb = (c as isize + o) as usize;
+                        if g.step_chase[c] & (1 << d) != 0 && g.kind[nb] == WALK && label[nb] == NONE {
+                            label[nb] = id;
+                            stack.push(nb);
+                        }
+                    }
+                }
+                sizes.push(size);
+            }
+            // The town: the largest region (the first on ties).
+            let town = (0..sizes.len()).fold(0, |b, k| if sizes[k] > sizes[b] { k } else { b }) as u32;
+            let old = std::mem::take(&mut self.safe_area);
+            if sizes.len() > 1 {
+                label.iter_mut().filter(|l| **l == town).for_each(|l| *l = NONE);
+                self.safe_area = label;
+            }
+            if self.safe_area != old {
+                self.reset_shelter();
+            }
+        }
+        if self.safe_area.is_empty() {
+            return;
+        }
+        for i in 0..self.n {
+            if self.state[i] == ZOMBIE || self.state[i] == INFECTED {
+                let a = self.safe_area[self.grid.cell_of(self.x[i], self.y[i])];
+                if a != NONE {
+                    self.end_safe_area(a);
+                }
+            }
+        }
+    }
+
+    /// Area `a` is no longer a safe zone (breached, or a zombie inside).
+    fn end_safe_area(&mut self, a: u32) {
+        self.safe_area.iter_mut().filter(|l| **l == a).for_each(|l| *l = NONE);
+        self.reset_shelter();
     }
 
     /// The wave is over: everyone inside a safe zone or a bus comes out as
@@ -2009,6 +2091,7 @@ impl Sim {
     }
 
     fn update_civilians(&mut self, running: bool) {
+        self.update_safe_areas();
         if running {
             self.update_shelter();
         }
@@ -2790,6 +2873,18 @@ impl Sim {
         if self.threat_job != ThreatJob::Idle {
             self.threat_breaks.push(c as u32);
         }
+        // A breach ends the fenced safe zones it opens; it only joins
+        // regions, so no other area changes and none is looked for again.
+        if self.safe_area_for.is_some() {
+            self.safe_area_for = Some(self.grid.version);
+        }
+        let w = self.grid.w as isize;
+        for o in [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1] {
+            let a = self.safe_area.get((c as isize + o) as usize).copied().unwrap_or(NONE);
+            if a != NONE {
+                self.end_safe_area(a);
+            }
+        }
     }
 
     /// Break fence cell `c` as a lost fight would, at any phase (tests and
@@ -2909,6 +3004,11 @@ impl Sim {
         h.u64(s.first_breach_tick.is_some() as u64);
         h.f32s(&self.spawn_x[..self.n]);
         h.f32s(&self.spawn_y[..self.n]);
+        // Only once a fence encloses an area, so hashes without one are unchanged.
+        if !self.safe_area.is_empty() {
+            h.u64(self.safe_area_for.is_some() as u64);
+            h.i32s(self.safe_area.iter().map(|&a| a as i32));
+        }
         if self.phase != GamePhase::Running {
             h.u64(0);
             return h.0;
@@ -2956,7 +3056,7 @@ impl Sim {
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();
-        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes() + b(&self.shelter) + b(&self.corridor);
+        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes() + b(&self.shelter) + b(&self.corridor) + b(&self.safe_area);
         let fields = fields + b(&self.flee_base) + b(&self.flee_counts) + b(&self.flee_zone) + self.frozen.iter().map(FrozenGrid::bytes).sum::<usize>();
         let fences = b(&self.fence_damage) + b(&self.fence_touched);
         let g = &self.grid;

@@ -1219,6 +1219,9 @@ impl Match {
                 self.restarts += 1;
             }
         }
+        // Fences may have changed: the map shows the safe zones at once
+        // (prep doesn't step in the page).
+        self.state.sim.update_safe_areas();
         self.log.push(LoggedAction { tick: self.tick, action });
         Ok(())
     }
@@ -2144,6 +2147,9 @@ impl Match {
         cs.keep_chosen = false;
         cs.played_this_prep = 0;
         cs.played_this_wave = 0;
+        // The reveal may close pockets with the level's own fences: the map
+        // shows them before any action (prep doesn't step in the page).
+        self.state.sim.update_safe_areas();
         let h = self.state_hash();
         self.state.start_hash = h;
         self.prep_snapshot = self.state.snapshot();

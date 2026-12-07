@@ -735,6 +735,17 @@ test("moving civilians: a corridor, a broadcast station's reach and a megaphone'
   expect(await hook(page, (h) => h.hand.map((c) => c.card))).not.toContain("megaphone");
 });
 
+test("a closed fence loop is drawn as a safe zone", async ({ page }) => {
+  // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
+  await openLevel(page, MARAIS, 2);
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  const before = await hook(page, (h) => h.drawn.safeAreaCells);
+  const square: [number, number][] = [[cx - 10, cy - 10], [cx + 10, cy - 10], [cx + 10, cy + 10], [cx - 10, cy + 10], [cx - 10, cy - 10]];
+  expect(await hookWith(page, (h, p) => h.playCard(1, { polyline: p }), square)).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.drawn.safeAreaCells)).toBeGreaterThan(before);
+  expect(await hook(page, (h) => h.drawn.layers)).toContain("safe-areas");
+});
+
 test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
   await openLevel(page, MARAIS, 2);

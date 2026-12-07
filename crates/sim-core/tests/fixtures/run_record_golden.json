@@ -1,9 +1,9 @@
 {
   "format": 1,
   "sim": {
-    "rules": 22,
+    "rules": 23,
     "crate_version": "0.1.0",
-    "git": "9e85931d7aa5"
+    "git": "2a4c04ed5dc2"
   },
   "config_hash": "163572520099a56e",
   "cards_hash": "7db4b51c45c8d60e",
@@ -5842,7 +5842,7 @@
       "start_tick": 0,
       "end_tick": 35,
       "prep_hash": "7302bba13b62d8a5",
-      "end_hash": "9de946b537deeabe"
+      "end_hash": "3e68cbb9ded21962"
     },
     {
       "wave": 1,
@@ -5858,7 +5858,7 @@
       "start_tick": 4540,
       "end_tick": 4740,
       "prep_hash": "7302bba13b62d8a5",
-      "end_hash": "3b5c81cd215c6459"
+      "end_hash": "f5a37648feefba1b"
     },
     {
       "wave": 1,
@@ -5866,79 +5866,79 @@
       "start_tick": 4740,
       "end_tick": 5094,
       "prep_hash": "7302bba13b62d8a5",
-      "end_hash": "7a0b3cd0dda18874"
+      "end_hash": "5b777308b4d3cec0"
     },
     {
       "wave": 2,
       "result": "won",
       "start_tick": 5094,
       "end_tick": 5174,
-      "prep_hash": "db37258aebfc8e69",
-      "end_hash": "ae67f6e6ffd5748e"
+      "prep_hash": "35083b0879f07a39",
+      "end_hash": "253e1ebb79cd6880"
     },
     {
       "wave": 3,
       "result": "won",
       "start_tick": 5174,
       "end_tick": 5195,
-      "prep_hash": "f6508d7bc808b0fa",
-      "end_hash": "eb27e26e026f67fb"
+      "prep_hash": "4c70e6eff5d72bab",
+      "end_hash": "2ab7d652befecd1f"
     },
     {
       "wave": 4,
       "result": "won",
       "start_tick": 5195,
       "end_tick": 5296,
-      "prep_hash": "c73f642983616fe2",
-      "end_hash": "1e44b5a5a8634f8c"
+      "prep_hash": "35978daca3c8876d",
+      "end_hash": "430a475435c50f08"
     },
     {
       "wave": 5,
       "result": "won",
       "start_tick": 5296,
       "end_tick": 6769,
-      "prep_hash": "07e710ce4793e631",
-      "end_hash": "8ce765dd16aa3d71"
+      "prep_hash": "f3b89a25e21a054d",
+      "end_hash": "84a3c644ef2b15ed"
     },
     {
       "wave": 5,
       "result": "won",
       "start_tick": 6769,
       "end_tick": 8242,
-      "prep_hash": "07e710ce4793e631",
-      "end_hash": "8ce765dd16aa3d71"
+      "prep_hash": "f3b89a25e21a054d",
+      "end_hash": "84a3c644ef2b15ed"
     },
     {
       "wave": 6,
       "result": "won",
       "start_tick": 8242,
       "end_tick": 9944,
-      "prep_hash": "047fb223172851ba",
-      "end_hash": "03c967320d7a95ba"
+      "prep_hash": "562441e9d3fc228f",
+      "end_hash": "4cd1210b21daece4"
     },
     {
       "wave": 7,
       "result": "won",
       "start_tick": 9944,
       "end_tick": 10344,
-      "prep_hash": "14d89b8770872700",
-      "end_hash": "e01c7dc49411f682"
+      "prep_hash": "e0ea438f8a11b369",
+      "end_hash": "d26d66e88636508d"
     },
     {
       "wave": 8,
       "result": "lost",
       "start_tick": 10344,
       "end_tick": 16766,
-      "prep_hash": "2b19c171f006550f",
-      "end_hash": "ef851991635e8608"
+      "prep_hash": "4a86ae927e5fcd26",
+      "end_hash": "355eb321b1c4dc35"
     },
     {
       "wave": 8,
       "result": "won",
       "start_tick": 16766,
       "end_tick": 17007,
-      "prep_hash": "2b19c171f006550f",
-      "end_hash": "027cb767953a0e5d"
+      "prep_hash": "4a86ae927e5fcd26",
+      "end_hash": "5a287f96045d7265"
     }
   ],
   "end": {
@@ -5946,8 +5946,8 @@
     "phase": "match_won",
     "wave": 8,
     "abandoned": false,
-    "hash": "2adbcffeb17f5f43",
-    "prep_hash": "2b19c171f006550f",
+    "hash": "ba0b10722caf18fb",
+    "prep_hash": "4a86ae927e5fcd26",
     "attempt_start_tick": 16766,
     "waves_won": 8,
     "retries": 5,

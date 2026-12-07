@@ -200,6 +200,9 @@ let fieldKind: "none" | "chase" | "flee" = "none";
 let fieldImage: HTMLCanvasElement | null = null;
 /** The revealed water cells, one pixel per cell (null: no water). */
 let waterImage: HTMLCanvasElement | null = null;
+/** The fenced safe zones' cells, one pixel per cell (null: none), and those cells. */
+let safeAreaImage: HTMLCanvasElement | null = null;
+let safeAreaCells: Uint32Array = new Uint32Array(0);
 let showHash = false;
 let fitted = false;
 let lastToast = "";
@@ -1469,6 +1472,14 @@ function renderLayers(pos: F32, col: U8) {
         bounds: [0, 0, level.gridW * level.cell, level.gridH * level.cell],
         textureParameters: { minFilter: "linear", magFilter: "linear" },
       }),
+    safeAreaImage &&
+      new BitmapLayer({
+        ...g,
+        id: "safe-areas",
+        image: safeAreaImage,
+        bounds: [0, 0, level.gridW * level.cell, level.gridH * level.cell],
+        textureParameters: { minFilter: "nearest", magFilter: "nearest" },
+      }),
     fieldImage &&
       new BitmapLayer({
         ...g,
@@ -1832,11 +1843,12 @@ function renderLayers(pos: F32, col: U8) {
     reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone },
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
+    safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {} };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0 };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1937,7 +1949,8 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fbPrev = fbCur = null;
       hashLines = [];
       fieldImage = null;
-      waterImage = null;
+      waterImage = safeAreaImage = null;
+      safeAreaCells = new Uint32Array(0);
       fogCache = null;
       pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], broadcastData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [], corridorData: [] };
       $("fallback").hidden = !!shared;
@@ -2004,6 +2017,10 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       gasData = Array.from({ length: m.gas.length / 3 }, (_, i) => ({ x: m.gas[3 * i], y: m.gas[3 * i + 1], r: m.gas[3 * i + 2] }));
       ditchData = Array.from({ length: m.ditches.length / 3 }, (_, i) => ({ x: m.ditches[3 * i], y: m.ditches[3 * i + 1], lit: m.ditches[3 * i + 2] > 0 }));
       lures = m.lures;
+      if (level && !sameCells(m.safeAreas, safeAreaCells)) {
+        safeAreaCells = m.safeAreas;
+        safeAreaImage = buildCellImage(safeAreaCells, level.gridW, level.gridH, SAFE_AREA_RGBA);
+      }
       // Fence damage changes the inspected fence's repair cost and refund.
       void refreshInspect();
       break;
@@ -2024,8 +2041,15 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
   }
 };
 
-/** One pixel per grid cell, water cells blue, the rest transparent. */
-function buildWaterImage(cells: Uint32Array, w: number, h: number): HTMLCanvasElement | null {
+function sameCells(a: Uint32Array, b: Uint32Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** Fenced safe zones: a translucent green wash. */
+const SAFE_AREA_RGBA = [70, 170, 100, 90];
+
+/** One pixel per grid cell, `cells` in `rgba` (water: blue), the rest transparent. */
+function buildCellImage(cells: Uint32Array, w: number, h: number, rgba: number[]): HTMLCanvasElement | null {
   if (!cells.length) return null;
   const c = document.createElement("canvas");
   c.width = w;
@@ -2034,14 +2058,14 @@ function buildWaterImage(cells: Uint32Array, w: number, h: number): HTMLCanvasEl
   const img = ctx.createImageData(w, h);
   for (const i of cells) {
     const o = ((h - 1 - Math.floor(i / w)) * w + (i % w)) * 4; // canvas row 0 = top = highest y
-    img.data.set([58, 110, 165, 200], o);
+    img.data.set(rgba, o);
   }
   ctx.putImageData(img, 0, 0);
   return c;
 }
 
 function setGeometry(g: Geometry) {
-  waterImage = level ? buildWaterImage(g.waterCells, level.gridW, level.gridH) : null;
+  waterImage = level ? buildCellImage(g.waterCells, level.gridW, level.gridH, [58, 110, 165, 200]) : null;
   buildings = [];
   const o = g.buildingOffsets;
   const c = g.buildingCoords;
@@ -2115,7 +2139,8 @@ async function newMatch() {
   ditchData = [];
   lures = new Float32Array(0);
   buildings = [];
-  waterImage = null;
+  waterImage = safeAreaImage = null;
+  safeAreaCells = new Uint32Array(0);
   inspected = null;
   keepPending = null;
   clearSelection();
@@ -2245,7 +2270,8 @@ function enterReplay(src: ReplaySource) {
   ditchData = [];
   lures = new Float32Array(0);
   buildings = [];
-  waterImage = null;
+  waterImage = safeAreaImage = null;
+  safeAreaCells = new Uint32Array(0);
   inspected = null;
   clearSelection();
   fitted = false;

@@ -3958,3 +3958,145 @@ fn a_river_patrol_is_played_on_water_and_guards_it() {
     assert!(m.sim().towers[k].x > a[0] + 10.0, "it moved along the canal");
     assert_eq!(m.sim().towers[k].kills, 1);
 }
+
+// ------------------------------------------------------- fenced safe zones
+
+/// A match in wave 1's prep with a light fence and a checkpoint in hand.
+fn fence_and_gate_hand(cfg: Config, seed: u64) -> Match {
+    let mut m = match_with(cfg, ids(&[("light_fence", 10), ("checkpoint", 10)]), seed);
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    while !(m.hand_ids().contains(&"light_fence") && m.hand_ids().contains(&"checkpoint")) {
+        m.apply(Action::Mulligan).unwrap();
+    }
+    m
+}
+
+/// Play a light fence as a closed square of side `2 × half` m around `p`;
+/// returns its cells.
+fn fence_square(m: &mut Match, p: [f32; 2], half: f32) -> Vec<u32> {
+    let [x, y] = p;
+    let square = vec![[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half], [x - half, y - half]];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(m, "light_fence"), target: Target::Polyline(square) }).unwrap();
+    let StructureKind::Fence { cells, .. } = m.structures().last().unwrap().kind.clone() else { panic!() };
+    cells
+}
+
+/// Put a checkpoint gate on a fence cell with open ground north and south
+/// of it (a way through the square); returns that cell.
+fn gate_in(m: &mut Match, cells: &[u32]) -> usize {
+    let g = &m.sim().grid;
+    let c = cells.iter().map(|&c| c as usize).find(|&c| g.kind[c - g.w] == WALK && g.kind[c + g.w] == WALK).expect("a fence cell between open cells");
+    let at = g.cell_center(c);
+    m.apply(Action::PlayCard { hand_index: hand_index_of(m, "checkpoint"), target: Target::Points(vec![at]) }).unwrap();
+    assert_eq!(m.sim().grid.kind[c], GATE);
+    c
+}
+
+fn safe_at(m: &Match, p: [f32; 2]) -> bool {
+    m.sim().in_safe_area(m.sim().grid.cell_of(p[0], p[1]))
+}
+
+#[test]
+fn a_closed_fence_loop_with_or_without_gates_is_a_safe_zone() {
+    let mut m = fence_and_gate_hand(common::cfg(), 50);
+    let p = open_near_centre(&m);
+    let out = [p[0] + 30.0, p[1]];
+    m.step();
+    assert!(m.sim().safe_area.iter().all(|&a| a == sim_core::sim::NONE), "no fence loop, no safe zone");
+    let cells = fence_square(&mut m, p, 10.0);
+    assert!(safe_at(&m, p), "enclosed by the fence, as soon as it is played");
+    assert!(!safe_at(&m, out), "the town outside is not");
+    let s = m.sim();
+    assert!(cells.iter().all(|&c| !s.in_safe_area(c as usize)), "the fence itself is not");
+    assert!((0..s.grid.kind.len()).all(|c| !s.in_safe_area(c) || s.grid.kind[c] == WALK), "open ground only");
+    // Pulled down: checked again when fences change.
+    m.apply(Action::PullDown { placement_id: m.structures()[0].id }).unwrap();
+    assert!(!safe_at(&m, p), "no longer enclosed");
+    // Rebuilt with a gate in it: still a safe zone.
+    let cells = fence_square(&mut m, p, 10.0);
+    let gate = gate_in(&mut m, &cells);
+    assert!(safe_at(&m, p), "gates close the loop too");
+    assert!(!m.sim().in_safe_area(gate));
+}
+
+#[test]
+fn fleeing_civilians_head_into_a_fenced_safe_zone_through_its_gate() {
+    let mut cfg = frozen_cfg();
+    cfg.wake_radius_m = 10_000.0;
+    let mut m = fence_and_gate_hand(cfg, 51);
+    let p = open_near_centre(&m);
+    let cells = fence_square(&mut m, p, 10.0);
+    gate_in(&mut m, &cells);
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    let inside = |m: &Match| {
+        let s = m.sim();
+        (0..s.n).filter(|&i| s.state[i] == sim_core::sim::CIVILIAN && s.in_safe_area(s.grid.cell_of(s.x[i], s.y[i]))).count()
+    };
+    let before = inside(&m);
+    m.step();
+    let g = &m.sim().grid;
+    let seeds: Vec<(u32, i32)> = (0..g.kind.len()).filter(|&c| m.sim().in_safe_area(c)).map(|c| (c as u32, 0)).collect();
+    assert!(!seeds.is_empty());
+    assert_eq!(m.sim().shelter, sim_core::field::brute_force(g, sim_core::field::Mode::Flee, 0, &seeds), "toward the nearest safe cell");
+    for _ in 0..300 {
+        m.step();
+    }
+    assert!(inside(&m) > before, "civilians walked in ({before} -> {})", inside(&m));
+    assert_eq!(m.phase(), Phase::Running);
+}
+
+#[test]
+fn a_breach_ends_a_fenced_safe_zone_during_the_wave() {
+    let mut m = fence_and_gate_hand(frozen_cfg(), 52);
+    let p = open_near_centre(&m);
+    let cells = fence_square(&mut m, p, 10.0);
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    m.step();
+    assert!(safe_at(&m, p));
+    assert!(!m.sim().shelter.is_empty());
+    // A fence cell with the safe zone's open ground right behind it.
+    let s = m.sim();
+    let w = s.grid.w;
+    let c = cells.iter().map(|&c| c as usize).find(|&c| [c - 1, c + 1, c - w, c + w].iter().any(|&nb| s.in_safe_area(nb))).unwrap();
+    m.debug_sim_mut().debug_break_fence_cell(c);
+    m.step();
+    assert!(!safe_at(&m, p), "breached: no longer safe");
+    assert!(m.sim().shelter.is_empty(), "no safe zone left to head for");
+}
+
+#[test]
+fn a_zombie_inside_ends_a_fenced_safe_zone_until_the_next_prep() {
+    let mut m = fence_and_gate_hand(frozen_cfg(), 53);
+    let p = open_near_centre(&m);
+    fence_square(&mut m, p, 10.0);
+    one_frozen_zombie(&mut m, p);
+    m.step();
+    assert!(!safe_at(&m, p), "a zombie inside: not safe");
+    for _ in 0..5 {
+        m.step();
+        assert!(!safe_at(&m, p), "it stays ended");
+    }
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    m.apply(Action::NextWave).unwrap();
+    m.step();
+    assert!(safe_at(&m, p), "enclosed and empty again in the next prep");
+}
+
+#[test]
+fn a_pocket_closed_by_the_levels_own_fences_is_a_safe_zone_from_the_first_prep() {
+    let m = match_with(common::cfg(), ids(&[("light_fence", 20)]), 54);
+    let p = open_near_centre(&m);
+    let [ox, oy] = m.sim().grid.origin;
+    let (x, y, h) = (p[0] + ox, p[1] + oy, 10.0);
+    let mut level = marais();
+    level.fences.push(vec![[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h], [x - h, y - h]]);
+    let cfg = common::cfg();
+    let setup = MatchSetup::new(54, &cfg).with_deck(ids(&[("light_fence", 20)]));
+    let m = Match::new_with_cards(&level, cfg, relaxed(), setup).unwrap();
+    assert_eq!(m.phase(), Phase::Prep);
+    assert!(safe_at(&m, p), "enclosed by the level's fences, before any action or step");
+}

@@ -47,6 +47,8 @@ export interface Drawn {
   ditchesBurning: number;
   /** The occupancy labels drawn on safe zones ("12/40"), by building. */
   occupancy: Record<number, string>;
+  /** Cells of the fenced safe zones drawn (the "safe-areas" layer). */
+  safeAreaCells: number;
 }
 
 /** A picked place's streamed map (`MapSession.info()`). */

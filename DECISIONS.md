@@ -3925,3 +3925,46 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   center as a safe zone with its occupancy, the bus and the boat as unit
   markers. The hover tooltip of a building gives the engineers' radius,
   the training center's capacity and the depot's supply for its band.
+
+## Safe zones: fenced areas
+
+- **A fenced safe zone is a region of open ground zombies can't reach
+  without breaking a fence or gate**: the `WALK` cells joined by the
+  zombies' own steps (8-connected `step_chase`, so a diagonal between two
+  fence cells is a way through), other than the largest region, which is
+  the town outside. Buildings, walls and water close a loop as fences do:
+  a fence drawn across a block leaves its building cells in the line, and
+  a loop of fences and gates only would rarely close on a city map. So a
+  fence that cuts a pocket off between buildings makes one too (the
+  golden bot match makes several). No size limit and no capacity.
+- **Found again whenever the grid changes** (`Sim::safe_area`, a region
+  index per cell, empty until one exists; recomputed when `grid.version`
+  moves, one flood fill): a fence placed, pulled down or repaired in
+  prep, and each wave's start. `Match::apply` updates it after every
+  action, and when a prep opens, since the page doesn't step the sim in
+  prep and the map shows it at once.
+- **Map fences are walls too**: the level's own fences are `FENCE` cells
+  like played ones (the reveal keeps the pockets they close, unlike those
+  closed by buildings alone, which it walls), so a pocket the map's fences
+  close is a safe zone from the first prep, before any card is played.
+- **No zombie inside**: an area with a zombie or an infected person in it
+  ends, checked every tick (the outbreak at the wave's start, someone
+  turning inside, a swimmer coming over the water). Infected count, since
+  they turn.
+- **A breach ends it for the wave**: a fence or gate cell breaking next to
+  an area ends that area at once, without a new flood (a break only joins
+  regions, so no other area changes). An ended area stays ended until the
+  grid changes again: the next prep, where it is found again if it is
+  closed and empty.
+- **Civilians head to it like to a safe house's doors**: the shelter field
+  is seeded at 0 on every cell of the fenced safe zones too, and is
+  forgotten whenever they change. A civilian inside stands still (0, no
+  way down) and stays a normal civilian: once the area ends, it flees as
+  usual. They get in through gates only (fences block civilians).
+- **On the map**: a translucent green wash over the areas' cells (a
+  `BitmapLayer`, "safe-areas", one pixel per cell like the water),
+  `WasmMatch::safe_area_cells` sent with the placements.
+- **Hashes**: `safe_area` enters `wave_state_hash` only once an area has
+  existed. The golden bot match encloses pockets, so its final hash moved:
+  `SIM_RULES_VERSION` 23 (`GOLDEN_HASHES`: final `ba0b10722caf18fb`;
+  config and cards as in 22).
