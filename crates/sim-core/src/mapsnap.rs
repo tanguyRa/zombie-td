@@ -98,7 +98,7 @@ pub fn snapshot_hash(chunks: &[BuildingChunk]) -> Result<u64, u64> {
 /// wraps the level as block 0 with unbounded bounds, which have no
 /// centimetre form; the zeros stand for "no block grid".)
 pub fn level_snapshot_hash(level: &LevelPack) -> u64 {
-    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone(), water: level.water.clone(), bridges: level.bridges.clone(), barriers: Vec::new(), gates: Vec::new() };
+    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone(), water: level.water.clone(), bridges: level.bridges.clone(), barriers: level.barriers.clone(), gates: Vec::new() };
     snapshot_hash(std::slice::from_ref(&c)).expect("one chunk")
 }
 

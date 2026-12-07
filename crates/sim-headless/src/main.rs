@@ -2,7 +2,7 @@
 //!
 //!   cargo run --release -p sim-headless -- report      # everything, writes reports/
 //!   cargo run --release -p sim-headless -- run --level paris-marais --pop 20000 --seed 1
-//!   cargo run --release -p sim-headless -- bench --pop 100000
+//!   cargo run --release -p sim-headless -- bench --pop 100000 [--level paris-marais|path/to/level.json]
 //!   cargo run --release -p sim-headless -- bench --scale [--radii 1100,1300,1600] [--pops 20000,...]
 //!        [--ticks 8000] [--clusters 12] [--level marais-tiled:1300,<levels/ name>|none]
 //!        [--fenced 1300|none] [--skip-wasm] [--out reports/scale.md]   # --radii none: no plain grid
@@ -51,7 +51,8 @@ fn main() {
         "bench" => {
             let pop: u32 = arg(&args, "--pop", 100_000);
             let ticks: u32 = arg(&args, "--ticks", bench::BENCH_TICKS);
-            let r = bench::run_native(pop, ticks);
+            let level: String = arg(&args, "--level", bench::BENCH_LEVEL.to_string());
+            let r = bench::run_native(&level, pop, ticks);
             println!("{}", serde_json::to_string_pretty(&r.summary()).unwrap());
         }
         "fieldbench" => cmd_fieldbench(&args),

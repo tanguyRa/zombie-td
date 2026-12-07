@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Generate a Zombie TD level pack from OpenStreetMap buildings, water and bridges.
+"""Generate a Zombie TD level pack from OpenStreetMap buildings, water, bridges and barriers.
 
     python3 tools/levelgen/levelgen.py --name paris-marais --lat 48.8580 --lon 2.3580
 
 Queries the Overpass API once (building ways, water areas and road bridges
 around the centre, at the largest radius that could be needed), then grows the
 radius locally in 50 m steps until the building count is inside the target
-range. Water areas are cut to the chosen disc and bridges touching it are
-kept whole, with the same tags as the browser's block loader
+range. Water areas are cut to the chosen disc; bridges and barrier lines
+(walls, fences, hedges, tree rows) touching it are kept whole, with the same
+tags as the browser's block loader
 (web/src/map/overpass.ts). Writes
 levels/<name>.json.
 
@@ -36,6 +37,14 @@ RESIDENTIAL = {
 COMMERCIAL = {
     "commercial", "retail", "office", "supermarket", "hotel", "kiosk", "shop",
     "mall", "restaurant", "bank", "warehouse", "industrial",
+}
+
+# OSM `barrier` values of each barrier kind (walls also `man_made=wall`, tree
+# rows `natural=tree_row`), as in web/src/map/overpass.ts.
+BARRIERS = {
+    "wall": ["wall", "retaining_wall", "city_wall"],
+    "fence": ["fence", "railing", "wire_fence", "chain", "handrail"],
+    "hedge": ["hedge"],
 }
 
 MIN_AREA_M2 = 15.0
@@ -74,7 +83,8 @@ def kind_of(tags):
 
 def query(lat, lon, radius):
     around = f"(around:{radius:.0f},{lat},{lon});"
-    filters = ['way["building"]', 'nwr["natural"="water"]', 'nwr["waterway"="riverbank"]', 'way["highway"]["bridge"]']
+    filters = ['way["building"]', 'nwr["natural"="water"]', 'nwr["waterway"="riverbank"]', 'way["highway"]["bridge"]',
+               'way["barrier"~"^(' + "|".join(b for bs in BARRIERS.values() for b in bs) + ')$"]', 'way["man_made"="wall"]', 'way["natural"="tree_row"]']
     q = "[out:json][timeout:120];(" + "".join(f + around for f in filters) + ");out tags geom;"
     for attempt in range(4):
         r = requests.post(OVERPASS_URL, data={"data": q}, headers={"User-Agent": USER_AGENT}, timeout=180)
@@ -95,6 +105,28 @@ def is_water(tags):
 
 def is_bridge(tags):
     return "highway" in tags and tags.get("bridge", "no") != "no"
+
+
+def barrier_kind(tags):
+    for kind, values in BARRIERS.items():
+        if tags.get("barrier") in values:
+            return kind
+    if tags.get("man_made") == "wall":
+        return "wall"
+    return "tree_row" if tags.get("natural") == "tree_row" else None
+
+
+def barriers_within(elements, lat0, lon0, radius):
+    """Barrier lines touching the disc, whole, with their kind, in OSM id order."""
+    circle = Point(0, 0).buffer(radius, resolution=64)
+    out = []
+    for el in sorted(elements, key=lambda e: (e.get("type") != "way", e["id"])):
+        kind = barrier_kind(el.get("tags", {}))
+        if el.get("type") == "way" and kind and len(el.get("geometry") or []) >= 2:
+            line = LineString([project(p["lat"], p["lon"], lat0, lon0) for p in el["geometry"]])
+            if line.intersects(circle):
+                out.append({"kind": kind, "line": rnd(line.coords)})
+    return out
 
 
 def rnd(coords):
@@ -199,6 +231,7 @@ def main():
                          "adjust --query-radius or the range")
     radius, buildings = best
     water, bridges = water_within(elements, a.lat, a.lon, radius)
+    barriers = barriers_within(elements, a.lat, a.lon, radius)
     pack = {
         "name": a.name,
         "center_lat": a.lat,
@@ -213,10 +246,12 @@ def main():
         pack["water"] = water
     if bridges:
         pack["bridges"] = bridges
+    if barriers:
+        pack["barriers"] = barriers
     out = a.out or f"levels/{a.name}.json"
     with open(out, "w") as f:
         json.dump(pack, f, separators=(",", ":"))
-    print(f"wrote {out}: {len(buildings)} buildings, {len(water)} water areas, {len(bridges)} bridges, radius {radius:.0f} m", file=sys.stderr)
+    print(f"wrote {out}: {len(buildings)} buildings, {len(water)} water areas, {len(bridges)} bridges, {len(barriers)} barriers, radius {radius:.0f} m", file=sys.stderr)
 
 
 if __name__ == "__main__":

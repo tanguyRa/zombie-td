@@ -46,6 +46,10 @@ pub struct Config {
     /// Speed of everyone (civilians and zombies) on a quarantine zone's
     /// junk cells, as a share of their speed elsewhere (`Grid::junk`).
     pub quarantine_speed_factor: f32,
+    /// Speed of units on foot on slow ground (OSM fences, hedges and tree
+    /// rows, `Grid::slow_ground`), as a share of their speed elsewhere;
+    /// fields charge the matching extra cost to enter it (`slow_costs`).
+    pub slow_ground_factor: SlowGroundFactor,
     /// Speed of civilians following an evacuation corridor, as a share of
     /// their flee speed (fatigue does not apply there).
     pub corridor_speed_factor: f32,
@@ -90,6 +94,14 @@ pub struct Config {
 }
 
 /// Match rules. Every per-wave list has one entry per wave (8).
+/// `Config::slow_ground_factor`: one speed factor per slow-ground type.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct SlowGroundFactor {
+    pub fence: f32,
+    pub hedge: f32,
+    pub tree_row: f32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchConfig {
     /// Playable radius of each wave, in meters from the level centre. The
@@ -281,6 +293,18 @@ impl Config {
     /// `zombie_speed / swim_speed` times as long as on land.
     pub fn swim_water_cost(&self) -> i32 {
         (10.0 * (self.zombie_speed / self.swim_speed - 1.0)).round().max(0.0) as i32
+    }
+    /// Speed factor per slow-ground type (`grid::SLOW_*`: none, fence,
+    /// hedge, tree row).
+    pub fn slow_factors(&self) -> [f32; 4] {
+        let f = self.slow_ground_factor;
+        [1.0, f.fence, f.hedge, f.tree_row]
+    }
+    /// Extra field cost of entering a slow cell, per type: a straight step
+    /// there takes `1 / factor` times as long, so `STRAIGHT × (1/factor −
+    /// 1)`, rounded.
+    pub fn slow_costs(&self) -> [i32; 4] {
+        self.slow_factors().map(|f| (crate::field::STRAIGHT as f32 * (1.0 / f - 1.0)).round().max(0.0) as i32)
     }
     pub fn tower_period_ticks(&self) -> u32 {
         self.period_ticks(self.tower_fire_rate)

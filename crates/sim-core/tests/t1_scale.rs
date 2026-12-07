@@ -72,6 +72,26 @@ fn lazy_fields_match_eager_on_paris_with_defenses() {
     assert!(t > 300);
 }
 
+/// Slow ground (DECISIONS.md, "Slow ground"): the flee zone's seeds pay a
+/// cell's slow cost like the reference's steps do.
+#[test]
+fn lazy_fields_match_eager_on_paris_with_slow_ground() {
+    use sim_core::level::{Barrier, BarrierKind};
+    let mut lvl = common::level("paris-marais");
+    // Lines of each type every 30 m across the centre.
+    let kinds = [BarrierKind::Hedge, BarrierKind::Fence, BarrierKind::TreeRow];
+    lvl.barriers = (0..12)
+        .flat_map(|k| {
+            let v = -165.0 + 30.0 * k as f32;
+            [Barrier { kind: kinds[k % 3], line: vec![[-200.0, v], [200.0, v + 7.0]] }, Barrier { kind: kinds[(k + 1) % 3], line: vec![[v, -200.0], [v + 5.0, 200.0]] }]
+        })
+        .collect();
+    let (a, b) = pair(&lvl, 8_000, 12, |_| {});
+    assert!(a.grid.slow_ground.iter().filter(|&&t| t != 0).count() > 1000);
+    let (t, _) = lockstep(a, b, 1500);
+    assert!(t > 300);
+}
+
 #[test]
 fn lazy_fields_match_eager_on_grid_city_disc() {
     let lvl = level::grid_city_disc(350.0, 40.0, 14.0, 7);

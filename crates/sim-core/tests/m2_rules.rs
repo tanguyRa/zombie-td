@@ -116,7 +116,7 @@ fn random_blocks_level(seed: u64) -> LevelPack {
     }
     // Some fences for the chase mode.
     let fences = vec![vec![[5.0, 25.0], [45.0, 30.0]], vec![[25.0, 3.0], [27.0, 47.0]]];
-    LevelPack { name: "random".into(), center_lat: 0.0, center_lon: 0.0, radius_m: None, buildings, fences, bounds: Some([0.0, 0.0, 60.0, 60.0]), water: Vec::new(), bridges: Vec::new() }
+    LevelPack { name: "random".into(), center_lat: 0.0, center_lon: 0.0, radius_m: None, buildings, fences, bounds: Some([0.0, 0.0, 60.0, 60.0]), water: Vec::new(), bridges: Vec::new(), barriers: Vec::new() }
 }
 
 #[test]
@@ -140,6 +140,14 @@ fn dijkstra_bucket_queue_matches_brute_force() {
         // Quarantine junk on some open cells (zombies pay the fence cost).
         let junk: Vec<u32> = walk.iter().copied().filter(|_| rng.below(10) == 0).collect();
         g.set_junk(&junk, true);
+        // Slow ground of every type on others, some under junk (everyone
+        // pays its cost).
+        for &c in &walk {
+            if rng.below(6) == 0 {
+                g.slow_ground[c as usize] = 1 + rng.below(3) as u8;
+            }
+        }
+        let slow = cfg.slow_costs().into_iter().max().unwrap();
         for mode in [Mode::Chase, Mode::Flee] {
             // Zero-valued sources (chase/threat) and arbitrary sorted values (flee pass).
             for valued in [false, true] {
@@ -148,7 +156,7 @@ fn dijkstra_bucket_queue_matches_brute_force() {
                     .collect();
                 seeds.sort_by_key(|&(c, v)| (v, c));
                 let fence = if mode == Mode::Chase { cfg.fence_path_cost } else { 0 };
-                let mut dial = Dial::new(cfg.fence_path_cost);
+                let mut dial = Dial::new(cfg.fence_path_cost + slow);
                 let mut dist = vec![0; g.kind.len()];
                 dial.run(&g, mode, fence, &mut dist, seeds.iter().copied(), true);
                 let reference = brute_force(&g, mode, fence, &seeds);

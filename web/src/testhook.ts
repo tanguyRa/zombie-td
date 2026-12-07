@@ -52,6 +52,9 @@ export interface Drawn {
   /** Fence cells drawn as OSM walls (wall colour), and gate cells on them. */
   wallCells: number;
   wallGateCells: number;
+  /** Slow-ground pieces drawn (the "slow-lines" layer): fences, hedges,
+   *  tree-row dashes. */
+  slowLines: [number, number, number];
 }
 
 /** A picked place's streamed map (`MapSession.info()`). */

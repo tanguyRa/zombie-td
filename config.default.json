@@ -27,6 +27,7 @@
   "zombie_fence_dps": 10.0,
   "heavy_fence_dps": 30.0,
   "quarantine_speed_factor": 0.4,
+  "slow_ground_factor": { "fence": 0.5, "hedge": 0.35, "tree_row": 0.75 },
   "corridor_speed_factor": 1.5,
   "lure_reach_m": 2.0,
   "max_game_seconds": 600,

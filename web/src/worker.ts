@@ -231,12 +231,16 @@ function sendGeometryIfChanged() {
   if (!m) return;
   const offsets = new Uint32Array(m.building_offsets());
   const water = new Uint32Array(m.water_cells());
-  const key = `${offsets.length - 1}:${water.length}`;
+  const slow = new Float32Array(m.slow_lines());
+  const key = `${offsets.length - 1}:${water.length}:${slow.length}`;
   if (key === geometryKey) return;
   geometryKey = key;
   const coords = new Float32Array(m.building_coords());
   const info = new Float32Array(m.building_info());
-  post({ type: "geometry", geometry: { buildingCoords: coords, buildingOffsets: offsets, buildingInfo: info, waterCells: water } }, [coords.buffer, offsets.buffer, info.buffer, water.buffer]);
+  post(
+    { type: "geometry", geometry: { buildingCoords: coords, buildingOffsets: offsets, buildingInfo: info, waterCells: water, slowLines: slow } },
+    [coords.buffer, offsets.buffer, info.buffer, water.buffer, slow.buffer],
+  );
 }
 
 /** Everything the main thread shows after the phase may have changed. */

@@ -28,13 +28,13 @@ pub enum Mode {
 
 /// Extra cost of entering a passable cell (`brute_force`): fences, gates
 /// and quarantine junk cost zombies `fence_cost`, water costs swimmers its
-/// `Swim` cost.
+/// `Swim` cost, and slow ground costs everyone its `slow` cost.
 #[inline]
-fn enter_cost(kind: u8, junk: bool, mode: Mode, fence_cost: i32) -> i32 {
+fn enter_cost(kind: u8, junk: bool, slow: i32, mode: Mode, fence_cost: i32) -> i32 {
     let fence = if mode != Mode::Flee && (kind == FENCE || kind == GATE || junk) { fence_cost } else { 0 };
     match mode {
-        Mode::Swim(w) if kind == WATER => fence + w,
-        _ => fence,
+        Mode::Swim(w) if kind == WATER => fence + w + slow,
+        _ => fence + slow,
     }
 }
 
@@ -87,11 +87,14 @@ pub struct FieldGrid<'a> {
     pub step_flee: &'a [u8],
     pub step_swim: &'a [u8],
     pub junk: &'a [bool],
+    /// `Grid::slow_ground` and its extra cost per type (`Grid::slow_cost`).
+    pub slow_ground: &'a [u8],
+    pub slow_cost: [i32; 4],
 }
 
 impl<'a> From<&'a Grid> for FieldGrid<'a> {
     fn from(g: &'a Grid) -> FieldGrid<'a> {
-        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee, step_swim: &g.step_swim, junk: &g.junk }
+        FieldGrid { w: g.w, kind: &g.kind, step_chase: &g.step_chase, step_flee: &g.step_flee, step_swim: &g.step_swim, junk: &g.junk, slow_ground: &g.slow_ground, slow_cost: g.slow_cost }
     }
 }
 
@@ -125,7 +128,8 @@ pub struct Dial {
 
 impl Dial {
     /// `fence_cost`: the largest extra cost of entering a cell in any run
-    /// (a swim field's: its fence cost plus its water cost).
+    /// (a swim field's: its fence cost plus its water cost; plus the
+    /// largest slow-ground cost, `Config::slow_costs`).
     pub fn new(fence_cost: i32) -> Dial {
         // A power of two larger than the largest step, so a bucket index is a
         // mask and each bucket only ever holds one distance value.
@@ -214,14 +218,15 @@ impl Dial {
 
     fn advance_impl<const FENCE_COST: bool, const ORDER: bool, const SWIM: bool>(&mut self, grid: FieldGrid, dist: &mut [i32], limit: i32, max_pops: usize) {
         let rm = self.buckets.len() as i32 - 1;
-        let (kind, junk) = (grid.kind, grid.junk);
+        let (kind, junk, slow, slow_cost) = (grid.kind, grid.junk, grid.slow_ground, grid.slow_cost);
         let (masks, water_cost) = match self.mode {
             Mode::Chase => (grid.step_chase, 0),
             Mode::Flee => (grid.step_flee, 0),
             Mode::Swim(w) => (grid.step_swim, w),
         };
-        assert!(!SWIM || self.fence_cost + water_cost < self.buckets.len() as i32 - DIAGONAL, "a swim step outgrows the bucket ring");
-        assert!(kind.len() == dist.len() && masks.len() == dist.len() && junk.len() == dist.len());
+        let slow_max = slow_cost.iter().copied().max().unwrap_or(0);
+        assert!(self.fence_cost + water_cost + slow_max < self.buckets.len() as i32 - DIAGONAL, "a step outgrows the bucket ring");
+        assert!(kind.len() == dist.len() && masks.len() == dist.len() && junk.len() == dist.len() && slow.len() == dist.len());
         let off = offsets(grid.w);
         let fence_cost = self.fence_cost;
         let preset = self.preset;
@@ -274,7 +279,7 @@ impl Dial {
                         continue;
                     }
                     let n = c.wrapping_add(off[d] as usize);
-                    let mut nd = cur + STEP_COST[d];
+                    let mut nd = cur + STEP_COST[d] + slow_cost[slow[n] as usize & 3];
                     if FENCE_COST && (kind[n] == FENCE || kind[n] == GATE || junk[n]) {
                         nd += fence_cost;
                     }
@@ -358,7 +363,7 @@ pub fn brute_force(grid: &Grid, mode: Mode, fence_cost: i32, seeds: &[(u32, i32)
                     continue;
                 }
                 let nb = (c as isize + off[d]) as usize;
-                let nd = dist[c] + if d < 4 { STRAIGHT } else { DIAGONAL } + enter_cost(grid.kind[nb], grid.junk[nb], mode, fence_cost);
+                let nd = dist[c] + if d < 4 { STRAIGHT } else { DIAGONAL } + enter_cost(grid.kind[nb], grid.junk[nb], grid.slow_cost[grid.slow_ground[nb] as usize], mode, fence_cost);
                 if nd < dist[nb] {
                     dist[nb] = nd;
                     changed = true;

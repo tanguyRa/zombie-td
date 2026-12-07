@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::field::{self, Mode};
-use crate::level::{self, BuildingKind, LevelPack, WaterArea};
+use crate::level::{self, BarrierKind, BuildingKind, LevelPack, WaterArea};
 
 pub const WALK: u8 = 0;
 pub const BUILDING: u8 = 1;
@@ -16,6 +16,22 @@ pub const WATER: u8 = 4;
 pub const GATE: u8 = 5;
 
 pub const NO_BUILDING: u32 = u32::MAX;
+
+/// `Grid::slow_ground` types (DECISIONS.md, "Slow ground").
+pub const SLOW_NONE: u8 = 0;
+pub const SLOW_FENCE: u8 = 1;
+pub const SLOW_HEDGE: u8 = 2;
+pub const SLOW_TREE_ROW: u8 = 3;
+
+/// The slow-ground type of a barrier kind (`SLOW_NONE` for a wall).
+pub fn slow_type(kind: BarrierKind) -> u8 {
+    match kind {
+        BarrierKind::Wall => SLOW_NONE,
+        BarrierKind::Fence => SLOW_FENCE,
+        BarrierKind::Hedge => SLOW_HEDGE,
+        BarrierKind::TreeRow => SLOW_TREE_ROW,
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct BuildingInfo {
@@ -44,6 +60,16 @@ pub struct Grid {
     /// `quarantine_speed_factor` there, and zombie fields charge
     /// `fence_path_cost` to enter it (`field`). Set in prep only.
     pub junk: Vec<bool>,
+    /// Slow ground on the cell (`SLOW_*`): an OSM fence, hedge or tree row
+    /// laid on open ground. Units on foot move at its `slow_speed` there,
+    /// fields charge its `slow_cost` to enter it, vehicles never enter it.
+    /// Kept under a fence built on it, so it slows again once the fence
+    /// breaks; quarantine junk never touches it. Laid in prep only.
+    pub slow_ground: Vec<u8>,
+    /// Per `SLOW_*` type: speed factor and extra field cost
+    /// (`Config::slow_factors`, `Config::slow_costs`).
+    pub slow_speed: [f32; 4],
+    pub slow_cost: [i32; 4],
     pub buildings: Vec<BuildingInfo>,
     /// Walkable cells removed because they were cut off from the main area.
     pub enclosed_cells_removed: u32,
@@ -102,6 +128,9 @@ impl Grid {
             building: vec![NO_BUILDING; n],
             fence_hp: vec![0.0; n],
             junk: vec![false; n],
+            slow_ground: vec![SLOW_NONE; n],
+            slow_speed: cfg.slow_factors(),
+            slow_cost: cfg.slow_costs(),
             buildings: Vec::with_capacity(level.buildings.len()),
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],
@@ -146,6 +175,16 @@ impl Grid {
         }
 
         g.remove_enclosed_areas();
+
+        // Slow ground on open ground, under the level's fences (below).
+        for b in &level.barriers {
+            let pts: Vec<[f32; 2]> = b.line.iter().map(|&[x, y]| [x - ox, y - oy]).collect();
+            for c in g.rasterize_polyline(&pts) {
+                if g.kind[c] == WALK {
+                    g.lay_slow(c, slow_type(b.kind));
+                }
+            }
+        }
 
         for f in &level.fences {
             let pts: Vec<[f32; 2]> = f.iter().map(|&[x, y]| [x - ox, y - oy]).collect();
@@ -616,6 +655,36 @@ impl Grid {
         out
     }
 
+    /// Lay slow ground of type `t` on cell `c`: the slowest type wins.
+    pub fn lay_slow(&mut self, c: usize, t: u8) {
+        if self.slow_speed[t as usize] < self.slow_speed[self.slow_ground[c] as usize] {
+            self.slow_ground[c] = t;
+        }
+    }
+
+    /// Speed factor of units on foot on cell `c` (slow ground; 1 elsewhere).
+    #[inline]
+    pub fn slow_factor(&self, c: usize) -> f32 {
+        self.slow_speed[self.slow_ground[c] as usize]
+    }
+
+    /// The steps a vehicle may take from `c` (bit d: `field::DIRS[d]`):
+    /// people's steps (`step_flee`) that neither enter slow ground nor cut
+    /// a diagonal corner past it.
+    pub fn step_drive(&self, c: usize) -> u8 {
+        let off = field::offsets(self.w);
+        let slow = |d: usize| self.slow_ground[(c as isize + off[d]) as usize] != SLOW_NONE;
+        let mut m = self.step_flee[c];
+        for d in 0..8 {
+            let (dx, dy) = field::DIRS[d];
+            let corner = d >= 4 && (slow(if dx > 0 { 0 } else { 1 }) || slow(if dy > 0 { 2 } else { 3 }));
+            if slow(d) || corner {
+                m &= !(1 << d);
+            }
+        }
+        m
+    }
+
     /// Put quarantine junk on `cells` or clear it (`junk`).
     pub fn set_junk(&mut self, cells: &[u32], on: bool) {
         for &c in cells {
@@ -687,6 +756,9 @@ mod tests {
             building: vec![NO_BUILDING; n],
             fence_hp: vec![0.0; n],
             junk: vec![false; n],
+            slow_ground: vec![SLOW_NONE; n],
+            slow_speed: [1.0; 4],
+            slow_cost: [0; 4],
             buildings: Vec::new(),
             enclosed_cells_removed: 0,
             step_chase: vec![0; n],

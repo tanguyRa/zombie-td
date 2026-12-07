@@ -629,6 +629,24 @@ impl WasmMatch {
         let g = &self.m.sim().grid;
         (0..g.kind.len()).filter(|&i| g.kind[i] == sim_core::grid::WATER).map(|i| i as u32).collect()
     }
+    /// Slow-ground lines (OSM fences, hedges, tree rows) of the applied
+    /// chunks, whole, sim coordinates: per line `[type, points, x, y, ...]`
+    /// (type: `grid::SLOW_FENCE`, `SLOW_HEDGE` or `SLOW_TREE_ROW`).
+    pub fn slow_lines(&self) -> Vec<f32> {
+        let [ox, oy] = self.m.sim().grid.origin;
+        let applied = self.m.applied_blocks();
+        let mut out = Vec::new();
+        for c in self.m.chunks().filter(|c| applied.contains(&c.block_id)) {
+            for b in &c.barriers {
+                let t = sim_core::grid::slow_type(b.kind);
+                if t != sim_core::grid::SLOW_NONE {
+                    out.extend_from_slice(&[t as f32, b.line.len() as f32]);
+                    out.extend(b.line.iter().flat_map(|&[x, y]| [x - ox, y - oy]));
+                }
+            }
+        }
+        out
+    }
     /// Applied building polygons (grows as rings are revealed), flat x, y.
     pub fn building_coords(&self) -> Vec<f32> {
         self.m.sim().grid.buildings.iter().flat_map(|b| b.polygon.iter().flat_map(|p| [p[0], p[1]])).collect()

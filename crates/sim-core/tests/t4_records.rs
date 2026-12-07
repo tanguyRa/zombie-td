@@ -53,6 +53,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (22, "2adbcffeb17f5f43", "163572520099a56e", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (23, "ba0b10722caf18fb", "163572520099a56e", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (24, "ba0b10722caf18fb", "cb6425e4cff8d40f", "7db4b51c45c8d60e", "e9b1fbac85820411"),
+    (25, "ba0b10722caf18fb", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "e9b1fbac85820411"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -646,7 +647,7 @@ struct ChunksMeta {
 fn chunks_fixture() -> (LevelPack, Vec<u64>, Vec<BuildingChunk>) {
     let meta: ChunksMeta = serde_json::from_str(&std::fs::read_to_string(fixture_path("map_chunks.meta.json")).unwrap()).unwrap();
     let chunks: Vec<BuildingChunk> = serde_json::from_str(&std::fs::read_to_string(fixture_path("map_chunks.json")).unwrap()).unwrap();
-    let shell = LevelPack { name: "map-chunks-fixture".into(), center_lat: meta.center_lat, center_lon: meta.center_lon, radius_m: Some(meta.level_radius_m), buildings: Vec::new(), fences: Vec::new(), bounds: None, water: Vec::new(), bridges: Vec::new() };
+    let shell = LevelPack { name: "map-chunks-fixture".into(), center_lat: meta.center_lat, center_lon: meta.center_lon, radius_m: Some(meta.level_radius_m), buildings: Vec::new(), fences: Vec::new(), bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new() };
     (shell, meta.initial_block_ids, chunks)
 }
 

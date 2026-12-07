@@ -317,7 +317,7 @@ pub fn run(args: &[String]) {
     let mut bench_runs: Vec<BenchRun> = Vec::new();
     for &p in &bench::BENCH_POPS {
         eprintln!("[report] native bench {p} agents, {ticks} ticks");
-        bench_runs.push(bench::run_native(p, ticks));
+        bench_runs.push(bench::run_native(bench::BENCH_LEVEL, p, ticks));
     }
     let mut wasm_note = None;
     if !skip_wasm {

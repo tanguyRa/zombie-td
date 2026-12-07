@@ -277,6 +277,9 @@ export interface Geometry {
   buildingInfo: Float32Array;
   /** Water cell indices (row-major on the grid, WasmMatch.water_cells). */
   waterCells: Uint32Array;
+  /** Slow-ground lines of the applied chunks, per line [type (1 fence,
+   *  2 hedge, 3 tree row), points, x, y, ...] (WasmMatch.slow_lines). */
+  slowLines: Float32Array;
 }
 
 export interface Perf {

@@ -237,7 +237,14 @@ test("a streamed run without its map asks for the bundle, then replays on it", a
   initSync({ module: readFileSync(new URL("../src/wasm/pkg/sim_wasm_bg.wasm", import.meta.url)) });
   const fx = `${REPO}crates/sim-core/tests/fixtures`;
   const meta = JSON.parse(readFileSync(`${fx}/map_chunks.meta.json`, "utf8")) as { center_lat: number; center_lon: number; level_radius_m: number };
-  const chunks = JSON.parse(readFileSync(`${fx}/map_chunks.json`, "utf8")) as { block_id: number }[];
+  const chunks = JSON.parse(readFileSync(`${fx}/map_chunks.json`, "utf8")) as { block_id: number; bounds: number[]; barriers?: unknown[] }[];
+  // Slow ground in every block (a fence, a hedge and a tree row across its
+  // middle): the replay view draws it too.
+  for (const c of chunks) {
+    const [x0, y0, x1, y1] = c.bounds;
+    const y = (y0 + y1) / 2;
+    c.barriers = (["fence", "hedge", "tree_row"] as const).map((kind, k) => ({ kind, line: [[x0 + 5, y + 6 * k], [x1 - 5, y + 6 * k]] }));
+  }
   const shell = { name: "streamed", center_lat: meta.center_lat, center_lon: meta.center_lon, radius_m: meta.level_radius_m, buildings: [], fences: [] };
   const m = WasmMatch.new_streaming(JSON.stringify(shell), JSON.stringify({ seed: "4" }), JSON.stringify(chunks));
   m.apply(JSON.stringify({ type: "start_wave" }));
@@ -258,6 +265,7 @@ test("a streamed run without its map asks for the bundle, then replays on it", a
   await pick(page, [{ name: "map.json", text: bundle }]);
   await expect.poll(() => hook(page, (h) => h.screen)).toBe("game");
   expect((await replay(page)).mapFrom).toBe("map bundle");
+  await expect.poll(() => hook(page, (h) => h.drawn.slowLines.every((n) => n > 0))).toBe(true);
   await runToEnd(page);
   const r = await replay(page);
   expect(r.error).toBeNull();

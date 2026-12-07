@@ -97,6 +97,23 @@ test("OSM walls of the map data are drawn apart from the player's fences", async
   // Without walls in the map data no fence cell is a wall (the other tests).
 });
 
+test("OSM fences, hedges and tree rows of the map data are drawn as slow ground", async ({ page, routeExternal }) => {
+  // Three lines across the centre, 20 m apart, ids after the level's ways.
+  const at = (id: number, y: number, tags: Record<string, string>) => ({ ...wayFromPolygon(id, [[-60, y], [60, y]], PLACE.lat, PLACE.lon), tags });
+  const lines = [at(2, 20, { barrier: "fence" }), at(3, 40, { barrier: "hedge" }), at(4, 60, { natural: "tree_row" })];
+  const ov = fixtureOverpass([...waysFromLevel(level), ...lines]);
+  await ov.install(routeExternal);
+  await openPicked(page);
+  // Each line is in every block it touches (whole): at least one piece of
+  // each, the tree row in dashes.
+  await expect.poll(() => hook(page, (h) => h.drawn.slowLines.every((n) => n > 0))).toBe(true);
+  expect(await hook(page, (h) => h.drawn.layers)).toContain("slow-lines");
+  const [fences, hedges, dashes] = await hook(page, (h) => h.drawn.slowLines);
+  expect(dashes).toBeGreaterThan(Math.max(fences, hedges));
+  // Slow ground is not a wall.
+  expect(await hook(page, (h) => h.drawn.wallCells)).toBe(0);
+});
+
 test("a picked place streams its map: first blocks, background rings, a slow then failing block, Retry loading, no re-fetch, headless verify, cached revisit", async ({ page, routeExternal }, info) => {
   // Alone: about 25 s in each browser; with the whole suite on three
   // workers, up to ~3x more.

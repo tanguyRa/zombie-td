@@ -366,8 +366,9 @@ fn job_grid<'a>(grid: &'a Grid, frozen: &'a [FrozenGrid; 2], src: JobGrid, versi
         }
         JobGrid::Frozen(e) => {
             let f = &frozen[e];
-            // Junk only changes in prep, never under a job: the live copy.
-            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee, step_swim: &f.step_swim, junk: &grid.junk }
+            // Junk and slow ground only change in prep, never under a job:
+            // the live copy.
+            FieldGrid { w: grid.w, kind: &f.kind, step_chase: &f.step_chase, step_flee: &f.step_flee, step_swim: &f.step_swim, junk: &grid.junk, slow_ground: &grid.slow_ground, slow_cost: grid.slow_cost }
         }
     }
 }
@@ -618,6 +619,8 @@ impl Sim {
     pub fn with_capacity(grid: Grid, cfg: Config, capacity: usize, seed: u64) -> Sim {
         let cells = grid.w * grid.h;
         let bucket_m = cfg.hash_bucket_m;
+        // The largest extra cost of entering a slow cell (`Dial::new`).
+        let slow = cfg.slow_costs().into_iter().max().unwrap_or(0);
         let hash_w = ((grid.w as f32 * grid.cell) / bucket_m).ceil() as usize + 1;
         let hash_h = ((grid.h as f32 * grid.cell) / bucket_m).ceil() as usize + 1;
         let n = capacity;
@@ -674,10 +677,10 @@ impl Sim {
             field_cells: cells,
             chase_work: cells,
             threat_work: 2 * cells,
-            chase_dial: Dial::new(cfg.fence_path_cost),
-            swim_dial: Dial::new(cfg.fence_path_cost + cfg.swim_water_cost()),
-            threat_dial: Dial::new(cfg.fence_path_cost),
-            flee_dial: Dial::new(cfg.fence_path_cost),
+            chase_dial: Dial::new(cfg.fence_path_cost + slow),
+            swim_dial: Dial::new(cfg.fence_path_cost + cfg.swim_water_cost() + slow),
+            threat_dial: Dial::new(cfg.fence_path_cost + slow),
+            flee_dial: Dial::new(slow),
             flee_base: Vec::new(),
             flee_base_version: None,
             flee_counts: Vec::new(),
@@ -1704,11 +1707,13 @@ impl Sim {
             let seed = off - (th as f32 * k) as i32;
             let mut best = seed;
             let mut m = g.step_flee[c];
+            // A step in from a capped cell also pays this cell's slow ground.
+            let slow = g.slow_cost[g.slow_ground[c] as usize];
             while m != 0 {
                 let d = m.trailing_zeros() as usize;
                 m &= m - 1;
                 if threat[(c as isize + offs[d]) as usize] >= cap {
-                    best = best.min(if d < 4 { field::STRAIGHT } else { field::DIAGONAL });
+                    best = best.min(slow + if d < 4 { field::STRAIGHT } else { field::DIAGONAL });
                     if d < 4 {
                         break;
                     }
@@ -1778,7 +1783,8 @@ impl Sim {
             doors.sort_unstable();
             doors.dedup();
             self.shelter.resize(g.kind.len(), INF);
-            Dial::new(0).run(g, Mode::Flee, 0, &mut self.shelter, doors.into_iter().map(|c| (c, 0)), false);
+            let slow = g.slow_cost.into_iter().max().unwrap_or(0);
+            Dial::new(slow).run(g, Mode::Flee, 0, &mut self.shelter, doors.into_iter().map(|c| (c, 0)), false);
         }
         self.shelter_for = Some(open);
         // The corridors leading to an open door of a safe zone with room.
@@ -1964,14 +1970,16 @@ impl Sim {
     /// within its reach (`radius_m`) get on while it has seats, in index
     /// order (`SHELTERED` with the bus's tower index: still civilians, never
     /// bitten). With seats left it drives its `path` to the nearest cell
-    /// holding a civilian (`path_to_civilians`, planned again when it ends;
-    /// none found: it looks again a second later, `cooldown`). Full, or with
-    /// people on board and no civilians to drive to, it drives down the
-    /// shelter field; on an open door of a safe zone with room, as many as
-    /// fit go in, and in a fenced safe zone (`safe_area`) everyone gets out
-    /// there as a civilian. Civilians standing in a fenced safe zone are
-    /// never picked up nor driven to. It keeps to the cells people walk
-    /// (`step_flee`), one cell centre at a time.
+    /// holding a civilian (`bus_route`, planned again when it ends; none
+    /// found: it looks again a second later, `cooldown`). Full, or with
+    /// people on board and no civilians to drive to, it drives its `path`
+    /// to the nearest cell where the shelter field is 0 (with seats left it
+    /// still looks for civilians every second); on an open door of a safe
+    /// zone with room, as many as fit go in, and in a fenced safe zone
+    /// (`safe_area`) everyone gets out there as a civilian. Civilians
+    /// standing in a fenced safe zone are never picked up nor driven to.
+    /// It keeps to the cells vehicles drive (`Grid::step_drive`: no slow
+    /// ground), one cell centre at a time.
     fn drive_bus(&mut self, t: usize) {
         let tw = &mut self.towers[t];
         if tw.hp <= 0.0 {
@@ -1993,19 +2001,19 @@ impl Sim {
         }
         let crew = self.towers[t].crew;
         let c = self.grid.cell_of(x, y);
-        if crew == seats {
+        let to_shelter = self.towers[t].path.last().is_some_and(|p| self.shelter.get(self.grid.cell_of(p[0], p[1])) == Some(&0));
+        if crew == seats && !to_shelter {
             self.towers[t].path.clear();
-        } else if self.towers[t].path.is_empty() && self.towers[t].cooldown == 0 {
-            let path = self.path_to_civilians(c);
-            if path.is_empty() {
+        }
+        if (self.towers[t].path.is_empty() || (to_shelter && crew < seats)) && self.towers[t].cooldown == 0 {
+            let (path, civilians) = self.bus_route(c, crew < seats, crew > 0);
+            if !civilians {
                 self.towers[t].cooldown = self.cfg.tick_hz;
             }
             self.towers[t].path = path;
         }
-        let target = if let Some(&p) = self.towers[t].path.first() {
-            Some(p)
-        } else if crew > 0 && !self.shelter.is_empty() {
-            if self.shelter[c] == 0 {
+        let Some(&[tx, ty]) = self.towers[t].path.first() else {
+            if crew > 0 && self.shelter.get(c) == Some(&0) {
                 if self.in_safe_area(c) {
                     self.let_out(t);
                 } else if let Some(s) = self.towers.iter().position(|s| s.has_room() && s.doors.binary_search(&(c as u32)).is_ok()) {
@@ -2020,14 +2028,9 @@ impl Sim {
                         }
                     }
                 }
-                return;
             }
-            let off = field::offsets(self.grid.w);
-            field::downhill_masked(self.grid.step_flee[c], &self.shelter, c, &off).map(|d| self.grid.cell_center((c as isize + off[d]) as usize))
-        } else {
-            None
+            return;
         };
-        let Some([tx, ty]) = target else { return };
         let tw = &mut self.towers[t];
         let (dx, dy) = (tx - x, ty - y);
         let dist = (dx * dx + dy * dy).sqrt();
@@ -2042,30 +2045,46 @@ impl Sim {
         }
     }
 
-    /// Cell centres from cell `from` (excluded, unless it is the end) to
-    /// the nearest cell holding a civilian outside a fenced safe zone, by
-    /// breadth-first search over the steps people take (`step_flee`,
-    /// directions in order). Empty: no civilian can be reached.
-    fn path_to_civilians(&self, from: usize) -> Vec<[f32; 2]> {
-        let mut civilians: Vec<u32> = (0..self.n).filter(|&i| self.state[i] == CIVILIAN).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).filter(|&c| !self.in_safe_area(c as usize)).collect();
-        civilians.sort_unstable();
+    /// A bus's route from cell `from`: cell centres (`from` excluded,
+    /// unless it is the end) to the nearest cell holding a civilian outside
+    /// a fenced safe zone (when `civilians`), else to the nearest cell where
+    /// the shelter field is 0 (when `shelter`), by breadth-first search over
+    /// the steps vehicles take (`Grid::step_drive`, directions in order).
+    /// Also whether it leads to civilians. Empty: nothing can be reached.
+    fn bus_route(&self, from: usize, civilians: bool, shelter: bool) -> (Vec<[f32; 2]>, bool) {
+        let mut people: Vec<u32> = Vec::new();
+        if civilians {
+            people = (0..self.n).filter(|&i| self.state[i] == CIVILIAN).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).filter(|&c| !self.in_safe_area(c as usize)).collect();
+            people.sort_unstable();
+        }
+        let shelter = shelter && !self.shelter.is_empty();
         let off = field::offsets(self.grid.w);
         // Each reached cell's previous cell + 1 (0: not reached yet).
         let mut parent = vec![0u32; self.grid.kind.len()];
         parent[from] = from as u32 + 1;
+        let route = |parent: &[u32], end: usize| {
+            let mut path = Vec::new();
+            let mut k = end;
+            while k != from || path.is_empty() {
+                path.push(self.grid.cell_center(k));
+                k = parent[k] as usize - 1;
+            }
+            path.reverse();
+            path
+        };
+        let mut nearest_shelter = None;
         let mut queue = std::collections::VecDeque::from([from]);
         while let Some(c) = queue.pop_front() {
-            if civilians.binary_search(&(c as u32)).is_ok() {
-                let mut path = Vec::new();
-                let mut k = c;
-                while k != from || path.is_empty() {
-                    path.push(self.grid.cell_center(k));
-                    k = parent[k] as usize - 1;
-                }
-                path.reverse();
-                return path;
+            if people.binary_search(&(c as u32)).is_ok() {
+                return (route(&parent, c), true);
             }
-            let mask = self.grid.step_flee[c];
+            if shelter && nearest_shelter.is_none() && self.shelter[c] == 0 {
+                nearest_shelter = Some(c);
+                if people.is_empty() {
+                    break;
+                }
+            }
+            let mask = self.grid.step_drive(c);
             for (d, o) in off.iter().enumerate() {
                 let n = (c as isize + o) as usize;
                 if (mask >> d) & 1 != 0 && parent[n] == 0 {
@@ -2074,7 +2093,7 @@ impl Sim {
                 }
             }
         }
-        Vec::new()
+        (nearest_shelter.map_or(Vec::new(), |c| route(&parent, c)), false)
     }
 
     /// Forget the shelter and corridor fields: they are recomputed on the
@@ -2118,7 +2137,8 @@ impl Sim {
                 continue;
             }
             let c = self.grid.cell_of(self.x[i], self.y[i]);
-            let slow = if self.grid.junk[c] { cfg.quarantine_speed_factor } else { 1.0 };
+            // Quarantine junk and slow ground multiply.
+            let slow = if self.grid.junk[c] { cfg.quarantine_speed_factor } else { 1.0 } * self.grid.slow_factor(c);
             let on_corridor = self.corridor.get(c).is_some_and(|&v| v < INF);
             let (x, y) = (self.x[i], self.y[i]);
             if running && !self.alerted[i] && (on_corridor || broadcasts.iter().any(|&(bx, by, r2)| (x - bx) * (x - bx) + (y - by) * (y - by) <= r2)) {
@@ -2217,10 +2237,11 @@ impl Sim {
                 continue;
             }
             let (step, range, behaviour, [hx, hy], r) = (tw.speed_m_tick, tw.weapon.range_m, tw.behaviour, tw.home, tw.radius_m);
-            let speed = step / self.cfg.dt();
-            self.step_mul[i] = 1;
             let (x, y) = (self.x[i], self.y[i]);
             let c = self.grid.cell_of(x, y);
+            // On foot: slow ground slows them.
+            let speed = step / self.cfg.dt() * self.grid.slow_factor(c);
+            self.step_mul[i] = 1;
             let (dx, dy) = if behaviour == Behaviour::Protect {
                 match self.fleeing_centre(x, y, r) {
                     Some((mx, my)) => {
@@ -2315,7 +2336,7 @@ impl Sim {
             }
             // A swimmer follows the swim field while it is on.
             let (chase, masks) = if self.zombie_type[i] == SWIMMER && self.swimmer_chance > 0.0 { (&self.swim, &self.grid.step_swim) } else { (&self.chase, &self.grid.step_chase) };
-            let speed = if self.grid.junk[c] { base_speed * self.cfg.quarantine_speed_factor } else { base_speed };
+            let speed = if self.grid.junk[c] { base_speed * self.cfg.quarantine_speed_factor } else { base_speed } * self.grid.slow_factor(c);
             let mut target = self.nearest_of_state(x, y, seek_r, PREY, i);
             if let Some((j, d2)) = target {
                 if self.bite_cd[i] == 0 && d2 <= bite_r * bite_r {
@@ -3008,6 +3029,10 @@ impl Sim {
         h.u64(s.first_breach_tick.is_some() as u64);
         h.f32s(&self.spawn_x[..self.n]);
         h.f32s(&self.spawn_y[..self.n]);
+        // Only with slow ground, so hashes of maps without it are unchanged.
+        if self.grid.slow_ground.iter().any(|&t| t != 0) {
+            h.i32s(self.grid.slow_ground.iter().map(|&t| t as i32));
+        }
         // Only once a fence encloses an area, so hashes without one are unchanged.
         if !self.safe_area.is_empty() {
             h.u64(self.safe_area_for.is_some() as u64);

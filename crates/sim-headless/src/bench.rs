@@ -60,8 +60,9 @@ impl BenchRun {
     }
 }
 
-pub fn run_native(population: u32, ticks: u32) -> BenchRun {
-    let level = load_level(BENCH_LEVEL);
+/// `level`: a `levels/` name or a level pack file (`load_level`).
+pub fn run_native(level: &str, population: u32, ticks: u32) -> BenchRun {
+    let level = load_level(level);
     let mut sim = Sim::new(&level, load_config(), population, BENCH_SEED);
     sim.start();
     let mut clock = WallClock::new();

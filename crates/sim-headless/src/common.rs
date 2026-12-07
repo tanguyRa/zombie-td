@@ -12,7 +12,8 @@ pub fn load_level(name: &str) -> LevelPack {
     match name {
         "walled_compound" => sim_core::level::walled_compound(),
         _ => {
-            let p = repo_root().join("levels").join(format!("{name}.json"));
+            // A level pack file, or a name under levels/.
+            let p = if name.ends_with(".json") { std::path::PathBuf::from(name) } else { repo_root().join("levels").join(format!("{name}.json")) };
             let s = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
             LevelPack::from_json(&s).unwrap()
         }

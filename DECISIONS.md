@@ -3891,7 +3891,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   lets in as many as fit (a bus is not itself a safe zone:
   `Tower::has_room` excludes units). With no safe zone with room it waits,
   full. It moves cell centre to cell centre on cells people walk, so it
-  never crosses a fence, water or a wall. The chase field was the first
+  never crosses a fence, water or a wall (since "Slow ground", on cells
+  vehicles drive, one search to civilians or a safe zone: `bus_route`). The chase field was the first
   try: it is seeded on held buildings' doors too, so an empty bus parked
   at a garrison's door forever.
 - **Wrecking the bus**: zombies claw it like the armored car, which now
@@ -4026,3 +4027,77 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   24 (`GOLDEN_HASHES`: config `cb6425e4cff8d40f`; final, cards and map
   hashes as in 23). The committed levels have no barriers, so no golden
   game moved.
+
+## Slow ground
+
+- **A layer, not a cell kind:** `Grid::slow_ground` holds each cell's
+  slow type (`SLOW_NONE`, `SLOW_FENCE`, `SLOW_HEDGE`, `SLOW_TREE_ROW`)
+  beside `kind`. OSM fences (`barrier=fence|railing|wire_fence|chain|
+  handrail`), hedges and tree rows are laid at the reveal like walls: a
+  line's cells (`rasterize_polyline`) whose centre is inside its chunk's
+  `bounds` are marked (`Match::osm_slow`, the slowest type where lines
+  overlap, by `slow_ground_factor`) and laid when their ring opens, on open
+  ground only (building > water > wall > slow ground). It is not the
+  Quarantine zone's `junk` (set and cleared in prep): pulling a zone down
+  never clears a hedge. A fence built on slow ground keeps it underneath,
+  so it slows again once the fence breaks. It only changes in prep, so
+  field jobs read the live layer like junk (no frozen copy).
+- **Speed:** civilians, zombies, soldiers and militia (units on foot) on a
+  slow cell move at its factor, `slow_ground_factor` in
+  `config.default.json`: fence 0.5, hedge 0.35, tree row 0.75. On junk the
+  two factors multiply (soldiers ignore junk, as before).
+- **Paths:** every field charges an extra cost to enter a slow cell,
+  `STRAIGHT × (1/factor − 1)` rounded (`Config::slow_costs`: fence 10,
+  hedge 19, tree row 3), for every mode: the zombies' chase, threat and
+  swim fields, the civilians' flee field (their first extra cost) and the
+  shelter field they walk to a safe zone. A detour shorter than that cost
+  goes round (a gap a few cells away), a longer one crosses. The lazy flee
+  field seeds a zone cell next to a capped one at its step plus its slow
+  cost, as the eager reference's step does (`t1_scale` checks it in
+  lockstep on the Marais with slow lines). The Dijkstra bucket rings grow
+  by the largest slow cost (`Dial::new`). Threat values grow on slow
+  ground, so the wake radius and the flee cap (field units) reach less far
+  across hedges: people behind a hedge wake later.
+- **Vehicles never enter it:** the Evac bus drives `Grid::step_drive`, the
+  civilians' steps minus those into slow ground or cutting a diagonal
+  corner past it (walls are fence cells, which people's steps already
+  refuse; a gate in a wall and a broken wall cell are open). Its route
+  to civilians and now also to a safe zone is one breadth-first search
+  (`Sim::bus_route`, was `path_to_civilians` plus a walk down the shelter
+  field, whose cost follows people's rules): civilians first while seats
+  are left, else the nearest cell where the shelter field is 0, kept as
+  its `path`; with seats left it still looks for civilians every second.
+  Nothing reachable: its usual one-second `cooldown`. It can't be played
+  on slow ground ("can't stand on a fence, hedge or tree row"). The
+  Armored patrol drives straight lines and never reads the grid: a route
+  (closed back to its first point) whose rasterized cells hold slow ground
+  or a standing OSM wall cell is refused when played ("can't drive across
+  a wall, fence, hedge or tree row"); buildings stay as they were. The
+  River patrol stays on water.
+- **Level packs:** `LevelPack` gains `barriers` (omitted when empty);
+  `Grid::from_level` lays their slow ground (walls are not laid there: a
+  level pack has no gates, and a whole-level match lays them at the
+  reveal, since `Match::new` hands them to its one chunk). They enter the
+  level's snapshot hash through that chunk, so the committed levels (none
+  have any) keep theirs. `tools/levelgen/levelgen.py` writes them, with the
+  block loader's tags; `sim-headless bench --level` takes a name or a
+  level file.
+- **Drawing:** `WasmMatch::slow_lines` sends the fence, hedge and tree-row
+  lines of the applied chunks with the geometry; the match and replay
+  views draw them under the fog (the parts beyond the revealed rings
+  dimmed): fences light taupe (the player's are near-black), hedges
+  dark green and wider, tree rows green dashes (3 m on, 2 m off).
+- **Cost (bench):** `sim-headless bench --level` on a level pack of
+  Cesson-Sévigné by Rennes (48.1185, -1.634; `levelgen.py`, 650 m, 710
+  buildings, 202 hedges, 126 fences, 36 tree rows, 83 walls, not
+  committed), 100,000 people, 3,000 ticks, native, two runs each, before
+  (61af3fb, which ignores the lines) and after: the fields phase went from
+  3.8 to 4.5 ms a tick (+18%: a slow-cost lookup per relaxation, and
+  costlier paths reach fewer cells per bucket), the tick mean from 15.4 to
+  14.6 ms and p50 from 16.9 to 14.3 ms (more civilians dormant, 58% to
+  68%, as threat grows across hedges), p95 from 22.6 to 23.8 ms.
+- **Hashes:** `wave_state_hash` eats the layer only when a cell is slow,
+  so maps without it keep their hashes. The new tunable moved the config
+  hash: `SIM_RULES_VERSION` 25 (`GOLDEN_HASHES`: config
+  `e4a860ff7588a0b2`; final, cards and map hashes as in 24). No committed
+  level has barriers, so no golden game moved.

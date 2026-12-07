@@ -680,7 +680,7 @@ fn ring_cfg(rings: &[f32]) -> Config {
 }
 
 fn disc_level(radius_m: f32, buildings: Vec<Building>) -> LevelPack {
-    LevelPack { name: "t2-review".into(), center_lat: 0.0, center_lon: 0.0, radius_m: Some(radius_m), buildings, fences: vec![], bounds: None, water: Vec::new(), bridges: Vec::new() }
+    LevelPack { name: "t2-review".into(), center_lat: 0.0, center_lon: 0.0, radius_m: Some(radius_m), buildings, fences: vec![], bounds: None, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new() }
 }
 
 /// Every live agent stands on a walkable cell.

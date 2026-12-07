@@ -174,6 +174,12 @@ interface Bld {
   scale: number;
 }
 let buildings: Bld[] = [];
+/** A drawn piece of an OSM fence, hedge or tree row (slow ground, from the
+ *  applied chunks): `type` 1 fence, 2 hedge, 3 tree row (dashed). */
+type SlowLine = { type: number; path: [number, number][] };
+let slowLines: SlowLine[] = [];
+/** Fences light taupe (the player's are near-black), hedges dark green, tree rows green. */
+const SLOW_RGBA: Record<number, [number, number, number, number]> = { 1: [156, 146, 124, 230], 2: [34, 92, 44, 235], 3: [76, 150, 64, 220] };
 const BANDS = ["small", "medium", "large", "landmark"];
 /** A building's size band, and the range a garrison of `card` (or the
  *  radius a buff, broadcast station or engineers, the capacity a safe zone
@@ -1469,6 +1475,18 @@ function renderLayers(pos: F32, col: U8) {
   const inspectedCells = inspectedFenceCells();
   const reach = targetingRing();
   const layers: unknown[] = [
+    // Under the fog: the parts of a line beyond the revealed rings are dimmed.
+    slowLines.length > 0 &&
+      new PathLayer({
+        ...g,
+        id: "slow-lines",
+        data: slowLines,
+        getPath: (d: SlowLine) => d.path,
+        getColor: (d: SlowLine) => SLOW_RGBA[d.type],
+        getWidth: (d: SlowLine) => (d.type === 2 ? 1.6 : 1),
+        widthUnits: "meters",
+        widthMinPixels: 1.5,
+      }),
     new SolidPolygonLayer({ ...g, id: "outside", data: [fog.outside], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 160] }),
     fog.ring && new SolidPolygonLayer({ ...g, id: "fog", data: [fog.ring], getPolygon: (d: number[][][]) => d as never, getFillColor: [16, 18, 22, 95] }),
     waterImage &&
@@ -1853,11 +1871,12 @@ function renderLayers(pos: F32, col: U8) {
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
     wallCells: fenceData.filter((f) => f.wall).length,
     wallGateCells: gateData.filter((f) => f.wall).length,
+    slowLines: [1, 2, 3].map((t) => slowLines.filter((l) => l.type === t).length) as [number, number, number],
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0 };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1959,6 +1978,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       hashLines = [];
       fieldImage = null;
       waterImage = safeAreaImage = null;
+      slowLines = [];
       safeAreaCells = new Uint32Array(0);
       fogCache = null;
       pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], broadcastData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [], corridorData: [] };
@@ -2073,8 +2093,40 @@ function buildCellImage(cells: Uint32Array, w: number, h: number, rgba: number[]
   return c;
 }
 
+/** Tree rows are dashed: 3 m on, 2 m off along the line. */
+function dashes(path: [number, number][]): [number, number][][] {
+  const out: [number, number][][] = [];
+  const [on, period] = [3, 5];
+  let t = 0; // distance along the line at the segment start
+  for (let k = 0; k + 1 < path.length; k++) {
+    const [[ax, ay], [bx, by]] = [path[k], path[k + 1]];
+    const len = Math.hypot(bx - ax, by - ay);
+    const at = (d: number): [number, number] => [ax + ((bx - ax) * d) / len, ay + ((by - ay) * d) / len];
+    for (let d = -(t % period); d < len; d += period) {
+      const [d0, d1] = [Math.max(0, d), Math.min(len, d + on)];
+      if (d1 > d0) out.push([at(d0), at(d1)]);
+    }
+    t += len;
+  }
+  return out;
+}
+
+/** WasmMatch.slow_lines' flat form as drawn pieces. */
+function parseSlowLines(raw: Float32Array): SlowLine[] {
+  const out: SlowLine[] = [];
+  for (let i = 0; i < raw.length; ) {
+    const [type, n] = [raw[i], raw[i + 1]];
+    const path: [number, number][] = [];
+    for (let k = 0; k < n; k++) path.push([raw[i + 2 + 2 * k], raw[i + 3 + 2 * k]]);
+    i += 2 + 2 * n;
+    for (const p of type === 3 ? dashes(path) : [path]) out.push({ type, path: p });
+  }
+  return out;
+}
+
 function setGeometry(g: Geometry) {
   waterImage = level ? buildCellImage(g.waterCells, level.gridW, level.gridH, [58, 110, 165, 200]) : null;
+  slowLines = parseSlowLines(g.slowLines);
   buildings = [];
   const o = g.buildingOffsets;
   const c = g.buildingCoords;
@@ -2149,6 +2201,7 @@ async function newMatch() {
   lures = new Float32Array(0);
   buildings = [];
   waterImage = safeAreaImage = null;
+  slowLines = [];
   safeAreaCells = new Uint32Array(0);
   inspected = null;
   keepPending = null;
@@ -2280,6 +2333,7 @@ function enterReplay(src: ReplaySource) {
   lures = new Float32Array(0);
   buildings = [];
   waterImage = safeAreaImage = null;
+  slowLines = [];
   safeAreaCells = new Uint32Array(0);
   inspected = null;
   clearSelection();

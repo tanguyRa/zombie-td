@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::{Behaviour, CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
-use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WALL, WATER};
+use crate::grid::{slow_type, Grid, BUILDING, FENCE, GATE, NO_BUILDING, SLOW_NONE, WALK, WALL, WATER};
 use crate::level::{Barrier, BarrierKind, Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, FuelDitch, GamePhase, GasTrap, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
@@ -322,7 +322,7 @@ pub struct BuildingChunk {
     pub bridges: Vec<Vec<[f32; 2]>>,
     /// Barrier lines touching the block, whole (DECISIONS.md, "OSM walls"):
     /// a wall's cells inside `bounds` become fence cells when revealed.
-    /// Fences, hedges and tree rows are carried, with no effect yet.
+    /// Fences, hedges and tree rows inside `bounds` are slow ground.
     /// Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub barriers: Vec<Barrier>,
@@ -817,6 +817,9 @@ pub struct Match {
     /// OSM wall cells marked by the chunks applied so far (`OSM_WALL`, with
     /// `OSM_GATE` where a gate stands on one), laid when their ring opens.
     osm_wall: Vec<u8>,
+    /// Slow ground (`grid::SLOW_*`, the slowest type where lines overlap)
+    /// marked by the chunks applied so far, laid when its ring opens.
+    osm_slow: Vec<u8>,
     chunks: BTreeMap<u64, StoredChunk>,
     loaded: Vec<bool>,
     /// Cells of each wave's ring (index wave - 1) not covered by any chunk yet.
@@ -877,13 +880,14 @@ impl Match {
         shell.buildings = Vec::new();
         shell.water = Vec::new();
         shell.bridges = Vec::new();
+        shell.barriers = Vec::new();
         let all = BuildingChunk {
             block_id: 0,
             bounds: [f32::MIN, f32::MIN, f32::MAX, f32::MAX],
             buildings: level.buildings.clone(),
             water: level.water.clone(),
             bridges: level.bridges.clone(),
-            barriers: Vec::new(),
+            barriers: level.barriers.clone(),
             gates: Vec::new(),
         };
         let mut m = Match::new_streaming_with_cards(&shell, cfg, cards, setup, vec![all])?;
@@ -900,6 +904,9 @@ impl Match {
 
     pub fn new_streaming_with_cards(shell: &LevelPack, cfg: Config, cards: CardDb, setup: MatchSetup, chunks: Vec<BuildingChunk>) -> Result<Match, MatchError> {
         cfg.match_.validate(cfg.wave8_radius_m).map_err(MatchError::InvalidConfig)?;
+        if cfg.slow_factors().iter().any(|f| !(*f > 0.0 && *f <= 1.0)) {
+            return Err(MatchError::InvalidConfig("slow_ground_factor values must be in (0, 1]".into()));
+        }
         cards.validate_deck(&setup.deck).map_err(MatchError::InvalidDeck)?;
         let (kmin, kmax) = population_multiplier_range(&cfg);
         let k = setup.population_multiplier;
@@ -908,7 +915,7 @@ impl Match {
         }
         ShellLimits::for_config(&cfg).check(shell).map_err(MatchError::BadShell)?;
         let deck_list: Vec<u16> = setup.deck.iter().map(|id| cards.index(id).expect("validated") as u16).collect();
-        if !shell.buildings.is_empty() || !shell.water.is_empty() || !shell.bridges.is_empty() {
+        if !shell.buildings.is_empty() || !shell.water.is_empty() || !shell.bridges.is_empty() || !shell.barriers.is_empty() {
             return Err(MatchError::LevelHasBuildings);
         }
         let (center, level_r) = match (shell.radius_m, shell.bounds) {
@@ -968,6 +975,7 @@ impl Match {
             cell_ring_margin,
             level_fence,
             osm_wall: vec![0; cells],
+            osm_slow: vec![SLOW_NONE; cells],
             chunks: BTreeMap::new(),
             loaded: vec![false; cells],
             missing,
@@ -1471,6 +1479,10 @@ impl Match {
                     return Err(ActionError::OutsideRevealed);
                 }
                 let [x, y] = self.open_ground(*p)?;
+                let g = &self.state.sim.grid;
+                if g.slow_ground[g.cell_of(x, y)] != SLOW_NONE {
+                    return Err(ActionError::Placement { reason: format!("{} can't stand on a fence, hedge or tree row", def.name) });
+                }
                 // A unit with seats and no weapon (a safe zone's tower off any building).
                 let mut bus = Tower::shelter(NO_BUILDING, x, y, *seats);
                 (bus.speed_m_tick, bus.hp, bus.max_hp, bus.radius_m) = (speed_m_s * self.cfg.dt(), *hp, *hp, *reach_m);
@@ -1479,6 +1491,15 @@ impl Match {
             (Effect::Troop { behaviour: Behaviour::Patrol, speed_m_s, hp, weapon, .. }, Target::Polyline(pts)) if !pts.is_empty() => {
                 if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
                     return Err(ActionError::OutsideRevealed);
+                }
+                // It drives straight lines, closing the loop: none may cross
+                // a standing OSM wall cell (a gate in one is an opening) or
+                // slow ground (the rasterized line fills diagonal corners).
+                let g = &self.state.sim.grid;
+                let mut route = pts.clone();
+                route.push(pts[0]);
+                if g.rasterize_polyline(&route).into_iter().any(|c| g.slow_ground[c] != SLOW_NONE || (self.is_osm_wall(c) && g.kind[c] == FENCE)) {
+                    return Err(ActionError::Placement { reason: format!("{} can't drive across a wall, fence, hedge or tree row", def.name) });
                 }
                 // The route back to its first point closes the loop.
                 let mut path = pts[1..].to_vec();
@@ -2217,16 +2238,22 @@ impl Match {
                     st.base[c] = WATER;
                 }
             }
-            // OSM walls: this block's cells on a wall line, and gates on
-            // them, marked now and laid with the ring (below).
+            // OSM walls (this block's cells on a wall line, and gates on
+            // them) and slow ground (the slowest type on a cell), marked
+            // now and laid with the ring (below).
             let g = &st.sim.grid;
             let local = |&[x, y]: &[f32; 2]| [x - g.origin[0], y - g.origin[1]];
             if let Some((x0, y0, x1, y1)) = g.cells_in_bounds(sc.chunk.bounds) {
                 let inside = |c: usize| (x0..=x1).contains(&(c % g.w)) && (y0..=y1).contains(&(c / g.w));
-                for b in sc.chunk.barriers.iter().filter(|b| b.kind == BarrierKind::Wall) {
+                for b in &sc.chunk.barriers {
                     let pts: Vec<[f32; 2]> = b.line.iter().map(local).collect();
+                    let t = slow_type(b.kind);
                     for c in g.rasterize_polyline(&pts).into_iter().filter(|&c| inside(c)) {
-                        self.osm_wall[c] |= OSM_WALL;
+                        if b.kind == BarrierKind::Wall {
+                            self.osm_wall[c] |= OSM_WALL;
+                        } else if g.slow_speed[t as usize] < g.slow_speed[self.osm_slow[c] as usize] {
+                            self.osm_slow[c] = t;
+                        }
                     }
                 }
             }
@@ -2252,6 +2279,10 @@ impl Match {
             }
             if rc == k {
                 g.kind[c] = st.base[c];
+                // Slow ground on open ground only, a wall winning over it.
+                if st.base[c] == WALK && self.osm_wall[c] & OSM_WALL == 0 {
+                    g.slow_ground[c] = self.osm_slow[c];
+                }
                 if self.osm_wall[c] & OSM_WALL != 0 && st.base[c] == WALK {
                     g.kind[c] = if self.osm_wall[c] & OSM_GATE != 0 { GATE } else { FENCE };
                     g.fence_hp[c] = self.cfg.osm_wall_cell_hp;

@@ -114,7 +114,8 @@ fn a_wall_is_tough_fence_cells_on_open_ground_inside_its_block_and_ring() {
     assert_eq!(at(g, 1.0, 21.0).0, WALK, "the east block's part is not laid by the west block");
     assert_eq!(at(g, -51.0, 21.0).0, BUILDING, "buildings win");
     assert!(m.is_osm_wall(cell(g, -11.0, 21.0)) && !m.is_osm_wall(cell(g, 1.0, 21.0)));
-    // Fences, hedges and tree rows have no effect yet, nor a gate off a wall.
+    // Fences, hedges and tree rows stay open ground (slow ground,
+    // `slow_ground.rs`), and a gate off a wall does nothing.
     for y in [-21.0, -31.0, -41.0] {
         assert_eq!(at(g, -11.0, y).0, WALK);
         assert_eq!(at(g, -21.0, y).0, WALK);

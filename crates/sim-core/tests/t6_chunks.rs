@@ -46,6 +46,7 @@ fn shell(meta: &Meta) -> LevelPack {
         bounds: None,
         water: Vec::new(),
         bridges: Vec::new(),
+        barriers: Vec::new(),
     }
 }
 
