@@ -385,10 +385,12 @@ test("a fence card fences off an area: corners by click, closed outline, Confirm
     [cx + 40, cy - 30],
     [cx, cy + 40],
   ];
-  const closed = [...tri, tri[0]];
-  const want = (await hookWith(page, (h, p) => h.fenceLength(p), closed))!;
-  expect(want).toBeGreaterThan(20);
-  expect(want).toBeLessThanOrEqual(400);
+  // The clicked corners land within a pixel of these, so the expected length
+  // is taken from the corners as clicked (see below).
+  const planned = (await hookWith(page, (h, p) => h.fenceLength(p), [...tri, tri[0]]))!;
+  expect(planned).toBeGreaterThan(20);
+  expect(planned).toBeLessThanOrEqual(400);
+  let want = 0;
   const err = await uiAction(page, async () => {
     await clickCard(page, 1);
     await expect(page.locator("#h-supply")).toHaveText("12 (2 held)");
@@ -397,6 +399,9 @@ test("a fence card fences off an area: corners by click, closed outline, Confirm
       await expect.poll(() => hook(page, (h) => h.fence?.corners.length)).toBe(i + 1);
     }
     await expect.poll(() => hook(page, (h) => h.fence?.canConfirm)).toBe(true);
+    const corners = (await hook(page, (h) => h.fence!.corners)) as [number, number][];
+    want = (await hookWith(page, (h, p) => h.fenceLength(p), [...corners, corners[0]]))!;
+    expect(want).toBeCloseTo(planned, -1);
     // A click back on the first corner closes the area and confirms it.
     await clickSim(page, tri[0][0], tri[0][1]);
   });
