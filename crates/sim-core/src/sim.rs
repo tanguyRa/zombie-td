@@ -158,7 +158,8 @@ pub struct Tower {
     pub agent: u32,
     /// How a soldier moves (`Hunt` for everything else).
     pub behaviour: Behaviour,
-    /// A guard's point and how far it strays from it; an escort's radius.
+    /// A guard's point and how far it strays from it; an escort's radius;
+    /// a broadcast station's reach (a building tower with no weapon).
     pub home: [f32; 2],
     pub radius_m: f32,
     /// A match garrison's building HP: zombies at its doors break it down,
@@ -274,6 +275,15 @@ impl Tower {
     pub fn shelter(building: u32, x: f32, y: f32, capacity: u32) -> Tower {
         let none = Weapon { range_m: 0.0, min_range_m: 0.0, damage: 0, period_ticks: 0, splash_m: 0.0, aim: crate::cards::Aim::Nearest };
         Tower { capacity, ..Tower::garrison(building, x, y, none) }
+    }
+    /// A broadcast station in `building`, at (x, y), reaching `radius_m`.
+    /// It has no weapon.
+    pub fn broadcast(building: u32, x: f32, y: f32, radius_m: f32) -> Tower {
+        Tower { radius_m, ..Tower::shelter(building, x, y, 0) }
+    }
+    /// A broadcast station still standing: civilians within `radius_m` wake.
+    pub fn broadcasting(&self) -> bool {
+        !self.is_unit() && self.radius_m > 0.0 && self.hp > 0.0
     }
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
@@ -485,6 +495,18 @@ pub struct Sim {
     pub shelter: Vec<i32>,
     /// The towers `shelter` was computed for (None: recompute next tick).
     pub(crate) shelter_for: Option<Vec<u32>>,
+    /// Evacuation corridors: each route's open cells in order, the last a
+    /// door of a safe zone.
+    pub corridors: Vec<Vec<u32>>,
+    /// Steps left to the end of the nearest corridor route a cell is on or
+    /// next to (`INF` elsewhere), over the routes whose last cell is an open
+    /// door of a safe zone with room (`shelter` 0). Empty: none. Rebuilt
+    /// with `shelter`.
+    pub corridor: Vec<i32>,
+    /// Civilians sent to a safe zone this wave (broadcast station,
+    /// megaphone, corridor): awake while one can be reached, even with no
+    /// zombie near. Cleared when the next prep opens.
+    pub alerted: Vec<bool>,
     /// Area attacks in progress (match tactical cards).
     pub effects: Vec<AreaEffect>,
     /// Traps on the map (match trap cards); they last the whole match.
@@ -652,6 +674,9 @@ impl Sim {
             towers: Vec::new(),
             shelter: Vec::new(),
             shelter_for: None,
+            corridors: Vec::new(),
+            corridor: Vec::new(),
+            alerted: vec![false; n],
             effects: Vec::new(),
             spikes: Vec::new(),
             mines: Vec::new(),
@@ -1733,6 +1758,32 @@ impl Sim {
             Dial::new(0).run(g, Mode::Flee, 0, &mut self.shelter, doors.into_iter().map(|c| (c, 0)), false);
         }
         self.shelter_for = Some(open);
+        // The corridors leading to an open door of a safe zone with room.
+        self.corridor.clear();
+        let active: Vec<&Vec<u32>> = self.corridors.iter().filter(|r| r.last().is_some_and(|&end| self.shelter.get(end as usize) == Some(&0))).collect();
+        if active.is_empty() {
+            return;
+        }
+        self.corridor.resize(self.grid.kind.len(), INF);
+        for route in &active {
+            for (k, &c) in route.iter().enumerate() {
+                let v = &mut self.corridor[c as usize];
+                *v = (*v).min((route.len() - 1 - k) as i32);
+            }
+        }
+        // And one cell around the route, one step farther: someone cutting
+        // a corner of its staircase stays on it.
+        let off = field::offsets(self.grid.w);
+        for route in &active {
+            for &c in route.iter() {
+                let v = self.corridor[c as usize] + 1;
+                for o in off {
+                    if let Some(n) = self.corridor.get_mut((c as isize + o) as usize) {
+                        *n = (*n).min(v);
+                    }
+                }
+            }
+        }
     }
 
     /// The wave is over: everyone inside a safe zone comes out as a
@@ -1756,11 +1807,21 @@ impl Sim {
         self.reset_shelter();
     }
 
-    /// Forget the shelter field: it is recomputed on the next running tick
-    /// (a new wave: the grid may have changed in prep).
+    /// Forget the shelter and corridor fields: they are recomputed on the
+    /// next running tick (a new wave: the grid may have changed in prep).
     pub(crate) fn reset_shelter(&mut self) {
         self.shelter.clear();
+        self.corridor.clear();
         self.shelter_for = None;
+    }
+
+    /// Send the civilians within `r` of (x, y) to a safe zone (`alerted`).
+    pub(crate) fn alert_civilians(&mut self, x: f32, y: f32, r: f32) {
+        for i in 0..self.n {
+            if self.state[i] == CIVILIAN && (self.x[i] - x) * (self.x[i] - x) + (self.y[i] - y) * (self.y[i] - y) <= r * r {
+                self.alerted[i] = true;
+            }
+        }
     }
 
     fn update_civilians(&mut self, running: bool) {
@@ -1777,6 +1838,9 @@ impl Sim {
         // Fatigue slows civilians only (1 outside a match: same floats).
         let wander_v = cfg.civilian_wander_speed * self.fatigue;
         let flee_v = cfg.civilian_flee_speed * self.fatigue;
+        // Corridors: untired.
+        let corridor_v = cfg.civilian_flee_speed * cfg.corridor_speed_factor;
+        let broadcasts: Vec<(f32, f32, f32)> = if running { self.towers.iter().filter(|t| t.broadcasting()).map(|t| (t.x, t.y, t.radius_m * t.radius_m)).collect() } else { Vec::new() };
         let mut dormant = 0u32;
         for i in 0..self.n {
             if self.state[i] != CIVILIAN {
@@ -1784,7 +1848,15 @@ impl Sim {
             }
             let c = self.grid.cell_of(self.x[i], self.y[i]);
             let slow = if self.grid.junk[c] { cfg.quarantine_speed_factor } else { 1.0 };
-            let is_dormant = !running || self.threat[c] > wake;
+            let on_corridor = self.corridor.get(c).is_some_and(|&v| v < INF);
+            let (x, y) = (self.x[i], self.y[i]);
+            if running && !self.alerted[i] && (on_corridor || broadcasts.iter().any(|&(bx, by, r2)| (x - bx) * (x - bx) + (y - by) * (y - by) <= r2)) {
+                self.alerted[i] = true;
+            }
+            let to_shelter = self.shelter.get(c).is_some_and(|&v| v < INF);
+            // Asleep with no zombie near, unless on a corridor or sent to a
+            // safe zone that can be reached.
+            let is_dormant = !running || (self.threat[c] > wake && !on_corridor && !(self.alerted[i] && to_shelter));
             let (dx, dy, vmax);
             if is_dormant {
                 dormant += 1;
@@ -1803,9 +1875,9 @@ impl Sim {
                     dy = self.vy[i];
                 }
             } else {
-                // Awake: to the nearest safe zone with room if one can be
-                // reached, in at its door; otherwise away from the zombies.
-                let to_shelter = self.shelter.get(c).is_some_and(|&v| v < INF);
+                // Awake: along a corridor to its end, or to the nearest safe
+                // zone with room if one can be reached, in at its door;
+                // otherwise away from the zombies.
                 if to_shelter && self.shelter[c] == 0 {
                     if let Some(t) = self.towers.iter().position(|t| t.has_room() && t.doors.binary_search(&(c as u32)).is_ok()) {
                         self.towers[t].crew += 1;
@@ -1818,9 +1890,19 @@ impl Sim {
                     }
                 }
                 self.step_mul[i] = 1;
-                vmax = flee_v * slow;
-                let field = if to_shelter { &self.shelter } else { &self.flee };
-                match field::downhill_masked(self.grid.step_flee[c], field, c, &off) {
+                let along = if on_corridor { field::downhill_masked(self.grid.step_flee[c], &self.corridor, c, &off) } else { None };
+                let step = match along {
+                    Some(d) => {
+                        vmax = corridor_v * slow;
+                        Some(d)
+                    }
+                    None => {
+                        vmax = flee_v * slow;
+                        let field = if to_shelter { &self.shelter } else { &self.flee };
+                        field::downhill_masked(self.grid.step_flee[c], field, c, &off)
+                    }
+                };
+                match step {
                     Some(d) => {
                         dx = DIR_UNIT[d][0] * vmax;
                         dy = DIR_UNIT[d][1] * vmax;
@@ -2352,7 +2434,8 @@ impl Sim {
         let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
         let mut hits = Vec::new();
         for t in 0..self.towers.len() {
-            if self.tick < self.towers[t].active_from || self.towers[t].overrun() || self.towers[t].capacity > 0 {
+            // Safe zones and broadcast stations have no weapon.
+            if self.tick < self.towers[t].active_from || self.towers[t].overrun() || self.towers[t].weapon.period_ticks == 0 {
                 continue;
             }
             let a = self.towers[t].agent;
@@ -2600,7 +2683,8 @@ impl Sim {
     ///   recomputed at Start, and an ended game never steps again): the
     ///   published chase and flee fields, the swim field while it is on
     ///   (its job shares the chase job's seeds), the shelter field while a
-    ///   safe zone has room, the threat field clamped to
+    ///   safe zone has room, the corridor field while a corridor leads to
+    ///   one, the alerted flags while any is set, the threat field clamped to
     ///   `threat_limit() + 1` (values above it are never read exactly, and
     ///   the lazy job leaves them unfinished), and for each pending job its
     ///   seeds and the cells broken since it started. A job's result depends
@@ -2657,6 +2741,13 @@ impl Sim {
             h.u64(self.shelter_for.is_some() as u64);
             h.i32s(self.shelter.iter().copied());
         }
+        // Only with a corridor or an alerted civilian, likewise.
+        if !self.corridor.is_empty() {
+            h.i32s(self.corridor.iter().copied());
+        }
+        if self.alerted[..self.n].contains(&true) {
+            h.i32s(self.alerted[..self.n].iter().map(|&a| a as i32));
+        }
         for (pending, seeds, breaks) in [(self.chase_job, &self.chase_dial.seeds, &self.chase_breaks), (self.threat_job != ThreatJob::Idle, &self.threat_dial.seeds, &self.threat_breaks)] {
             h.u64(pending as u64);
             if !pending {
@@ -2676,11 +2767,11 @@ impl Sim {
         fn b<T>(v: &Vec<T>) -> usize {
             v.capacity() * std::mem::size_of::<T>()
         }
-        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.zombie_type) + b(&self.bite_cd) + b(&self.slow) + b(&self.step_mul);
+        let agents = b(&self.x) + b(&self.y) + b(&self.vx) + b(&self.vy) + b(&self.state) + b(&self.timer) + b(&self.hp) + b(&self.zombie_type) + b(&self.bite_cd) + b(&self.slow) + b(&self.step_mul) + b(&self.alerted);
         let agents = agents + b(&self.sep_x) + b(&self.sep_y) + b(&self.spawn_x) + b(&self.spawn_y);
         let hash = b(&self.bucket_start) + b(&self.bucket_civ_end) + b(&self.bucket_fill) + b(&self.agent_ids) + b(&self.agent_bucket) + b(&self.hx) + b(&self.hy) + b(&self.hs);
         let fields = b(&self.chase) + b(&self.threat) + b(&self.flee) + b(&self.chase_next) + b(&self.threat_next) + b(&self.flee_next) + self.chase_dial.memory_bytes() + self.threat_dial.memory_bytes() + self.flee_dial.memory_bytes();
-        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes() + b(&self.shelter);
+        let fields = fields + b(&self.swim) + b(&self.swim_next) + self.swim_dial.memory_bytes() + b(&self.shelter) + b(&self.corridor);
         let fields = fields + b(&self.flee_base) + b(&self.flee_counts) + b(&self.flee_zone) + self.frozen.iter().map(FrozenGrid::bytes).sum::<usize>();
         let fences = b(&self.fence_damage) + b(&self.fence_touched);
         let g = &self.grid;

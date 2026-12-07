@@ -659,6 +659,82 @@ test("a safe house shows its occupancy on its building, filling as civilians tak
   await expect.poll(() => hookWith(page, (h, k) => h.drawn.occupancy[k], bld.index)).toBe(`${crew}/${cap}`);
 });
 
+test("moving civilians: a corridor, a broadcast station's reach and a megaphone's area show on the map", async ({ page }) => {
+  test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
+  // The starter deck with a Safe house, an Evacuation corridor, a Broadcast
+  // station and a Megaphone at the places seed 1's first hand draws (1, 2,
+  // 5, 9: as for the safe house test, deck order decides the hand).
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const starter = x.state.decks[0];
+    const swap: Record<number, string> = { 1: "safe_house", 2: "evacuation_corridor", 5: "broadcast_station", 9: "megaphone" };
+    const ids = starter.instanceIds.map((id, k) => {
+      if (!swap[k]) return id;
+      const model = x.state.instances.find((c) => c.instanceId === id)!;
+      x.state.instances.push({ ...model, cardId: swap[k], instanceId: `${id}-move-${k}` });
+      return `${id}-move-${k}`;
+    });
+    x.state.decks.push({ id: "deck-move", name: "Move", instanceIds: ids, updatedAt: starter.updatedAt });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-move");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  const hand = () => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.map((c) => c.card) : []));
+  await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
+  expect(await hand()).toEqual(expect.arrayContaining(["safe_house", "evacuation_corridor", "broadcast_station", "megaphone"]));
+  await waitMapIdle(page);
+  const handIndex = (card: string) => hookWith(page, (h, c) => h.hand.findIndex((x) => x.card === c), card);
+  const reach = () => hook(page, (h) => h.drawn.reach && h.drawn.reach.radius);
+
+  // A safe house on the revealed building nearest the centre, then a
+  // corridor into it: the first straight line from around it the core takes.
+  const center = await hook(page, (h) => h.level!.center);
+  const [home, other] = await hookWith(
+    page,
+    (h, [x, y]) => h.buildings.filter((b) => b.cells > 0 && b.wave === 1 && b.area > 50).sort((a, b) => (a.x - x) ** 2 + (a.y - y) ** 2 - ((b.x - x) ** 2 + (b.y - y) ** 2)).slice(0, 2),
+    center,
+  );
+  expect(await hookWith(page, async (h, b) => h.playCard(h.hand.findIndex((c) => c.card === "safe_house"), { buildings: [b] }), home.index)).toBeNull();
+  const into = (await hookWith(page, (h, i) => h.buildingPoint(i), home.index))!;
+  let placed = false;
+  for (let k = 0; k < 32 && !placed; k++) {
+    const [r, a] = [30 + (k % 4) * 15, (Math.floor(k / 4) / 8) * 2 * Math.PI];
+    const from: [number, number] = [into[0] + r * Math.cos(a), into[1] + r * Math.sin(a)];
+    const err = await hookWith(page, (h, l) => h.playCard(h.hand.findIndex((c) => c.card === "evacuation_corridor"), { polyline: l }), [from, into as [number, number]]);
+    placed = err === null;
+  }
+  expect(placed, "a straight corridor into the safe house").toBe(true);
+  expect(await hook(page, (h) => h.structures.map((x) => x.kind.type))).toEqual(["shelter", "corridor"]);
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("corridors");
+
+  // The broadcast station: its reach over the building while targeting
+  // (150 m × its band), then drawn around it once placed.
+  await clickCard(page, await handIndex("broadcast_station"));
+  const p = (await hookWith(page, (h, i) => h.buildingPoint(i), other.index))!;
+  const s = await centreOn(page, p[0], p[1]);
+  await page.mouse.move(s.x + 1, s.y);
+  await page.mouse.move(s.x, s.y);
+  await expect.poll(reach).toBe(150 * other.scale);
+  expect(await uiAction(page, () => clickSim(page, p[0], p[1]))).toBeNull();
+  expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toContainEqual({ type: "broadcast", building: other.index });
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["broadcasts", "broadcast-reach"]));
+
+  // The megaphone, in the wave: its 60 m area follows the pointer.
+  await hook(page, (h) => h.startPaused());
+  expect(await uiAction(page, () => page.locator("#start").click())).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.phase)).toBe("running");
+  await clickCard(page, await handIndex("megaphone"));
+  const q = await centreOn(page, center[0], center[1]);
+  await page.mouse.move(q.x + 1, q.y);
+  await page.mouse.move(q.x, q.y);
+  await expect.poll(reach).toBe(60);
+  expect(await uiAction(page, () => clickSim(page, center[0], center[1]))).toBeNull();
+  expect(await hook(page, (h) => h.hand.map((c) => c.card))).not.toContain("megaphone");
+});
+
 test("invalid plays are refused with the core's reason", async ({ page }) => {
   // Seed 2's first hand: Heavy stockade (100 m), Barbed wire, Rifles x3.
   await openLevel(page, MARAIS, 2);

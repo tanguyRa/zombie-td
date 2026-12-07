@@ -87,11 +87,11 @@ function gateOnFence(card: string, x: number, y: number): boolean {
   const r = e?.type === "gate" ? e.width_m / 2 : 0;
   return placementData().fenceData.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= r * r);
 }
-/** A fence, quarantine zone, spike strip or fuel ditch card's length limit in meters
- *  (undefined otherwise). */
+/** A fence, quarantine zone, spike strip, fuel ditch or corridor card's length
+ *  limit in meters (undefined otherwise). */
 function fenceLengthOf(card: string): number | undefined {
   const e = CARDS.get(card)?.effect;
-  return e?.type === "fence" || e?.type === "quarantine" || e?.type === "spikes" || e?.type === "ditch" ? e.length_m : undefined;
+  return e?.type === "fence" || e?.type === "quarantine" || e?.type === "spikes" || e?.type === "ditch" || e?.type === "corridor" ? e.length_m : undefined;
 }
 
 // Agent colours (RGBA) indexed by render state: civilian, infected, zombie
@@ -176,11 +176,12 @@ interface Bld {
 let buildings: Bld[] = [];
 const BANDS = ["small", "medium", "large", "landmark"];
 /** A building's size band, and the range a garrison of `card` (or the
- *  radius a buff, the capacity a safe zone of `card`) would have there. */
+ *  radius a buff or broadcast station, the capacity a safe zone of `card`)
+ *  would have there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m`
-    : e?.type === "garrison_buff" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : e?.type === "garrison_buff" || e?.type === "broadcast" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
     : e?.type === "shelter" ? `shelters ${Math.round(e.capacity * b.scale)}`
     : `garrison range ×${b.scale}`;
   return `${BANDS[b.band]} building · ${reach}`;
@@ -676,10 +677,10 @@ async function playSelection(s: Selection | null = sel, given?: Target) {
 // Corners not added because the fence would be too long (the test hook reads it).
 let fenceCornersRefused = 0;
 /** A fence or quarantine zone card: placed corner by corner (clicks), not
- *  dragged like a spike strip or a route. */
+ *  dragged like a spike strip, a corridor or a route. */
 function isFence(s: Selection | null): boolean {
   const t = s && CARDS.get(s.card.card)?.effect.type;
-  return !!s && fenceLengthOf(s.card.card) !== undefined && t !== "spikes" && t !== "ditch";
+  return !!s && fenceLengthOf(s.card.card) !== undefined && t !== "spikes" && t !== "ditch" && t !== "corridor";
 }
 /** The fence line through `corners`: from 3 corners it closes back to the
  *  first one (a fenced-off area); 2 corners are a single stretch. */
@@ -1071,13 +1072,15 @@ function updateInspect() {
   const what =
     s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}: ${garrisonHp(s.kind.buildings)}`
     : s.kind.type === "shelter" ? `1 building: ${garrisonHp([s.kind.building])} · ${occupancyText(occupancy.get(s.kind.building) ?? [0, 0])} inside`
+    : s.kind.type === "broadcast" ? `1 building: ${garrisonHp([s.kind.building])}`
     : s.kind.type === "buff" ? "1 building"
     : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
+    : s.kind.type === "corridor" ? `${s.kind.length_m.toFixed(0)} m to a safe zone`
     : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
     : `${s.kind.length_m.toFixed(0)} m of fence`;
   setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
   const rep = $("i-repair") as HTMLButtonElement;
-  rep.hidden = s.kind.type === "quarantine" || s.kind.type === "buff";
+  rep.hidden = s.kind.type === "quarantine" || s.kind.type === "buff" || s.kind.type === "corridor";
   setText(rep, repairCost >= 0 ? `Repair (${repairCost} supply)` : "Repair (intact)");
   rep.disabled = !prep || repairCost < 0;
   const pull = $("i-pull") as HTMLButtonElement;
@@ -1298,6 +1301,8 @@ let pdCache: {
   garrisonData: Bld[];
   buffData: Bld[];
   shelterData: Bld[];
+  /** Broadcast stations' buildings and their reach in meters. */
+  broadcastData: (Bld & { r: number })[];
   /** Held buildings' (garrisons, safe zones) [hp, max hp]. */
   hp: Map<number, [number, number]>;
   /** Safe zones' [people inside, capacity]. */
@@ -1307,6 +1312,7 @@ let pdCache: {
   fenceData: FenceCell[];
   gateData: FenceCell[];
   junkData: Pt[];
+  corridorData: Pt[];
 } = {
   t: null,
   f: null,
@@ -1316,11 +1322,13 @@ let pdCache: {
   occupancy: new Map(),
   buffData: [],
   shelterData: [],
+  broadcastData: [],
   towerData: [],
   unitData: [],
   fenceData: [],
   gateData: [],
   junkData: [],
+  corridorData: [],
 };
 function placementData() {
   if (pdCache.t !== towers || pdCache.s !== structures) {
@@ -1332,8 +1340,8 @@ function placementData() {
       if (towers[i] >= 0) {
         hp.set(towers[i], [towers[i + 5], towers[i + 6]]);
         if (towers[i + 8] > 0) occupancy.set(towers[i], [towers[i + 7], towers[i + 8]]);
-        // An overrun garrison no longer fires: no range circle. A safe zone never fires.
-        else if (towers[i + 5] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
+        // An overrun garrison no longer fires: no range circle. Safe zones and broadcast stations never fire.
+        else if (towers[i + 5] > 0 && towers[i + 3] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
       } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers on the map (-2) are agents
     }
     pdCache.t = towers;
@@ -1342,13 +1350,19 @@ function placementData() {
     pdCache.occupancy = occupancy;
     pdCache.towerData = towerData;
     pdCache.unitData = unitData;
-    pdCache.garrisonData = buildings.filter((b) => hp.has(b.index) && !occupancy.has(b.index));
+    pdCache.broadcastData = structures.flatMap((s) => {
+      const e = CARDS.get(s.card)?.effect;
+      return s.kind.type === "broadcast" && e?.type === "broadcast" ? [{ ...buildings[s.kind.building], r: e.radius_m * buildings[s.kind.building].scale }] : [];
+    });
+    const broadcasting = new Set(pdCache.broadcastData.map((b) => b.index));
+    pdCache.garrisonData = buildings.filter((b) => hp.has(b.index) && !occupancy.has(b.index) && !broadcasting.has(b.index));
     pdCache.shelterData = buildings.filter((b) => occupancy.has(b.index));
-    // Quarantine zones: their junk cells (cell centres).
+    // Quarantine zones and corridors: their cells (cell centres).
     const [w, c] = [level!.gridW, level!.cell];
-    pdCache.junkData = structures.flatMap((s) =>
-      s.kind.type === "quarantine" ? s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c })) : [],
-    );
+    const cellsOf = (type: "quarantine" | "corridor") =>
+      structures.flatMap((s) => (s.kind.type === type ? s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c })) : []));
+    pdCache.junkData = cellsOf("quarantine");
+    pdCache.corridorData = cellsOf("corridor");
     pdCache.buffData = structures.flatMap((s) => (s.kind.type === "buff" ? [buildings[s.kind.building]] : []));
   }
   if (pdCache.f !== fences) {
@@ -1434,7 +1448,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, buffData, shelterData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData } = placementData();
+  const { garrisonData, buffData, shelterData, broadcastData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData, corridorData } = placementData();
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1523,6 +1537,34 @@ function renderLayers(pos: F32, col: U8) {
         lineWidthMinPixels: 2,
         updateTriggers: { getFillColor: towers, getLineColor: towers },
       }),
+    broadcastData.length > 0 &&
+      new PolygonLayer({
+        ...g,
+        id: "broadcasts",
+        data: broadcastData,
+        getPolygon: (d: Bld) => d.polygon,
+        filled: true,
+        stroked: true,
+        // Purple while it stands, grey once overrun.
+        getFillColor: (d: Bld) => (hp.get(d.index)![0] > 0 ? [150, 90, 200, 110] : [110, 110, 110, 110]),
+        getLineColor: (d: Bld) => (hp.get(d.index)![0] > 0 ? [120, 60, 180, 255] : [110, 110, 110, 255]),
+        lineWidthMinPixels: 2,
+        updateTriggers: { getFillColor: towers, getLineColor: towers },
+      }),
+    // Its reach, while it stands.
+    broadcastData.length > 0 &&
+      new ScatterplotLayer({
+        ...g,
+        id: "broadcast-reach",
+        data: broadcastData.filter((d) => hp.get(d.index)![0] > 0),
+        getPosition: (d: Pt) => [d.x, d.y],
+        getRadius: (d: { r: number }) => d.r,
+        radiusUnits: "meters",
+        stroked: true,
+        getFillColor: [150, 90, 200, 18],
+        getLineColor: [120, 60, 180, 170],
+        lineWidthMinPixels: 1.2,
+      }),
     new ScatterplotLayer({
       ...g,
       id: "ranges",
@@ -1549,6 +1591,20 @@ function renderLayers(pos: F32, col: U8) {
         ],
         // Rust-brown junk, translucent so agents inside stay visible.
         getFillColor: [150, 95, 40, 120],
+      }),
+    corridorData.length > 0 &&
+      new SolidPolygonLayer({
+        ...g,
+        id: "corridors",
+        data: corridorData,
+        getPolygon: (d: Pt) => [
+          [d.x - half, d.y - half],
+          [d.x + half, d.y - half],
+          [d.x + half, d.y + half],
+          [d.x - half, d.y + half],
+        ],
+        // Safe-zone blue, translucent: people walk on it.
+        getFillColor: [70, 120, 220, 90],
       }),
     new SolidPolygonLayer({
       ...g,
@@ -1816,7 +1872,7 @@ function inspectedFenceCells(): Pt[] {
   if (!s) return [];
   const w = level.gridW;
   const c = level.cell;
-  if (s.kind.type === "fence" || s.kind.type === "quarantine") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
+  if (s.kind.type === "fence" || s.kind.type === "quarantine" || s.kind.type === "corridor") return s.kind.cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
   return structureBuildings(s).map((b) => buildings[b]).filter(Boolean).map((b) => ({ x: b.x, y: b.y }));
 }
 
@@ -1881,7 +1937,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       fieldImage = null;
       waterImage = null;
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], broadcastData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [], corridorData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

@@ -486,6 +486,10 @@ pub enum StructureKind {
     Buff { building: u32 },
     /// A safe zone (safe house, fortified shelter) on one building.
     Shelter { building: u32 },
+    /// An evacuation corridor: its route's cells in order (`Sim::corridors`).
+    Corridor { cells: Vec<u32>, length_m: f32 },
+    /// A broadcast station on one building.
+    Broadcast { building: u32 },
 }
 
 impl StructureKind {
@@ -493,8 +497,8 @@ impl StructureKind {
     pub fn buildings(&self) -> &[u32] {
         match self {
             StructureKind::Garrison { buildings } => buildings,
-            StructureKind::Buff { building } | StructureKind::Shelter { building } => std::slice::from_ref(building),
-            StructureKind::Fence { .. } | StructureKind::Quarantine { .. } => &[],
+            StructureKind::Buff { building } | StructureKind::Shelter { building } | StructureKind::Broadcast { building } => std::slice::from_ref(building),
+            StructureKind::Fence { .. } | StructureKind::Quarantine { .. } | StructureKind::Corridor { .. } => &[],
         }
     }
 }
@@ -1385,6 +1389,34 @@ impl Match {
                 sim.towers.push(t);
                 structure = Some(StructureKind::Shelter { building: b });
             }
+            (Effect::Broadcast { radius_m }, Target::Buildings(bs)) => {
+                self.check_buildings(&def.id, bs, 1)?;
+                let mc = &self.cfg.match_;
+                let sim = &mut self.state.sim;
+                let b = bs[0];
+                let info = &sim.grid.buildings[b as usize];
+                let band = mc.building_band(info.area_m2);
+                let mut t = Tower::broadcast(b, info.centroid[0], info.centroid[1], radius_m * mc.building_band_scale[band]);
+                // Manned like a garrison: it draws zombies and can be overrun.
+                (t.max_hp, t.hp, t.crew) = (mc.building_hp[band], mc.building_hp[band], mc.garrison_crew);
+                t.doors = sim.building_doors(b);
+                sim.towers.push(t);
+                structure = Some(StructureKind::Broadcast { building: b });
+            }
+            (Effect::Corridor { length_m }, Target::Polyline(pts)) => {
+                let (cells, len) = self.corridor_cells(pts)?;
+                if len > length_m + 1e-3 {
+                    return Err(ActionError::Placement { reason: format!("corridor is {len:.0} m, {} allows {length_m:.0} m", def.name) });
+                }
+                self.state.sim.corridors.push(cells.clone());
+                structure = Some(StructureKind::Corridor { cells, length_m: len });
+            }
+            (Effect::Alert { radius_m }, Target::Point([x, y])) => {
+                if !self.point_revealed(*x, *y) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                self.state.sim.alert_civilians(*x, *y, *radius_m);
+            }
             (Effect::Unit { delay_s, scatter_m, speed_m_s, weapon }, Target::Point(p)) => {
                 if !self.point_revealed(p[0], p[1]) {
                     return Err(ActionError::OutsideRevealed);
@@ -1536,6 +1568,34 @@ impl Match {
             self.update_garrison_weapons();
         }
         Ok(())
+    }
+
+    /// An evacuation corridor's route and placed length: the cells under
+    /// `pts` up to the safe zone its last point is on (excluded), all open
+    /// ground and revealed; the length is the drawn length's share of
+    /// those cells, like a fence's.
+    fn corridor_cells(&self, pts: &[[f32; 2]]) -> Result<(Vec<u32>, f32), ActionError> {
+        let refuse = |reason: &str| Err(ActionError::Placement { reason: reason.into() });
+        if pts.len() < 2 {
+            return refuse("a corridor needs at least two points");
+        }
+        if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
+            return Err(ActionError::OutsideRevealed);
+        }
+        let sim = &self.state.sim;
+        let g = &sim.grid;
+        let [ex, ey] = pts[pts.len() - 1];
+        let b = g.building[g.cell_of(ex, ey)];
+        if !sim.towers.iter().any(|t| t.capacity > 0 && t.building == b) {
+            return refuse("a corridor ends on a safe zone");
+        }
+        let all = g.rasterize_polyline(pts);
+        let end = all.iter().position(|&c| g.building[c] == b).expect("the last point is on it");
+        if end == 0 || all[..end].iter().any(|&c| g.kind[c] != WALK) {
+            return refuse("a corridor runs on open ground to its safe zone");
+        }
+        let drawn: f32 = pts.windows(2).map(|s| ((s[1][0] - s[0][0]) * (s[1][0] - s[0][0]) + (s[1][1] - s[0][1]) * (s[1][1] - s[0][1])).sqrt()).sum();
+        Ok((all[..end].iter().map(|&c| c as u32).collect(), drawn * end as f32 / all.len() as f32))
     }
 
     /// The open cells, sorted, under a trap's line (spike strip, fuel ditch):
@@ -1705,12 +1765,12 @@ impl Match {
     fn structure_damage(&self, st: &Structure) -> Option<(f32, f32)> {
         let (cells, cell_hp) = match &st.kind {
             StructureKind::Fence { cells, cell_hp, .. } => (cells, cell_hp),
-            StructureKind::Garrison { .. } | StructureKind::Shelter { .. } => {
+            StructureKind::Garrison { .. } | StructureKind::Shelter { .. } | StructureKind::Broadcast { .. } => {
                 let buildings = st.kind.buildings();
                 let ts = self.state.sim.towers.iter().filter(|t| !t.is_unit() && buildings.contains(&t.building));
                 return Some(ts.fold((0.0, 0.0), |(m, t0), t| (m + (t.max_hp - t.hp), t0 + t.max_hp)));
             }
-            StructureKind::Quarantine { .. } | StructureKind::Buff { .. } => return None,
+            StructureKind::Quarantine { .. } | StructureKind::Buff { .. } | StructureKind::Corridor { .. } => return None,
         };
         let g = &self.state.sim.grid;
         let mut missing = 0.0f32;
@@ -1777,7 +1837,8 @@ impl Match {
                 }
                 sim.push_agents_off_blocked_cells();
             }
-            StructureKind::Garrison { buildings } => {
+            StructureKind::Garrison { .. } | StructureKind::Broadcast { .. } => {
+                let buildings = self.state.cards.structures[k].kind.buildings();
                 for t in sim.towers.iter_mut().filter(|t| !t.is_unit() && buildings.contains(&t.building)) {
                     t.hp = t.max_hp;
                     t.crew = self.cfg.match_.garrison_crew;
@@ -1847,7 +1908,11 @@ impl Match {
                 }
             }
             StructureKind::Garrison { buildings } => sim.towers.retain(|t| !buildings.contains(&t.building)),
-            StructureKind::Shelter { building } => sim.towers.retain(|t| t.building != *building),
+            StructureKind::Shelter { building } | StructureKind::Broadcast { building } => sim.towers.retain(|t| t.building != *building),
+            StructureKind::Corridor { cells, .. } => {
+                let k = sim.corridors.iter().position(|r| r == cells).expect("its route");
+                sim.corridors.remove(k);
+            }
             StructureKind::Quarantine { cells, .. } => {
                 // Cells another zone also covers keep their junk.
                 sim.grid.set_junk(cells, false);
@@ -1923,6 +1988,7 @@ impl Match {
         st.wave = k;
         let sim = &mut st.sim;
         sim.release_sheltered();
+        sim.alerted.fill(false);
         sim.push_agents_off_blocked_cells();
         // Newcomers: buildings whose centroid is in this ring.
         let (origin, center, rings) = (sim.grid.origin, self.center, &self.rings);
@@ -2409,17 +2475,18 @@ impl Match {
     pub fn structures(&self) -> &[Structure] {
         &self.state.cards.structures
     }
-    /// The fence or quarantine zone that owns grid cell `c` (what a click
+    /// The fence, quarantine zone or corridor that owns grid cell `c` (what a click
     /// on one selects for repair or pull-down).
     pub fn structure_at_cell(&self, c: u32) -> Option<&Structure> {
-        self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Fence { cells, .. } | StructureKind::Quarantine { cells, .. } if cells.contains(&c)))
+        self.state.cards.structures.iter().find(|s| matches!(&s.kind, StructureKind::Fence { cells, .. } | StructureKind::Quarantine { cells, .. } | StructureKind::Corridor { cells, .. } if cells.contains(&c)))
     }
     /// Size band of building `b` (`MatchConfig::building_band`), `None` if
     /// there is no such building.
     pub fn building_band(&self, b: u32) -> Option<usize> {
         self.state.sim.grid.buildings.get(b as usize).map(|i| self.cfg.match_.building_band(i.area_m2))
     }
-    /// The building card's structure (garrison, buff, safe zone) on building `b`.
+    /// The building card's structure (garrison, buff, safe zone, broadcast
+    /// station) on building `b`.
     pub fn structure_of_building(&self, b: u32) -> Option<&Structure> {
         self.state.cards.structures.iter().find(|s| s.kind.buildings().contains(&b))
     }
@@ -2515,6 +2582,10 @@ impl Match {
             // Safe zones only, so hashes without one are unchanged.
             if t.capacity > 0 {
                 eat(&t.capacity.to_le_bytes());
+            }
+            // Broadcast stations only (a building's reach), likewise.
+            if !t.is_unit() && t.radius_m > 0.0 {
+                eat(&t.radius_m.to_bits().to_le_bytes());
             }
             eat(&(t.doors.len() as u32).to_le_bytes());
             for c in &t.doors {
@@ -2671,6 +2742,17 @@ impl Match {
                     eat_dyn(&[5]);
                     eat_dyn(&building.to_le_bytes());
                 }
+                StructureKind::Broadcast { building } => {
+                    eat_dyn(&[6]);
+                    eat_dyn(&building.to_le_bytes());
+                }
+                StructureKind::Corridor { cells, length_m } => {
+                    eat_dyn(&[7]);
+                    eat_dyn(&length_m.to_bits().to_le_bytes());
+                    for c in cells {
+                        eat_dyn(&c.to_le_bytes());
+                    }
+                }
             }
         }
         h
@@ -2737,6 +2819,12 @@ mod tests {
             ("spawn_x", |m| m.state.sim.spawn_x[3] += 0.25),
             ("spawn_y", |m| m.state.sim.spawn_y[3] += 0.25),
             ("n", |m| m.state.sim.n += 1),
+            ("alerted", |m| m.state.sim.alerted[3] = true),
+            ("corridor field", |m| {
+                let s = &mut m.state.sim;
+                s.corridor = vec![INF; s.grid.kind.len()];
+                s.corridor[0] = 0;
+            }),
             ("stats", |m| m.state.sim.stats.bites += 1),
             ("results", |m| {
                 let r = WaveResult { wave: 1, won: true, ticks: 1, radius_m: 150.0, newcomers: 0, start_civilians: 0, end_civilians: 0, zombies_killed: 0, bites: 0, fence_cells_broken: 0, outbreak_clusters: 0, supply_earned: 0, cards_played: 0, start_hash: 0, end_hash: 0 };

@@ -1,12 +1,12 @@
 {
   "format": 1,
   "sim": {
-    "rules": 20,
+    "rules": 21,
     "crate_version": "0.1.0",
-    "git": "e6fb43f7f755"
+    "git": "f054508c6e9d"
   },
-  "config_hash": "269787147abfb276",
-  "cards_hash": "5af30bf67a9169b8",
+  "config_hash": "163572520099a56e",
+  "cards_hash": "9cd11c78d02c8981",
   "map": {
     "source": "level",
     "snapshot_hash": "e9b1fbac85820411",

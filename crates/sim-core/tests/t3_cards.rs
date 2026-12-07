@@ -3391,3 +3391,209 @@ fn sheltered_civilians_are_saved_and_come_out_after_the_wave() {
     m.apply(Action::PullDown { placement_id: id }).unwrap();
     assert!(m.sim().towers.is_empty());
 }
+
+// ------------------------------------------------------- moving civilians
+
+#[test]
+fn corridor_broadcast_station_and_megaphone_move_civilians() {
+    let db = CardDb::default_cards();
+    for (id, rarity, kind, cost, effect, target) in [
+        ("evacuation_corridor", Rarity::Common, CardKind::Fortification, 2, Effect::Corridor { length_m: 300.0 }, TargetKind::Polyline),
+        ("broadcast_station", Rarity::Uncommon, CardKind::Fortification, 2, Effect::Broadcast { radius_m: 150.0 }, TargetKind::Buildings),
+        ("megaphone", Rarity::Common, CardKind::Tactical, 1, Effect::Alert { radius_m: 60.0 }, TargetKind::Point),
+    ] {
+        let c = db.get(id).unwrap();
+        assert_eq!((c.rarity, c.kind, c.cost), (rarity, kind, cost), "{id}");
+        assert_eq!((&c.effect, c.effect.target_kind()), (&effect, target), "{id}");
+    }
+}
+
+/// A safe zone for `capacity` civilians on building `b`, as its card puts
+/// it (no card played: the deck holds the card under test). Its tower index.
+fn add_safe_zone(m: &mut Match, b: u32, capacity: u32) -> usize {
+    let sim = m.debug_sim_mut();
+    let [x, y] = sim.grid.buildings[b as usize].centroid;
+    let mut t = Tower::shelter(b, x, y, capacity);
+    (t.hp, t.max_hp) = (1000.0, 1000.0);
+    t.doors = sim.building_doors(b);
+    sim.towers.push(t);
+    sim.towers.len() - 1
+}
+
+/// A straight corridor line from a revealed open cell 40 to 80 m away over
+/// open ground into building `b`, and the open cells under it.
+fn corridor_into(m: &Match, b: u32) -> (Vec<[f32; 2]>, Vec<u32>) {
+    let g = &m.sim().grid;
+    let r = (80.0 / g.cell) as i64;
+    for q in (0..g.kind.len()).filter(|&c| g.building[c] == b) {
+        let (qx, qy) = ((q % g.w) as i64, (q / g.w) as i64);
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let (px, py) = (qx + dx, qy + dy);
+                if px < 0 || py < 0 || px >= g.w as i64 || py >= g.h as i64 || dx * dx + dy * dy < (r / 2) * (r / 2) || dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                let (from, to) = (g.cell_center(py as usize * g.w + px as usize), g.cell_center(q));
+                if !m.point_revealed(from[0], from[1]) || !m.point_revealed(to[0], to[1]) {
+                    continue;
+                }
+                let line = g.rasterize_polyline(&[from, to]);
+                let end = line.iter().position(|&c| g.building[c] == b).unwrap();
+                if end > 0 && line[..end].iter().all(|&c| g.kind[c] == WALK) {
+                    return (vec![from, to], line[..end].iter().map(|&c| c as u32).collect());
+                }
+            }
+        }
+    }
+    panic!("no corridor into building {b}");
+}
+
+/// Civilians dormant unless sent somewhere (no wake radius), zombies frozen.
+fn calm_cfg() -> Config {
+    let mut cfg = frozen_cfg();
+    cfg.wake_radius_m = 0.0;
+    cfg
+}
+
+#[test]
+fn a_corridor_runs_on_open_ground_to_a_safe_zone() {
+    let mut m = match_with(calm_cfg(), vec!["evacuation_corridor".into(); 20], 50);
+    m.debug_edit_cards(DebugCardEdit::Supply(100));
+    let [b, other] = free_buildings(&m, 2)[..] else { panic!() };
+    let (line, cells) = corridor_into(&m, b);
+    let play = |m: &mut Match, pts: Vec<[f32; 2]>| m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(pts) });
+    let placement = |r| matches!(r, Err(ActionError::Placement { .. }));
+    assert!(placement(play(&mut m, line.clone())), "no safe zone there yet");
+    add_safe_zone(&mut m, other, 10);
+    assert!(placement(play(&mut m, line.clone())), "the safe zone is on another building");
+    let t = add_safe_zone(&mut m, b, 10);
+    assert!(placement(play(&mut m, vec![line[0], line[0]])), "it ends off the safe zone");
+    play(&mut m, line.clone()).unwrap();
+    let st = m.structures().last().unwrap();
+    let StructureKind::Corridor { cells: placed, length_m } = &st.kind else { panic!("{:?}", st.kind) };
+    assert_eq!(placed, &cells);
+    assert!(m.sim().towers[t].doors.contains(placed.last().unwrap()), "it ends at the safe zone's door");
+    assert!(*length_m > 0.0 && *length_m < 80.0, "{length_m}");
+    assert_eq!(m.sim().corridors, vec![cells.clone()]);
+    assert_eq!(m.structure_at_cell(cells[0]).map(|s| s.id), Some(st.id));
+    // Pulled down: gone from the sim too.
+    let id = st.id;
+    m.apply(Action::PullDown { placement_id: id }).unwrap();
+    assert!(m.sim().corridors.is_empty());
+}
+
+#[test]
+fn civilians_on_a_corridor_are_faster_untired_and_reach_its_safe_zone() {
+    let mut cfg = calm_cfg();
+    cfg.match_.fatigue_curve = vec![[0.0, 0.5], [1.0, 0.5]];
+    let mut m = match_with(cfg.clone(), vec!["evacuation_corridor".into(); 20], 51);
+    let b = free_buildings(&m, 1)[0];
+    let t = add_safe_zone(&mut m, b, 10_000);
+    let (line, cells) = corridor_into(&m, b);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line) }).unwrap();
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    // A civilian at the start of the corridor.
+    let i = (0..m.sim().n).find(|&i| m.sim().state[i] == sim_core::sim::CIVILIAN).unwrap();
+    let start = m.sim().grid.cell_center(cells[0] as usize);
+    (m.debug_sim_mut().x[i], m.debug_sim_mut().y[i]) = (start[0], start[1]);
+    let (flee, fast) = (cfg.civilian_flee_speed, cfg.civilian_flee_speed * cfg.corridor_speed_factor);
+    let mut top = 0.0f32;
+    for tick in 0.. {
+        m.step();
+        let s = m.sim();
+        assert_eq!(s.fatigue, 0.5, "tired everywhere else");
+        if s.state[i] == SHELTERED {
+            assert_eq!(s.timer[i] as usize, t, "in its safe zone");
+            break;
+        }
+        assert!(s.corridor[s.grid.cell_of(s.x[i], s.y[i])] < sim_core::field::INF, "still on the corridor");
+        top = top.max((s.vx[i] * s.vx[i] + s.vy[i] * s.vy[i]).sqrt());
+        assert!(tick < 600, "reaches the end");
+    }
+    assert!(top > flee * 1.2 && top <= fast + 1e-3, "×1.5 untired: {top} vs flee {flee}");
+}
+
+#[test]
+fn a_corridor_to_a_full_safe_zone_is_not_followed() {
+    let mut m = match_with(calm_cfg(), vec!["evacuation_corridor".into(); 20], 52);
+    let b = free_buildings(&m, 1)[0];
+    let t = add_safe_zone(&mut m, b, 10);
+    let (line, _) = corridor_into(&m, b);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Polyline(line) }).unwrap();
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    m.step();
+    assert!(!m.sim().corridor.is_empty());
+    m.debug_sim_mut().towers[t].crew = 10;
+    m.step();
+    assert!(m.sim().corridor.is_empty(), "no room at its end");
+}
+
+#[test]
+fn a_broadcast_station_sends_civilians_within_its_radius_to_a_safe_zone() {
+    let mut m = match_with(calm_cfg(), vec!["broadcast_station".into(); 20], 53);
+    let mc = m.config().match_.clone();
+    let [home, b] = free_buildings(&m, 2)[..] else { panic!() };
+    let t = add_safe_zone(&mut m, home, 10_000);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    assert!(matches!(m.structure_of_building(b).unwrap().kind, StructureKind::Broadcast { building } if building == b));
+    let band = m.building_band(b).unwrap();
+    let st = m.sim().towers.last().unwrap().clone();
+    let r = 150.0 * mc.building_band_scale[band];
+    assert_eq!((st.radius_m, st.hp, st.crew), (r, mc.building_hp[band], mc.garrison_crew), "its reach and HP scale, manned");
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    let near = |s: &Sim, i: usize| (s.x[i] - st.x).powi(2) + (s.y[i] - st.y).powi(2) <= r * r;
+    let civ = |s: &Sim| (0..s.n).filter(|&i| s.state[i] == sim_core::sim::CIVILIAN).collect::<Vec<_>>();
+    let inside: Vec<usize> = civ(m.sim()).into_iter().filter(|&i| near(m.sim(), i)).collect();
+    assert!(!inside.is_empty());
+    m.step();
+    let s = m.sim();
+    for i in civ(s) {
+        assert_eq!(s.alerted[i], near(s, i), "civilian {i}");
+    }
+    // Awake only when sent, though no zombie is near.
+    let sent = civ(s).iter().filter(|&&i| s.alerted[i]).count() as u32;
+    assert_eq!(s.stats.dormant, civ(s).len() as u32 - sent);
+    for _ in 0..600 {
+        m.step();
+    }
+    assert!(m.sim().towers[t].crew > 0, "they reach the safe zone");
+    // Overrun: it no longer sends anyone.
+    m.debug_sim_mut().alerted.fill(false);
+    let k = m.sim().towers.len() - 1;
+    m.debug_sim_mut().towers[k].hp = 0.0;
+    m.step();
+    assert!(!m.sim().alerted.contains(&true), "a fallen station is silent");
+}
+
+#[test]
+fn the_megaphone_sends_civilians_nearby_to_a_safe_zone_at_once() {
+    let mut m = match_with(calm_cfg(), vec!["megaphone".into(); 20], 54);
+    let home = free_buildings(&m, 1)[0];
+    add_safe_zone(&mut m, home, 10_000);
+    let p = m.sim().grid.buildings[home as usize].centroid;
+    let wrong = m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(p) });
+    assert!(matches!(wrong, Err(ActionError::CardWrongPhase { .. })), "{wrong:?}");
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    m.step();
+    let s = m.sim();
+    let near = |s: &Sim, i: usize| (s.x[i] - p[0]).powi(2) + (s.y[i] - p[1]).powi(2) <= 60.0 * 60.0;
+    let sent: Vec<usize> = (0..s.n).filter(|&i| s.state[i] == sim_core::sim::CIVILIAN && near(s, i)).collect();
+    assert!(!sent.is_empty() && !s.alerted.contains(&true));
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(p) }).unwrap();
+    let s = m.sim();
+    for i in 0..s.n {
+        assert_eq!(s.alerted[i], sent.contains(&i), "agent {i}");
+    }
+    let dormant = m.sim().stats.dormant;
+    m.step();
+    assert_eq!(m.sim().stats.dormant, dormant - sent.len() as u32, "on their way now");
+    // Only for this wave.
+    clear_outbreak(&mut m);
+    m.step();
+    m.apply(Action::NextWave).unwrap();
+    assert!(!m.sim().alerted.contains(&true));
+}

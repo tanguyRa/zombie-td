@@ -90,12 +90,14 @@ export interface Structure {
     | { type: "garrison"; buildings: number[] }
     | { type: "quarantine"; cells: number[]; length_m: number }
     | { type: "buff"; building: number }
-    | { type: "shelter"; building: number };
+    | { type: "shelter"; building: number }
+    | { type: "corridor"; cells: number[]; length_m: number }
+    | { type: "broadcast"; building: number };
 }
 
 /** The buildings a structure's building card is on (none for a fence or zone). */
 export function structureBuildings(s: Structure): number[] {
-  return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" || s.kind.type === "shelter" ? [s.kind.building] : [];
+  return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" || s.kind.type === "shelter" || s.kind.type === "broadcast" ? [s.kind.building] : [];
 }
 
 /** sim-core `WaveResult` (hashes are lossy JS numbers: use attempts). */

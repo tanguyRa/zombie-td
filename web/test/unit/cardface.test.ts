@@ -24,6 +24,9 @@ const EXPECTED: Record<string, [string, string][]> = {
   checkpoint: [["gates", "×2"], ["toughness", "600"]],
   safe_house: [["shelter", "40"]],
   fortified_shelter: [["shelter", "40"], ["toughness", "×3"]],
+  evacuation_corridor: [["length", "300 m"]],
+  broadcast_station: [["area", "150 m"]],
+  megaphone: [["area", "60 m"]],
   rifles: [["buildings", "×3"], ["range", "40 m"], ["damage", "34"], ["fire_rate", "2/s"]],
   hunting_rifles: [["buildings", "×2"], ["range", "55 m"], ["damage", "50"], ["fire_rate", "1/s"]],
   militia: [["buildings", "×4"], ["range", "25 m"], ["damage", "34"], ["fire_rate", "1/s"]],
@@ -72,6 +75,9 @@ const LINES: Record<string, string> = {
   scavenge: "Takes a card of your choice back from the discard.",
   safe_house: "Shelters 40 civilians (scales).",
   fortified_shelter: "Shelters 40 civilians (scales), HP x3.",
+  evacuation_corridor: "Civilians on it run to its safe zone, x1.5, untired.",
+  broadcast_station: "Sends civilians around it to a safe zone.",
+  megaphone: "Sends civilians nearby to a safe zone now.",
 };
 
 // The targeting ring: weapon range (garrison, unit), strike area, where mines
@@ -86,6 +92,9 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   checkpoint: null,
   safe_house: null,
   fortified_shelter: null,
+  evacuation_corridor: null,
+  broadcast_station: { radius: 150, deadZone: 0 },
+  megaphone: { radius: 60, deadZone: 0 },
   rifles: { radius: 40, deadZone: 0 },
   hunting_rifles: { radius: 55, deadZone: 0 },
   militia: { radius: 25, deadZone: 0 },
@@ -185,6 +194,15 @@ const TIPS: Record<string, Record<string, string>> = {
   },
   safe_house: {
     shelter: "Fleeing civilians head for the nearest safe zone with room and take refuge inside: 40 here, 30 to 60 by the building's size. No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn.",
+  },
+  evacuation_corridor: {
+    length: "A route up to 300 m long over open ground, ending on a safe zone. Civilians on it run to its end at ×1.5 their speed, never tiring, while the safe zone has room.",
+  },
+  broadcast_station: {
+    area: "While its building stands, civilians within 150 m of it wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).",
+  },
+  megaphone: {
+    area: "Civilians within 60 m of the point head to the nearest safe zone with room at once, for the rest of the wave.",
   },
   fortified_shelter: {
     shelter: "Fleeing civilians head for the nearest safe zone with room and take refuge inside: 40 here, 30 to 60 by the building's size. No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn.",
@@ -369,6 +387,10 @@ describe("keyword tooltips", () => {
     expect(tip("shelter", card("safe_house"), bigger)).toMatch(/40 here, 20 to 80 by the building's size/);
     expect(tip("toughness", card("fortified_shelter"), bigger)).toMatch(/300 to 1,200 HP/);
     expect(tip("fortification", card("safe_house"))).toMatch(/^Pick a building: fleeing civilians take refuge inside/);
+    expect(tip("fortification", card("evacuation_corridor"))).toMatch(/^Draw it corner by corner over open ground, ending on a safe zone/);
+    expect(tip("fortification", card("broadcast_station"))).toMatch(/^Pick a building: while it stands, civilians around it head/);
+    const faster = gameNumbers({ ...CONFIG, corridor_speed_factor: 2 }, CARDS_FILE.deck_rules);
+    expect(tip("length", card("evacuation_corridor"), faster)).toMatch(/at ×2 their speed/);
     expect(tip("delay", card("airstrike"), tougher)).toMatch(/Zombies run 5 m\/s, about 25 m/);
   });
 

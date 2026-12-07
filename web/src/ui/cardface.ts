@@ -36,7 +36,10 @@ export type EffectDef =
   | { type: "recover" }
 
   | { type: "garrison_buff"; radius_m: number; range_bonus?: number; fire_rate_bonus?: number }
-  | { type: "shelter"; capacity: number; hp_factor: number };
+  | { type: "shelter"; capacity: number; hp_factor: number }
+  | { type: "corridor"; length_m: number }
+  | { type: "broadcast"; radius_m: number }
+  | { type: "alert"; radius_m: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -68,6 +71,8 @@ export interface GameNumbers {
   zombieSpeed: number;
   /** Everyone's speed on a quarantine zone, as a share of their speed. */
   quarantineSpeedFactor: number;
+  /** Civilians' speed on an evacuation corridor, as a share of their flee speed. */
+  corridorSpeedFactor: number;
   supplyBaseIncome: number;
   /** Supply a Surplus card gives when discarded unplayed. */
   surplusSupply: number;
@@ -84,7 +89,7 @@ export interface GameNumbers {
 
 /** The game numbers from config.default.json and cards.json's deck rules. */
 export function gameNumbers(
-  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; quarantine_speed_factor: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number; building_band_scale: number[]; building_hp: number[] } },
+  config: { zombie_hp: number; zombie_fence_dps: number; zombie_speed: number; quarantine_speed_factor: number; corridor_speed_factor: number; match: { supply_base_income: number; supply_civilians_per_point: number[]; surplus_supply: number; building_band_scale: number[]; building_hp: number[] } },
   deck: { deck_size: number; max_copies: Record<Rarity, number>; max_legendaries: number },
 ): GameNumbers {
   return {
@@ -92,6 +97,7 @@ export function gameNumbers(
     zombieFenceDps: config.zombie_fence_dps,
     zombieSpeed: config.zombie_speed,
     quarantineSpeedFactor: config.quarantine_speed_factor,
+    corridorSpeedFactor: config.corridor_speed_factor,
     supplyBaseIncome: config.match.supply_base_income,
     surplusSupply: config.match.surplus_supply,
     supplyCiviliansPerPoint: config.match.supply_civilians_per_point,
@@ -181,7 +187,11 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
         ? "Put it in a fence already on the map. Civilians pass through it; zombies must break through or walk around it."
         : c.effect.type === "shelter"
           ? "Pick a building: fleeing civilians take refuge inside, safe from bites until zombies break in."
-          : "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
+          : c.effect.type === "corridor"
+            ? "Draw it corner by corner over open ground, ending on a safe zone: civilians on it follow it there."
+            : c.effect.type === "broadcast"
+              ? "Pick a building: while it stands, civilians around it head to the nearest safe zone."
+              : "Draw it on the map corner by corner, up to its length. Zombies must break through or walk around it.",
   },
   armament: {
     name: "Armament",
@@ -200,7 +210,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "tactical",
     short: "One-off strikes and units during a wave.",
     long: (c) =>
-      `A one-off call for help during a wave: a strike, a soldier or a lure. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
+      `A one-off call for help during a wave: a strike, a soldier, a lure or a megaphone. Then the card goes to the ${c.keywords?.includes("consumable") ? "exile" : "discard pile"}.`,
   },
   troop: {
     name: "Troop",
@@ -251,6 +261,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       if (e.type === "fence") return `Up to ${fmt(e.length_m)} m of fence, placed corner by corner.`;
       if (e.type === "spikes") return `A strip up to ${fmt(e.length_m)} m long, dragged across a street.`;
       if (e.type === "ditch") return `A ditch up to ${fmt(e.length_m)} m long, dragged across a street.`;
+      if (e.type === "corridor")
+        return `A route up to ${fmt(e.length_m)} m long over open ground, ending on a safe zone. Civilians on it run to its end at ×${n.corridorSpeedFactor} their speed, never tiring, while the safe zone has room.`;
       if (e.type !== "quarantine") return "";
       return (
         `Up to ${fmt(e.length_m)} m of junk ${fmt(e.width_m)} m wide, placed corner by corner. Everyone inside moves at ×${n.quarantineSpeedFactor}; ` +
@@ -371,6 +383,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       : c.effect.type === "mines" ? `Each mine that bursts hits everyone within ${fmt(c.effect.radius_m)} m of it, people included.`
       : c.effect.type === "gas" ? `Hits everyone within ${fmt(c.effect.radius_m)} m of the point every ${every(c.effect.interval_s)} while a wave runs, people included, for the rest of the match.`
       : c.effect.type === "garrison_buff" ? `Reaches the garrisons within ${fmt(c.effect.radius_m)} m of its building, more on a big building (it scales with the building's size).`
+      : c.effect.type === "broadcast" ? `While its building stands, civilians within ${fmt(c.effect.radius_m)} m of it wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).`
+      : c.effect.type === "alert" ? `Civilians within ${fmt(c.effect.radius_m)} m of the point head to the nearest safe zone with room at once, for the rest of the wave.`
       : c.effect.type === "troop" && c.effect.behaviour === "guard" ? `Each stays within ${fmt(c.effect.radius_m ?? 0)} m of the point you pick, going after the zombies that come near.`
       : c.effect.type === "troop" && c.effect.behaviour === "protect" ? `Each follows the fleeing civilians within ${fmt(c.effect.radius_m ?? 0)} m of it, firing as it goes.`
       : "",
@@ -453,10 +467,10 @@ export interface CardFace {
   stats: [Keyword, string][];
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
-   *  the strike's, buff's or gas trap's area, where mines land or the
-   *  lure's pull, and the weapon's dead zone (0 without one). Fences,
-   *  gates, quarantine zones, spike strips, fuel ditches, safe zones and
-   *  logistics cards have none. */
+   *  the strike's, buff's, gas trap's, broadcast station's or megaphone's
+   *  area, where mines land or the lure's pull, and the weapon's dead zone
+   *  (0 without one). Fences, gates, quarantine zones, corridors, spike
+   *  strips, fuel ditches, safe zones and logistics cards have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -527,6 +541,13 @@ export function cardFace(c: CardDef): CardFace {
       s.push(["shelter", String(e.capacity)]);
       if (e.hp_factor !== 1) s.push(["toughness", `×${e.hp_factor}`]);
       break;
+    case "corridor":
+      s.push(["length", `${e.length_m} m`]);
+      break;
+    case "broadcast":
+    case "alert":
+      s.push(["area", `${e.radius_m} m`]);
+      break;
     case "garrison_buff":
       s.push(["area", `${e.radius_m} m`]);
       if (e.range_bonus) s.push(["range", `+${pct(e.range_bonus)}`]);
@@ -534,8 +555,8 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" || e.type === "shelter" ? null
-    : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" ? { radius: e.radius_m, deadZone: 0 }
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" || e.type === "shelter" || e.type === "corridor" ? null
+    : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" || e.type === "broadcast" || e.type === "alert" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

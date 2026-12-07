@@ -2,7 +2,8 @@
 
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
 holds what is implemented today (fences, garrisons, garrison buffs,
-safe houses, strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
+safe houses, evacuation corridors, broadcast stations, megaphones,
+strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
 phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
@@ -208,10 +209,10 @@ building's band:
 
 | Card | Rarity | Cost | Phase | Effect |
 |---|---|---|---|---|
-| Evacuation corridor | common | 2 | P | 300 m route ending at a safe zone: civilians on it move ×1.5 and don't tire. |
-| Broadcast station | uncommon | 2 | P | Building: while it stands, civilians within 150 m (scales) wake and head to the nearest safe zone. |
+| Evacuation corridor *(existing)* | common | 2 | P | 300 m route ending at a safe zone: civilians on it move ×1.5 and don't tire. |
+| Broadcast station *(existing)* | uncommon | 2 | P | Building: while it stands, civilians within 150 m (scales) wake and head to the nearest safe zone. |
 | Evac bus | rare | 4 | P | Bus, 10 m/s, 30 seats: drives to civilians until full, unloads at the nearest safe zone, repeats. Zombies can wreck it. |
-| Megaphone | common | 1 | W | Civilians within 60 m head to the nearest safe zone now. |
+| Megaphone *(existing)* | common | 1 | W | Civilians within 60 m head to the nearest safe zone now. |
 
 ### Buffs (P, building; radius scales)
 

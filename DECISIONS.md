@@ -3761,3 +3761,65 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `5af30bf67a9169b8`; final hash and config unchanged). Neither card is
   in the starter deck yet (`docs/CARDS.md`'s draft deck has two Safe
   houses), and the bots don't play them.
+
+## Moving civilians (Evacuation corridor, Broadcast station, Megaphone)
+
+- **Three cards that send civilians to a safe zone**: Evacuation corridor
+  (common, 2, `Effect::Corridor`, 300 m) and Broadcast station (uncommon,
+  2, `Effect::Broadcast`, 150 m) are fortifications played in prep, the
+  Megaphone (common, 1, `Effect::Alert`, 60 m) a tactical card of the
+  wave. Fortification, not a new "move civilians" kind: no new colour,
+  icon or glossary entry, and the Quartermaster draws them with the safe
+  zones they lead to. All three are appended to `cards.json`.
+- **Alerted civilians** (`Sim::alerted`, one bool per agent): a civilian
+  the broadcast station reaches, the megaphone calls or who steps on a
+  corridor is sent to a safe zone for the rest of the wave. Alerted, it
+  is awake (walks down the shelter field at flee speed, every tick) even
+  with no zombie near, but only while a safe zone with room can be
+  reached; otherwise it goes back to wandering. With no safe zone the
+  three cards do nothing. The flags are cleared when the next prep opens,
+  with the safe zones emptying (a retry restores them with the state).
+- **Broadcast station**: a manned building like a garrison
+  (`Tower::broadcast`: no weapon, its reach in `Tower::radius_m`, scaled
+  by the building's band; band HP, `garrison_crew` inside), so it draws
+  zombies, is repaired, overrun and pulled down like one
+  (`StructureKind::Broadcast`). "While it stands": each running tick it
+  alerts the civilians within its reach, none once overrun. A tower with
+  no weapon (`period_ticks` 0: safe zones too) never fires.
+- **Megaphone**: on the play's tick, every civilian within 60 m of the
+  point (straight line, through walls) is alerted. Sheltered people are
+  not civilians and are left alone.
+- **Evacuation corridor**: a polyline like a spike strip's, dragged, all
+  its points revealed, ending on a building holding a safe zone. Its
+  route is the rasterized line up to the first cell of that building, so
+  its last cell is a door; every cell before must be open ground (no
+  building, fence, gate or water), or it is refused. Its length is the
+  drawn length's share of those cells, like a fence's, at most 300 m. A
+  structure (`StructureKind::Corridor`, marker 7), pulled down for its
+  refund like a quarantine zone, never damaged; the route is also kept
+  in `Sim::corridors`.
+- **Following it**: the corridor field (`Sim::corridor`) holds the steps
+  left to the route's end on its cells, and one more on the cells around
+  them (an agent cutting a corner of the 4-connected staircase stays on
+  it; so it is three cells wide). A civilian on it is alerted and walks
+  down it at `civilian_flee_speed × corridor_speed_factor` (1.5, in the
+  config, junk still slows), with no fatigue; at its end, the door, it
+  goes in. Only routes whose last cell is an open door of a safe zone
+  with room count (`shelter` 0 there), so a corridor to a full or
+  overrun safe zone is not followed: no one walks to a closed door. The
+  field is rebuilt with the shelter field, when the safe zones with room
+  change. Several routes: the fewest steps left wins.
+- **On the map**: corridor cells in translucent safe-zone blue; a
+  broadcast station's building in purple (grey once overrun) with its
+  reach drawn around it while it stands (radius from the card and the
+  building's band, worked out in the browser like the hover tooltip's);
+  the targeting ring shows the station's scaled reach and the
+  megaphone's 60 m. The inspect panel names a corridor's length and a
+  station's HP.
+- **Hashes**: the corridor field, the alerted flags (only when any is
+  set), a broadcast station's reach and the structure markers 6
+  (broadcast) and 7 (corridor) enter the match hash only when present.
+  Config (`corridor_speed_factor`) and cards hashes changed:
+  `SIM_RULES_VERSION` 21 (`GOLDEN_HASHES`: config `163572520099a56e`,
+  cards `9cd11c78d02c8981`; final hash unchanged). None of the cards is
+  in the starter deck, and the bots don't play them.

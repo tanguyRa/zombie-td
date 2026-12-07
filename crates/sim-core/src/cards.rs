@@ -155,7 +155,8 @@ pub enum Behaviour {
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
 /// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `gas`, `ditch`,
-/// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`, `shelter`.
+/// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`, `shelter`,
+/// `corridor`, `broadcast`, `alert`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -253,16 +254,27 @@ pub enum Effect {
     /// up to `capacity` (scaled by the building's band); its building HP
     /// is the band's times `hp_factor`.
     Shelter { capacity: u32, hp_factor: f32 },
+    /// An evacuation corridor: a route of at most `length_m` placed meters
+    /// on open ground, ending on a safe zone. Civilians on it follow it to
+    /// its end at `corridor_speed_factor` times their flee speed, untired.
+    Corridor { length_m: f32 },
+    /// A broadcast station on one building: while it stands, civilians
+    /// within `radius_m` (scaled by the building's band) wake and head to
+    /// the nearest safe zone.
+    Broadcast { radius_m: f32 },
+    /// Civilians within `radius_m` of a point head to the nearest safe zone
+    /// now (megaphone).
+    Alert { radius_m: f32 },
 }
 
 impl Effect {
     pub fn target_kind(&self) -> TargetKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } | Effect::Ditch { .. } => TargetKind::Polyline,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } | Effect::Ditch { .. } | Effect::Corridor { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
-            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } | Effect::Shelter { .. } => TargetKind::Buildings,
+            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } | Effect::Shelter { .. } | Effect::Broadcast { .. } => TargetKind::Buildings,
             Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } => TargetKind::Point,
+            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } | Effect::Alert { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
             Effect::Reorder { .. } => TargetKind::Order,
             Effect::Recover => TargetKind::Discard,
@@ -271,10 +283,10 @@ impl Effect {
     /// The card kind this effect belongs to.
     pub fn kind(&self) -> CardKind {
         match self {
-            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } | Effect::Shelter { .. } => CardKind::Fortification,
+            Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } | Effect::Shelter { .. } | Effect::Corridor { .. } | Effect::Broadcast { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
             Effect::GarrisonBuff { .. } => CardKind::Buff,
-            Effect::Unit { .. } | Effect::Strike { .. } => CardKind::Tactical,
+            Effect::Unit { .. } | Effect::Strike { .. } | Effect::Alert { .. } => CardKind::Tactical,
             Effect::Troop { .. } => CardKind::Troop,
             Effect::Spikes { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Ditch { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
@@ -431,6 +443,8 @@ impl CardDb {
                 Effect::DrawFirst { .. } | Effect::Recover => true,
                 Effect::Reorder { cards } => *cards > 0,
                 Effect::Shelter { capacity, hp_factor } => *capacity > 0 && *hp_factor > 0.0,
+                Effect::Corridor { length_m } => *length_m > 0.0,
+                Effect::Broadcast { radius_m } | Effect::Alert { radius_m } => *radius_m > 0.0,
                 Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => {
                     *radius_m > 0.0 && *range_bonus >= 0.0 && *fire_rate_bonus >= 0.0 && *range_bonus + *fire_rate_bonus > 0.0
                 }

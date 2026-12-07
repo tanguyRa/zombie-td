@@ -43,6 +43,9 @@ pub struct Config {
     /// Speed of everyone (civilians and zombies) on a quarantine zone's
     /// junk cells, as a share of their speed elsewhere (`Grid::junk`).
     pub quarantine_speed_factor: f32,
+    /// Speed of civilians following an evacuation corridor, as a share of
+    /// their flee speed (fatigue does not apply there).
+    pub corridor_speed_factor: f32,
     /// A zombie this close to a bait claws at it (`zombie_fence_dps`, a
     /// heavy's `heavy_fence_dps`).
     pub lure_reach_m: f32,

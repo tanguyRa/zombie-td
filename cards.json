@@ -215,6 +215,24 @@
       "text": "On a building: fleeing civilians take refuge inside, up to 40 (more in a big building). Three times a building's HP.",
       "line": "Shelters 40 civilians (scales), HP x3.",
       "effect": { "type": "shelter", "capacity": 40, "hp_factor": 3.0 }
+    },
+    {
+      "id": "evacuation_corridor", "name": "Evacuation corridor", "rarity": "common", "kind": "fortification", "cost": 2,
+      "text": "Draw a route of up to 300 m ending on a safe zone: civilians on it follow it there, faster and without tiring.",
+      "line": "Civilians on it run to its safe zone, x1.5, untired.",
+      "effect": { "type": "corridor", "length_m": 300.0 }
+    },
+    {
+      "id": "broadcast_station", "name": "Broadcast station", "rarity": "uncommon", "kind": "fortification", "cost": 2,
+      "text": "On a building: while it stands, civilians within 150 m (more from a big building) wake and head to the nearest safe zone.",
+      "line": "Sends civilians around it to a safe zone.",
+      "effect": { "type": "broadcast", "radius_m": 150.0 }
+    },
+    {
+      "id": "megaphone", "name": "Megaphone", "rarity": "common", "kind": "tactical", "cost": 1,
+      "text": "Civilians within 60 m of a point head to the nearest safe zone now.",
+      "line": "Sends civilians nearby to a safe zone now.",
+      "effect": { "type": "alert", "radius_m": 60.0 }
     }
   ]
 }
