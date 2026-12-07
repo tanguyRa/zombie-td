@@ -24,13 +24,15 @@ export interface LatLonPt {
   lon: number;
 }
 
-/// An Overpass element (`out tags geom`): a way with its geometry, or a
-/// relation with its member ways' geometry.
+/// An Overpass element (`out tags geom`): a way with its geometry, a
+/// relation with its member ways' geometry, or a node with its position.
 export interface OsmWay {
   type: string;
   id: number;
   tags?: Record<string, string>;
   geometry?: LatLonPt[];
+  lat?: number;
+  lon?: number;
   members?: { type: string; ref: number; role: string; geometry?: LatLonPt[] }[];
 }
 

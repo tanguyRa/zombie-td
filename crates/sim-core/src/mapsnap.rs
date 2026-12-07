@@ -8,7 +8,7 @@
 //! of one chunk with block id 0, bounds `[0, 0, 0, 0]` and every building of
 //! the level (`level_snapshot_hash`). See DECISIONS.md, "Run records (T4)".
 
-use crate::level::{BuildingKind, LevelPack};
+use crate::level::{BarrierKind, BuildingKind, LevelPack};
 use crate::match_::BuildingChunk;
 
 /// FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001b3).
@@ -46,9 +46,11 @@ fn kind_name(k: BuildingKind) -> &'static str {
 
 /// `[block_id,[x0,y0,x1,y1],[[id,"kind",floors_dm,[x,y,...]],...]]`, compact
 /// JSON, integer centimetres and tenths of floors, buildings in id order.
-/// A chunk with water or bridges appends `,[[[x,y,...],...],...]` (each
-/// area's rings) and `,[[x,y,...],...]` (bridge lines), in the chunk's
-/// order; without either the line is unchanged.
+/// A chunk with water, bridges, barriers or gates appends
+/// `,[[[x,y,...],...],...]` (each area's rings) and `,[[x,y,...],...]`
+/// (bridge lines), then, with barriers or gates, `,[["kind",[x,y,...]],...]`
+/// (barrier lines) and `,[x,y,...]` (gates), in the chunk's order; without
+/// any of them the line is unchanged.
 pub fn canonical_chunk(c: &BuildingChunk) -> String {
     let mut bs: Vec<_> = c.buildings.iter().collect();
     bs.sort_by_key(|b| b.id);
@@ -60,13 +62,18 @@ pub fn canonical_chunk(c: &BuildingChunk) -> String {
         })
         .collect();
     let bounds = [cm(c.bounds[0]), cm(c.bounds[1]), cm(c.bounds[2]), cm(c.bounds[3])];
-    if c.water.is_empty() && c.bridges.is_empty() {
+    let lines = !c.barriers.is_empty() || !c.gates.is_empty();
+    if c.water.is_empty() && c.bridges.is_empty() && !lines {
         return serde_json::to_string(&(c.block_id, bounds, buildings)).expect("canonical chunk serialises");
     }
     let line = |l: &Vec<[f32; 2]>| l.iter().flat_map(|&[x, y]| [cm(x), cm(y)]).collect::<Vec<i64>>();
     let water: Vec<Vec<Vec<i64>>> = c.water.iter().map(|a| a.iter().map(line).collect()).collect();
     let bridges: Vec<Vec<i64>> = c.bridges.iter().map(line).collect();
-    serde_json::to_string(&(c.block_id, bounds, buildings, water, bridges)).expect("canonical chunk serialises")
+    if !lines {
+        return serde_json::to_string(&(c.block_id, bounds, buildings, water, bridges)).expect("canonical chunk serialises");
+    }
+    let barriers: Vec<(BarrierKind, Vec<i64>)> = c.barriers.iter().map(|b| (b.kind, line(&b.line))).collect();
+    serde_json::to_string(&(c.block_id, bounds, buildings, water, bridges, barriers, line(&c.gates))).expect("canonical chunk serialises")
 }
 
 /// `"zt-map-v1\n"` then each chunk's canonical line + `"\n"` in ascending
@@ -91,7 +98,7 @@ pub fn snapshot_hash(chunks: &[BuildingChunk]) -> Result<u64, u64> {
 /// wraps the level as block 0 with unbounded bounds, which have no
 /// centimetre form; the zeros stand for "no block grid".)
 pub fn level_snapshot_hash(level: &LevelPack) -> u64 {
-    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone(), water: level.water.clone(), bridges: level.bridges.clone() };
+    let c = BuildingChunk { block_id: 0, bounds: [0.0; 4], buildings: level.buildings.clone(), water: level.water.clone(), bridges: level.bridges.clone(), barriers: Vec::new(), gates: Vec::new() };
     snapshot_hash(std::slice::from_ref(&c)).expect("one chunk")
 }
 
@@ -141,7 +148,7 @@ mod tests {
 
     #[test]
     fn duplicate_block_is_refused() {
-        let c = BuildingChunk { block_id: 4, bounds: [0.0, 0.0, 10.0, 10.0], buildings: Vec::new(), water: Vec::new(), bridges: Vec::new() };
+        let c = BuildingChunk { block_id: 4, bounds: [0.0, 0.0, 10.0, 10.0], buildings: Vec::new(), water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
         assert_eq!(snapshot_hash(&[c.clone(), c]), Err(4));
     }
 }

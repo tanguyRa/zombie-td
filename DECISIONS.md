@@ -3975,3 +3975,54 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   existed. The golden bot match encloses pockets, so its final hash moved:
   `SIM_RULES_VERSION` 23 (`GOLDEN_HASHES`: final `ba0b10722caf18fb`;
   config and cards as in 22).
+
+## OSM walls
+
+- **Barriers in the data:** the block query also asks for barrier ways
+  and tree rows touching each block box and gate nodes inside it. Tags:
+  wall `barrier=wall|retaining_wall|city_wall` or `man_made=wall`; fence
+  `barrier=fence|railing|wire_fence|chain|handrail`; hedge
+  `barrier=hedge`; tree row `natural=tree_row`; gate nodes
+  `barrier=gate|lift_gate|swing_gate|sliding_gate|kissing_gate`. A block
+  keeps every barrier line touching its box whole, tagged with its kind,
+  as it does bridges, and the gates of the block containing them
+  (`blockAt`, so one block each); both in OSM id order, so neither
+  depends on the batching. `RawBlock` and the cache gain `barriers` and
+  `gates` (block cache schema 4; the content hash appends
+  `[[kind, line], ...], gates` after `water, bridges` only when either is
+  present). Tested on a recorded Overpass answer (the Marais,
+  `web/test/unit/overpass-marais-barriers.json`).
+- **In chunks:** `BuildingChunk` (TS and sim-core) gains `barriers`
+  (`[{ kind, line }]`, kind `wall|fence|hedge|tree_row`) and `gates`
+  (`[[x, y]]`), projected and rounded to the centimetre like water and
+  omitted when empty. The canonical chunk line appends
+  `water, bridges, [["kind",[x,y,...]],...], [x,y,...]` only when a
+  barrier or a gate is present, so maps without them keep their snapshot
+  hashes (the chunk fixture's hashes did not move). Level packs don't
+  carry barriers yet.
+- **Walls are fence cells:** at the reveal, a wall's cells (one cell
+  thick, `Grid::rasterize_polyline`, which fills diagonal corners) whose
+  centre is inside the chunk's `bounds` are marked, and laid when their
+  ring opens, on open ground only (building > water > wall), as `FENCE`
+  at `osm_wall_cell_hp` (1200, `config.default.json`; a player's fence
+  cell is 300). A marked cell holding a gate becomes a `GATE` cell (a
+  checkpoint gate: civilians pass, zombies treat it as fence). A gate
+  marks its own cell whatever block holds that cell's centre, so a gate
+  by a block edge still opens the neighbour's wall. An OSM wall wins over
+  a level fence on the same cell. Everything else is the fence-cell
+  rules: civilians can't cross, zombies path through at `fence_path_cost`
+  and break it, a broken cell is open ground, and an area walls enclose
+  is a fenced safe zone. Walls belong to no structure, so the Engineer
+  corps (which repairs fence structures) never repairs them and they
+  can't be repaired or pulled down. Fences, hedges and tree rows are
+  carried with no effect yet.
+- **Drawing:** `WasmMatch::fences` flags a cell on an OSM wall (+2 on the
+  gate flag); the worker gives its HP share over `osm_wall_cell_hp` and
+  drops the flag on a player's fence rebuilt over a broken wall cell. The
+  map (and the replay) draws wall cells stone brown-grey instead of the
+  player's near-black, red when nearly broken; gates on walls draw as
+  gates.
+- **Hashes:** the new tunable moved the config hash: `SIM_RULES_VERSION`
+  24 (`GOLDEN_HASHES`: config `cb6425e4cff8d40f`; final, cards and map
+  hashes as in 23). The committed levels have no barriers, so no golden
+  game moved.

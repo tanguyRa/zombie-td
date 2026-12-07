@@ -49,6 +49,9 @@ export interface Drawn {
   occupancy: Record<number, string>;
   /** Cells of the fenced safe zones drawn (the "safe-areas" layer). */
   safeAreaCells: number;
+  /** Fence cells drawn as OSM walls (wall colour), and gate cells on them. */
+  wallCells: number;
+  wallGateCells: number;
 }
 
 /** A picked place's streamed map (`MapSession.info()`). */

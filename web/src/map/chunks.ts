@@ -5,7 +5,7 @@ import { blockBoundsLocal, type BlockId, type LatLon } from "./blocks";
 import { fnv1a64Hex } from "./hash";
 import config from "../../../config.default.json";
 import { MIN_AREA_M2, area, clipConvex, project, roundCm, roundHalfUp, type BuildingKind, type Pt } from "./osm";
-import type { RawBlock } from "./overpass";
+import type { BarrierKind, RawBlock } from "./overpass";
 
 /// Mirrors sim-core `level::Building` (level-local meters).
 export interface ChunkBuilding {
@@ -15,14 +15,17 @@ export interface ChunkBuilding {
   polygon: [number, number][];
 }
 
-/// Mirrors sim-core `match_::BuildingChunk`. `water` (each area's rings)
-/// and `bridges` (lines) are left out when empty, as sim-core does.
+/// Mirrors sim-core `match_::BuildingChunk`. `water` (each area's rings),
+/// `bridges` (lines), `barriers` (lines with their kind) and `gates`
+/// (points) are left out when empty, as sim-core does.
 export interface BuildingChunk {
   block_id: BlockId;
   bounds: [number, number, number, number];
   buildings: ChunkBuilding[];
   water?: [number, number][][][];
   bridges?: [number, number][][];
+  barriers?: { kind: BarrierKind; line: [number, number][] }[];
+  gates?: [number, number][];
 }
 
 /// `match.block_margin_m` in config.default.json (50 m): how far a building
@@ -45,8 +48,9 @@ export const CLIP_MARGIN_M = BLOCK_MARGIN_M - 0.1;
 ///   like the committed levels (`tools/levelgen/levelgen.py`);
 /// - coordinates are rounded to cm, half up (`floor(v * 100 + 0.5) / 100`);
 /// - buildings are sorted by OSM id;
-/// - water rings and bridge lines (already clipped to the block, see
-///   `overpass.ts`) are projected and rounded the same way, in cached order.
+/// - water rings, bridge and barrier lines and gates (already selected for
+///   the block, see `overpass.ts`) are projected and rounded the same way,
+///   in cached order.
 export function projectBlock(block: { id: BlockId } & RawBlock, center: LatLon): BuildingChunk {
   const bounds = blockBoundsLocal(block.id, center);
   const m = CLIP_MARGIN_M;
@@ -75,6 +79,8 @@ export function projectBlock(block: { id: BlockId } & RawBlock, center: LatLon):
   const chunk: BuildingChunk = { block_id: block.id, bounds, buildings: out };
   if (block.water.length) chunk.water = block.water.map((rings) => rings.map(local));
   if (block.bridges.length) chunk.bridges = block.bridges.map(local);
+  if (block.barriers.length) chunk.barriers = block.barriers.map(({ kind, line }) => ({ kind, line: local(line) }));
+  if (block.gates.length) chunk.gates = local(block.gates.flat());
   return chunk;
 }
 
@@ -87,8 +93,10 @@ const cm = (v: number) => roundHalfUp(v * 100);
 /// `[block_id,[x0,y0,x1,y1],[[id,"kind",floors_dm,[x,y,x,y,...]],...]]`
 /// where coordinates are integer centimetres (`floor(v × 100 + 0.5)`), floors
 /// are integer tenths (`floor(floors × 10 + 0.5)`), and buildings are in id order.
-/// A chunk with water or bridges appends `[[[x,y,...],...],...]` (each
-/// area's rings) and `[[x,y,...],...]` (bridge lines), in the chunk's order.
+/// A chunk with water, bridges, barriers or gates appends `[[[x,y,...],...],...]`
+/// (each area's rings) and `[[x,y,...],...]` (bridge lines), then, with
+/// barriers or gates, `[["kind",[x,y,...]],...]` (barrier lines) and
+/// `[x,y,...]` (gates), in the chunk's order.
 export function canonicalChunk(c: BuildingChunk): string {
   const bs = [...c.buildings].sort((a, b) => a.id - b.id);
   const line = (l: [number, number][]) => l.flatMap(([x, y]) => [cm(x), cm(y)]);
@@ -99,7 +107,11 @@ export function canonicalChunk(c: BuildingChunk): string {
   ];
   const water = c.water ?? [];
   const bridges = c.bridges ?? [];
-  if (water.length || bridges.length) out.push(water.map((rings) => rings.map(line)), bridges.map(line));
+  const barriers = c.barriers ?? [];
+  const gates = c.gates ?? [];
+  const lines = barriers.length || gates.length;
+  if (water.length || bridges.length || lines) out.push(water.map((rings) => rings.map(line)), bridges.map(line));
+  if (lines) out.push(barriers.map((b) => [b.kind, line(b.line)]), line(gates));
   return JSON.stringify(out);
 }
 

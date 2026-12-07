@@ -83,6 +83,20 @@ test("water areas of the map data are drawn on the map", async ({ page, routeExt
   // Without water in the map data there is no water layer (the other tests).
 });
 
+test("OSM walls of the map data are drawn apart from the player's fences", async ({ page, routeExternal }) => {
+  // A wall along y = 40 m from 60 m west to 60 m east of the centre (open
+  // ground between the Marais buildings in places), and a gate on its west end.
+  const line = wayFromPolygon(2, [[-60, 40], [60, 40]], PLACE.lat, PLACE.lon);
+  const wall = { ...line, tags: { barrier: "wall" } };
+  const gate = { type: "node", id: 3, ...line.geometry![0], tags: { barrier: "gate" } };
+  const ov = fixtureOverpass([...waysFromLevel(level), wall, gate]);
+  await ov.install(routeExternal);
+  await openPicked(page);
+  await expect.poll(() => hook(page, (h) => h.drawn.wallCells)).toBeGreaterThan(5);
+  expect(await hook(page, (h) => h.drawn.layers)).toContain("fences");
+  // Without walls in the map data no fence cell is a wall (the other tests).
+});
+
 test("a picked place streams its map: first blocks, background rings, a slow then failing block, Retry loading, no re-fetch, headless verify, cached revisit", async ({ page, routeExternal }, info) => {
   // Alone: about 25 s in each browser; with the whole suite on three
   // workers, up to ~3x more.

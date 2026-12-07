@@ -11,7 +11,7 @@ const CENTER = { lat: level.center_lat, lon: level.center_lon };
 const ways = waysFromLevel(level);
 const ids = blocksForDisc(CENTER.lat, CENTER.lon, 450);
 const raw = assignToBlocks(ways, ids);
-const chunksAt = (c = CENTER) => ids.map((id) => projectBlock({ id, buildings: raw.get(id)!, water: [], bridges: [] }, c));
+const chunksAt = (c = CENTER) => ids.map((id) => projectBlock({ id, buildings: raw.get(id)!, water: [], bridges: [], barriers: [], gates: [] }, c));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -33,9 +33,9 @@ describe("projection", () => {
     const id = blockAt(CENTER.lat, CENTER.lon);
     const list = raw.get(id)!;
     expect(list.length).toBeGreaterThan(20);
-    const a = projectBlock({ id, buildings: list, water: [], bridges: [] }, CENTER);
+    const a = projectBlock({ id, buildings: list, water: [], bridges: [], barriers: [], gates: [] }, CENTER);
     const shuffled = [...list].reverse();
-    const b = projectBlock({ id, buildings: shuffled, water: [], bridges: [] }, CENTER);
+    const b = projectBlock({ id, buildings: shuffled, water: [], bridges: [], barriers: [], gates: [] }, CENTER);
     expect(b).toEqual(a);
     expect(JSON.stringify(b)).toBe(JSON.stringify(a));
     const order = a.buildings.map((x) => x.id);
@@ -67,7 +67,7 @@ describe("projection", () => {
     const big = wayFromPolygon(1, [[cx, cy - 5], [cx + 300, cy], [cx, cy + 5], [cx - 300, cy]], CENTER.lat, CENTER.lon);
     const tiny = wayFromPolygon(2, [[cx, cy], [cx + 3, cy], [cx + 3, cy + 3], [cx, cy + 3]], CENTER.lat, CENTER.lon);
     const got = assignToBlocks([big, tiny], [id]).get(id)!;
-    const chunk = projectBlock({ id, buildings: got, water: [], bridges: [] }, CENTER);
+    const chunk = projectBlock({ id, buildings: got, water: [], bridges: [], barriers: [], gates: [] }, CENTER);
     expect(chunk.buildings.map((b) => b.id)).toEqual([1]); // tiny (9 m²) dropped
     const xs = chunk.buildings[0].polygon.map((p) => p[0]);
     expect(Math.min(...xs)).toBeCloseTo(x0 - 49.9, 1);
@@ -165,10 +165,10 @@ describe("snapshot hash", () => {
 describe("water in chunks", () => {
   it("projects water rings and bridges, and leaves them out when empty", () => {
     const id = blockAt(CENTER.lat, CENTER.lon);
-    const dry = projectBlock({ id, buildings: [], water: [], bridges: [] }, CENTER);
+    const dry = projectBlock({ id, buildings: [], water: [], bridges: [], barriers: [], gates: [] }, CENTER);
     expect("water" in dry || "bridges" in dry).toBe(false);
     const ring = [CENTER.lat, CENTER.lon, CENTER.lat + 0.0001, CENTER.lon, CENTER.lat + 0.0001, CENTER.lon + 0.0001];
-    const wet = projectBlock({ id, buildings: [], water: [[ring]], bridges: [[CENTER.lat, CENTER.lon, CENTER.lat, CENTER.lon + 0.0001]] }, CENTER);
+    const wet = projectBlock({ id, buildings: [], water: [[ring]], bridges: [[CENTER.lat, CENTER.lon, CENTER.lat, CENTER.lon + 0.0001]], barriers: [], gates: [] }, CENTER);
     expect(wet.water).toEqual([[[[0, 0], [0, roundCm(0.0001 * 110540)], [roundCm(0.0001 * metersPerDegLon(CENTER.lat)), roundCm(0.0001 * 110540)]]]]);
     expect(wet.bridges![0][0]).toEqual([0, 0]);
   });
@@ -179,5 +179,28 @@ describe("water in chunks", () => {
     const wet: BuildingChunk = { ...dry, water: [[[[1, 1], [2, 1], [2, 2], [1, 2]]]], bridges: [[[1, 1.5], [2, 1.5]]] };
     expect(canonicalChunk(wet)).toBe("[5,[0,0,1000,1000],[],[[[100,100,200,100,200,200,100,200]]],[[100,150,200,150]]]");
     expect(canonicalChunk({ ...dry, bridges: wet.bridges })).toBe("[5,[0,0,1000,1000],[],[],[[100,150,200,150]]]");
+  });
+});
+
+describe("barriers and gates in chunks", () => {
+  it("projects barrier lines with their kind and gates, and leaves them out when empty", () => {
+    const id = blockAt(CENTER.lat, CENTER.lon);
+    const bare = projectBlock({ id, buildings: [], water: [], bridges: [], barriers: [], gates: [] }, CENTER);
+    expect("barriers" in bare || "gates" in bare).toBe(false);
+    const line = [CENTER.lat, CENTER.lon, CENTER.lat + 0.0001, CENTER.lon];
+    const walled = projectBlock({ id, buildings: [], water: [], bridges: [], barriers: [{ kind: "wall", line }], gates: [[CENTER.lat + 0.0001, CENTER.lon]] }, CENTER);
+    expect(walled.barriers).toEqual([{ kind: "wall", line: [[0, 0], [0, roundCm(0.0001 * 110540)]] }]);
+    expect(walled.gates).toEqual([[0, roundCm(0.0001 * 110540)]]);
+    expect("water" in walled).toBe(false);
+  });
+
+  it("writes the canonical line sim-core writes (crates/sim-core/tests/osm_walls.rs)", () => {
+    const bare: BuildingChunk = { block_id: 5, bounds: [0, 0, 10, 10], buildings: [] };
+    // No barriers, no gates: the line is the one from before barriers.
+    expect(canonicalChunk({ ...bare, barriers: [], gates: [] })).toBe("[5,[0,0,1000,1000],[]]");
+    const walled: BuildingChunk = { ...bare, barriers: [{ kind: "wall", line: [[1, 1], [2, 1]] }, { kind: "tree_row", line: [[1, 2], [2, 2.5]] }], gates: [[1.5, 1]] };
+    expect(canonicalChunk(walled)).toBe('[5,[0,0,1000,1000],[],[],[],[["wall",[100,100,200,100]],["tree_row",[100,200,200,250]]],[150,100]]');
+    expect(canonicalChunk({ ...bare, gates: [[1.5, 1]] })).toBe("[5,[0,0,1000,1000],[],[],[],[],[150,100]]");
+    expect(canonicalChunk({ ...walled, bridges: [[[1, 1.5], [2, 1.5]]] })).toBe('[5,[0,0,1000,1000],[],[],[[100,150,200,150]],[["wall",[100,100,200,100]],["tree_row",[100,200,200,250]]],[150,100]]');
   });
 });

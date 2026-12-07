@@ -560,7 +560,7 @@ fn marais_chunks() -> (LevelPack, Vec<BuildingChunk>) {
                 })
                 .cloned()
                 .collect();
-            chunks.push(BuildingChunk { block_id: ((ty + 10) * 100 + tx + 10) as u64, bounds: [x0, y0, x0 + tile, y0 + tile], buildings: bs, water: Vec::new(), bridges: Vec::new() });
+            chunks.push(BuildingChunk { block_id: ((ty + 10) * 100 + tx + 10) as u64, bounds: [x0, y0, x0 + tile, y0 + tile], buildings: bs, water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() });
         }
     }
     let mut shell = l;
@@ -758,6 +758,8 @@ fn chunks_with_bad_bounds_or_coordinates_are_refused() {
         buildings: if poly.is_empty() { vec![] } else { vec![Building { id: 7, kind: level::BuildingKind::Other, floors: 2.0, polygon: poly }] },
         water: Vec::new(),
         bridges: Vec::new(),
+        barriers: Vec::new(),
+        gates: Vec::new(),
     };
     let far = [2000.0, 2000.0, 2100.0, 2100.0];
     let bad = vec![
@@ -793,10 +795,10 @@ fn probe_match(probe: Option<&BuildingChunk>, around: [f32; 4]) -> Result<Match,
     let [x0, y0, x1, y1] = around;
     let e = 1000.0;
     let mut chunks = vec![
-        BuildingChunk { block_id: 1, bounds: [-e, -e, x0, e], buildings: vec![], water: Vec::new(), bridges: Vec::new() },
-        BuildingChunk { block_id: 2, bounds: [x1, -e, e, e], buildings: vec![], water: Vec::new(), bridges: Vec::new() },
-        BuildingChunk { block_id: 3, bounds: [x0, -e, x1, y0], buildings: vec![], water: Vec::new(), bridges: Vec::new() },
-        BuildingChunk { block_id: 4, bounds: [x0, y1, x1, e], buildings: vec![], water: Vec::new(), bridges: Vec::new() },
+        BuildingChunk { block_id: 1, bounds: [-e, -e, x0, e], buildings: vec![], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() },
+        BuildingChunk { block_id: 2, bounds: [x1, -e, e, e], buildings: vec![], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() },
+        BuildingChunk { block_id: 3, bounds: [x0, -e, x1, y0], buildings: vec![], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() },
+        BuildingChunk { block_id: 4, bounds: [x0, y1, x1, e], buildings: vec![], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() },
     ];
     chunks.extend(probe.cloned());
     Match::new_streaming(&disc_level(400.0, vec![]), cfg.clone(), MatchSetup::new(17, &cfg), chunks)
@@ -811,7 +813,7 @@ fn probe_match(probe: Option<&BuildingChunk>, around: [f32; 4]) -> Result<Match,
 #[test]
 fn ring_ready_waits_for_every_block_the_reveal_would_refuse() {
     let b = [149.01, -50.0, 249.01, 50.0];
-    let probe = BuildingChunk { block_id: 100, bounds: b, buildings: vec![rect_building(1, level::BuildingKind::Residential, [99.2, -5.0, 140.0, 5.0])], water: Vec::new(), bridges: Vec::new() };
+    let probe = BuildingChunk { block_id: 100, bounds: b, buildings: vec![rect_building(1, level::BuildingKind::Residential, [99.2, -5.0, 140.0, 5.0])], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
     assert_eq!(probe_match(None, b).err(), Some(MatchError::RingNotLoaded(1)));
     let m = probe_match(Some(&probe), b).unwrap();
     assert!(m.applied_blocks().contains(&100), "the block reaching into wave 1 is applied at wave 1");
@@ -846,7 +848,7 @@ fn ring_ready_and_area_revealed_agree() {
     }
     let (mut awaited, mut free) = (0, 0);
     for (k, (b, poly)) in probes.into_iter().enumerate() {
-        let probe = BuildingChunk { block_id: 100 + k as u64, bounds: b, buildings: vec![Building { id: 1, kind: level::BuildingKind::Residential, floors: 2.0, polygon: poly }], water: Vec::new(), bridges: Vec::new() };
+        let probe = BuildingChunk { block_id: 100 + k as u64, bounds: b, buildings: vec![Building { id: 1, kind: level::BuildingKind::Residential, floors: 2.0, polygon: poly }], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
         match probe_match(None, b) {
             Err(MatchError::RingNotLoaded(1)) => awaited += 1,
             Ok(mut m) => {
@@ -867,7 +869,7 @@ fn ring_ready_and_area_revealed_agree() {
     // never refused, and the result doesn't depend on when it arrived; the
     // corner of the building inside the core stays open ground.
     let a = 112.0;
-    let corner = BuildingChunk { block_id: 99, bounds: [a, a, a + 2.0, a + 2.0], buildings: vec![rect_building(5, level::BuildingKind::Other, [a - 45.0, a - 45.0, a + 1.0, a + 1.0])], water: Vec::new(), bridges: Vec::new() };
+    let corner = BuildingChunk { block_id: 99, bounds: [a, a, a + 2.0, a + 2.0], buildings: vec![rect_building(5, level::BuildingKind::Other, [a - 45.0, a - 45.0, a + 1.0, a + 1.0])], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
     let mut late = probe_match(None, corner.bounds).unwrap();
     let mut early = probe_match(Some(&corner), corner.bounds).unwrap();
     assert_eq!(late.add_buildings(corner.clone()), Ok(()));
@@ -1153,7 +1155,7 @@ fn win_empty_wave(m: &mut Match) {
 #[test]
 fn a_block_beyond_the_old_grid_edge_is_awaited() {
     let b = [430.0, -50.0, 680.0, 50.0];
-    let probe = BuildingChunk { block_id: 100, bounds: b, buildings: vec![rect_building(1, level::BuildingKind::Other, [381.0, -10.0, 440.0, 10.0])], water: Vec::new(), bridges: Vec::new() };
+    let probe = BuildingChunk { block_id: 100, bounds: b, buildings: vec![rect_building(1, level::BuildingKind::Other, [381.0, -10.0, 440.0, 10.0])], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
     let mut late = probe_match(None, b).unwrap();
     let mut early = probe_match(Some(&probe), b).unwrap();
     let band = sim_core::match_::ring_band_m(late.config());
@@ -1285,7 +1287,7 @@ fn a_level_fence_in_a_walled_ring_never_opens_it() {
 #[test]
 fn a_half_applied_building_owns_only_its_new_cells() {
     let a = 112.0;
-    let corner = BuildingChunk { block_id: 99, bounds: [a, a, a + 2.0, a + 2.0], buildings: vec![rect_building(5, level::BuildingKind::Other, [a - 45.0, a - 45.0, a + 1.0, a + 1.0])], water: Vec::new(), bridges: Vec::new() };
+    let corner = BuildingChunk { block_id: 99, bounds: [a, a, a + 2.0, a + 2.0], buildings: vec![rect_building(5, level::BuildingKind::Other, [a - 45.0, a - 45.0, a + 1.0, a + 1.0])], water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() };
     let mut m = probe_match(Some(&corner), corner.bounds).unwrap();
     win_empty_wave(&mut m);
     m.apply(Action::NextWave).unwrap();

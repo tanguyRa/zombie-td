@@ -1192,6 +1192,12 @@ function fenceColor(hp: number): [number, number, number, number] {
   const t = Math.max(0, Math.min(1, hp));
   return [Math.round(230 - 190 * t), 40, Math.round(40 + 12 * t), 255];
 }
+function wallColor(hp: number): [number, number, number, number] {
+  // OSM walls are stone brown-grey (apart from the player's near-black
+  // fences), red when nearly broken.
+  const t = Math.max(0, Math.min(1, hp));
+  return [Math.round(230 - 120 * t), Math.round(40 + 55 * t), Math.round(40 + 45 * t), 255];
+}
 function gateColor(hp: number): [number, number, number, number] {
   // Intact gates are amber (civilians pass), red when nearly broken.
   const t = Math.max(0, Math.min(1, hp));
@@ -1298,7 +1304,8 @@ function frame() {
 // Layer data derived from placements, rebuilt only when the arrays change so
 // deck.gl doesn't re-process unchanged layers every frame.
 type Pt = { x: number; y: number };
-type FenceCell = Pt & { hp: number };
+/** A fence or gate cell; `wall`: on an OSM wall (drawn apart from the player's fences). */
+type FenceCell = Pt & { hp: number; wall: boolean };
 let pdCache: {
   t: F32 | null;
   f: F32 | null;
@@ -1373,7 +1380,7 @@ function placementData() {
   if (pdCache.f !== fences) {
     const fenceData: FenceCell[] = [];
     const gateData: FenceCell[] = [];
-    for (let i = 0; i < fences.length; i += 4) (fences[i + 3] ? gateData : fenceData).push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2] });
+    for (let i = 0; i < fences.length; i += 4) (fences[i + 3] % 2 ? gateData : fenceData).push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2], wall: fences[i + 3] >= 2 });
     pdCache.f = fences;
     pdCache.fenceData = fenceData;
     pdCache.gateData = gateData;
@@ -1629,7 +1636,7 @@ function renderLayers(pos: F32, col: U8) {
         [d.x + half, d.y + half],
         [d.x - half, d.y + half],
       ],
-      getFillColor: (d: { hp: number }) => fenceColor(d.hp),
+      getFillColor: (d: FenceCell) => (d.wall ? wallColor(d.hp) : fenceColor(d.hp)),
     }),
     gateData.length > 0 &&
       new SolidPolygonLayer({
@@ -1844,11 +1851,13 @@ function renderLayers(pos: F32, col: U8) {
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
+    wallCells: fenceData.filter((f) => f.wall).length,
+    wallGateCells: gateData.filter((f) => f.wall).length,
   };
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0 };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0 };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {

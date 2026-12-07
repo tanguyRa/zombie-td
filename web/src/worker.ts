@@ -52,6 +52,7 @@ const config = JSON.parse(configJson);
 const TICK_MS = 1000 / config.tick_hz;
 const CAPACITY: number = config.max_population;
 const LEVEL_FENCE_HP: number = config.fence_cell_hp;
+const OSM_WALL_HP: number = config.osm_wall_cell_hp;
 /** Fast mode: step for at most this long per loop turn, then yield so
  *  messages (actions, pause) get through. */
 const FAST_SLICE_MS = 40;
@@ -191,8 +192,10 @@ function sendState() {
   sendPlacements();
 }
 
-/** Fence and gate cells as [x, y, hp share, gate 0/1]: hp over the owning
- *  card's cell hp (the level's own fences use the config's). */
+/** Fence and gate cells as [x, y, hp share, flags]: hp over the owning
+ *  card's cell hp (OSM walls and the level's own fences use the config's);
+ *  flags 1 for a gate, + 2 on an OSM wall (a player's fence rebuilt on a
+ *  broken wall cell is the player's). */
 function fenceShares(): Float32Array {
   const raw = m!.fences();
   const full = new Map<number, number>();
@@ -200,10 +203,12 @@ function fenceShares(): Float32Array {
   const out = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i += 4) {
     const c = Math.floor(raw[i + 1] / cell) * gridW + Math.floor(raw[i] / cell);
+    const own = full.get(c);
+    const wall = own === undefined && raw[i + 3] >= 2;
     out[i] = raw[i];
     out[i + 1] = raw[i + 1];
-    out[i + 2] = raw[i + 2] / (full.get(c) ?? LEVEL_FENCE_HP);
-    out[i + 3] = raw[i + 3];
+    out[i + 2] = raw[i + 2] / (own ?? (wall ? OSM_WALL_HP : LEVEL_FENCE_HP));
+    out[i + 3] = (raw[i + 3] % 2) + (wall ? 2 : 0);
   }
   return out;
 }

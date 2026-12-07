@@ -36,6 +36,9 @@ pub struct Config {
     pub field_interval_ticks: u32,
     pub fence_path_cost: i32,
     pub fence_cell_hp: f32,
+    /// Starting HP of an OSM wall cell (and of a gate in one): walls from
+    /// OpenStreetMap are fence cells, tougher than the player's.
+    pub osm_wall_cell_hp: f32,
     /// Structure damage per second (fences, gates, bait, buildings) of a
     /// walker or runner; a heavy's is `heavy_fence_dps`.
     pub zombie_fence_dps: f32,

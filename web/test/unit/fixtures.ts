@@ -73,9 +73,9 @@ function segmentMeetsBox(p: { lat: number; lon: number }, q: { lat: number; lon:
 
 /// Like Overpass `way(bbox)`: a vertex of the way lies in the box or one of
 /// its segments crosses it. A way merely surrounding the box (its bounding
-/// box overlaps, nothing inside) is not returned.
+/// box overlaps, nothing inside) is not returned. A node: it lies in the box.
 export function wayInBbox(w: OsmWay, box: Bbox): boolean {
-  const g = w.geometry ?? [];
+  const g = w.geometry ?? (w.lat !== undefined && w.lon !== undefined ? [{ lat: w.lat, lon: w.lon }] : []);
   const [s, wl, n, e] = box;
   if (g.some((p) => p.lat >= s && p.lat <= n && p.lon >= wl && p.lon <= e)) return true;
   for (let i = 0; i + 1 < g.length; i++) if (segmentMeetsBox(g[i], g[i + 1], box)) return true;

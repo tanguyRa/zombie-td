@@ -20,6 +20,10 @@
 // ways, so the query also asks for the water areas containing each block's
 // centre (Overpass `is_in`); clipped, such an area is the whole block. An area found that way for one block and not touching
 // another clips to nothing there, so the batching still does not matter.
+//
+// Barriers (walls, fences, hedges, tree rows) are kept like bridges: every
+// barrier line touching the block's box, whole, tagged with its kind. Gate
+// nodes belong to the block containing them (`blockAt`), so to exactly one.
 
 import { blockAt, blockLatLonBounds, type BlockId } from "./blocks";
 import { clipConvex, floorsOf, kindOf, overpassQuery, type BuildingKind, type FetchFn, type LatLonPt, type OsmWay, type Pt } from "./osm";
@@ -42,8 +46,19 @@ export interface BlockWater {
   bridges: number[][];
 }
 
+/// The linear obstacles of OpenStreetMap (DECISIONS.md, "OSM walls").
+export type BarrierKind = "wall" | "fence" | "hedge" | "tree_row";
+
+/// A block's barrier lines touching its box, whole (each a flat
+/// `[lat0, lon0, lat1, lon1, ...]` polyline with its kind), and the gate
+/// nodes inside it (`[lat, lon]` each), both in OSM id order.
+export interface BlockBarriers {
+  barriers: { kind: BarrierKind; line: number[] }[];
+  gates: number[][];
+}
+
 /// Everything fetched for one block.
-export interface RawBlock extends BlockWater {
+export interface RawBlock extends BlockWater, BlockBarriers {
   buildings: RawBuilding[];
 }
 
@@ -69,8 +84,35 @@ export interface OverpassOptions {
 
 const WATER_FILTERS = ['["natural"="water"]', '["waterway"="riverbank"]'];
 
-/// The Overpass QL query for the buildings, water areas and road bridges of
-/// these blocks (a union of boxes), plus the water areas containing each
+/// OSM `barrier` values of each barrier kind (walls also `man_made=wall`,
+/// tree rows `natural=tree_row`), and of gates.
+const BARRIER_TAGS: [BarrierKind, string[]][] = [
+  ["wall", ["wall", "retaining_wall", "city_wall"]],
+  ["fence", ["fence", "railing", "wire_fence", "chain", "handrail"]],
+  ["hedge", ["hedge"]],
+];
+const GATE_TAGS = ["gate", "lift_gate", "swing_gate", "sliding_gate", "kissing_gate"];
+const oneOf = (values: string[]) => `~"^(${values.join("|")})$"`;
+const BARRIER_FILTERS = [
+  `way["barrier"${oneOf(BARRIER_TAGS.flatMap(([, v]) => v))}]`,
+  'way["man_made"="wall"]',
+  'way["natural"="tree_row"]',
+  `node["barrier"${oneOf(GATE_TAGS)}]`,
+];
+
+/// The barrier kind of a way's tags, or null.
+export function barrierKindOf(tags: Record<string, string> = {}): BarrierKind | null {
+  if (tags.man_made === "wall") return "wall";
+  for (const [kind, values] of BARRIER_TAGS) if (values.includes(tags.barrier)) return kind;
+  return tags.natural === "tree_row" ? "tree_row" : null;
+}
+
+export function isGate(tags: Record<string, string> = {}): boolean {
+  return GATE_TAGS.includes(tags.barrier);
+}
+
+/// The Overpass QL query for the buildings, water areas, road bridges,
+/// barrier lines and gates of these blocks (a union of boxes), plus the water areas containing each
 /// block's centre: a block lying wholly inside a lake or wide river touches
 /// none of its ways, so the box alone would load it dry.
 export function blocksQuery(ids: BlockId[]): string {
@@ -81,7 +123,7 @@ export function blocksQuery(ids: BlockId[]): string {
   const parts = ids.map((id, i) => {
     const b = queryBox(id);
     const box = `(${b.south},${b.west},${b.north},${b.east});`;
-    const inBox = ['way["building"]', ...WATER_FILTERS.flatMap((f) => [`way${f}`, `rel${f}`]), 'way["highway"]["bridge"]'].map((f) => f + box);
+    const inBox = ['way["building"]', ...WATER_FILTERS.flatMap((f) => [`way${f}`, `rel${f}`]), 'way["highway"]["bridge"]', ...BARRIER_FILTERS].map((f) => f + box);
     const around = WATER_FILTERS.flatMap((f) => [`way(pivot.a${i})${f};`, `rel(pivot.a${i})${f};`]);
     return [...inBox, ...around].join("");
   });
@@ -170,6 +212,31 @@ export function waterOfBlocks(elements: OsmWay[], ids: BlockId[]): Map<BlockId, 
   return out;
 }
 
+/// The barrier lines touching each block's query box, whole, and the gates
+/// inside each block (`blockAt`), both in OSM id order (duplicates dropped),
+/// so the result does not depend on the batching or the answer's order.
+export function barriersOfBlocks(elements: OsmWay[], ids: BlockId[]): Map<BlockId, BlockBarriers> {
+  const lines = new Map<number, { kind: BarrierKind; pts: Pt[] }>();
+  const gates = new Map<number, Pt>();
+  for (const el of elements) {
+    const kind = barrierKindOf(el.tags);
+    if (el.type === "way" && kind && (el.geometry?.length ?? 0) >= 2) lines.set(el.id, { kind, pts: el.geometry!.map((p): Pt => [p.lat, p.lon]) });
+    else if (el.type === "node" && isGate(el.tags) && el.lat !== undefined && el.lon !== undefined) gates.set(el.id, [el.lat, el.lon]);
+  }
+  const sortedLines = [...lines.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l);
+  const sortedGates = [...gates.entries()].sort((a, b) => a[0] - b[0]).map(([, g]) => g);
+  const out = new Map<BlockId, BlockBarriers>();
+  for (const id of ids) {
+    const b = queryBox(id);
+    const box = [b.south, b.west, b.north, b.east];
+    out.set(id, {
+      barriers: sortedLines.filter(({ pts }) => pts.some((p, i) => i > 0 && segmentMeetsBox(pts[i - 1], p, box))).map(({ kind, pts }) => ({ kind, line: pts.flat() })),
+      gates: sortedGates.filter(([lat, lon]) => blockAt(lat, lon) === id),
+    });
+  }
+  return out;
+}
+
 /// A way as a cached building plus the block that owns it, or null when it
 /// has no usable ring (fewer than 3 distinct vertices).
 export function rawBuildingOf(w: OsmWay): { block: BlockId; building: RawBuilding } | null {
@@ -212,10 +279,11 @@ export function assignToBlocks(elements: OsmWay[], ids: BlockId[]): Map<BlockId,
   return out;
 }
 
-/// Fetch the buildings, water and bridges of a batch of blocks in one Overpass query.
+/// Fetch the buildings, water, bridges, barriers and gates of a batch of blocks in one Overpass query.
 export async function fetchBlocks(ids: BlockId[], opts: OverpassOptions = {}): Promise<Map<BlockId, RawBlock>> {
   const elements = await overpassQuery(blocksQuery(ids), opts);
   const buildings = assignToBlocks(elements, ids);
   const water = waterOfBlocks(elements, ids);
-  return new Map(ids.map((id) => [id, { buildings: buildings.get(id)!, ...water.get(id)! }]));
+  const barriers = barriersOfBlocks(elements, ids);
+  return new Map(ids.map((id) => [id, { buildings: buildings.get(id)!, ...water.get(id)!, ...barriers.get(id)! }]));
 }

@@ -127,7 +127,7 @@ fn shell() -> LevelPack {
 }
 
 fn chunk(id: u64, bounds: [f32; 4]) -> BuildingChunk {
-    BuildingChunk { block_id: id, bounds, buildings: Vec::new(), water: Vec::new(), bridges: Vec::new() }
+    BuildingChunk { block_id: id, bounds, buildings: Vec::new(), water: Vec::new(), bridges: Vec::new(), barriers: Vec::new(), gates: Vec::new() }
 }
 
 #[test]

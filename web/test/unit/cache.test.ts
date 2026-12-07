@@ -63,7 +63,7 @@ describe("block content hash", () => {
     expect(blockContentHash(7, [B1, { ...B2, floors: 2.1 }])).not.toBe(h);
     expect(blockContentHash(7, [B1, { ...B2, ring: [...B2.ring.slice(0, 5), 2.3603] }])).not.toBe(h);
     const c = makeCachedBlock(7, [B1, B2], new Date("2026-11-22T10:00:00Z"));
-    expect(c).toEqual({ id: 7, schema: SCHEMA_VERSION, fetchedAt: "2026-11-22T10:00:00.000Z", hash: h, buildings: [B2, B1], water: [], bridges: [] });
+    expect(c).toEqual({ id: 7, schema: SCHEMA_VERSION, fetchedAt: "2026-11-22T10:00:00.000Z", hash: h, buildings: [B2, B1], water: [], bridges: [], barriers: [], gates: [] });
   });
 
   it("covers water and bridges, and is unchanged for a block without them", () => {
@@ -74,6 +74,18 @@ describe("block content hash", () => {
     expect(wet.hash).not.toBe(h);
     expect(wet.water).toEqual(water);
     expect(blockContentHash(7, [B1], { water: [], bridges: [[48.85, 2.35, 48.86, 2.35]] })).not.toBe(h);
+  });
+
+  it("covers barriers and gates, and is unchanged for a block without them", () => {
+    const h = blockContentHash(7, [B1]);
+    expect(blockContentHash(7, [B1], { barriers: [], gates: [] })).toBe(h);
+    const barriers = [{ kind: "wall" as const, line: [48.85, 2.35, 48.86, 2.35] }];
+    const walled = makeCachedBlock(7, [B1], new Date(), SCHEMA_VERSION, { barriers });
+    expect(walled.hash).toBe(fnv1a64Hex(JSON.stringify([7, [[B1.id, B1.kind, B1.floors, B1.ring]], [], [], [["wall", barriers[0].line]], []])));
+    expect(walled.barriers).toEqual(barriers);
+    expect(blockContentHash(7, [B1], { barriers: [{ ...barriers[0], kind: "hedge" }] })).not.toBe(walled.hash);
+    expect(blockContentHash(7, [B1], { gates: [[48.85, 2.35]] })).not.toBe(h);
+    expect(SCHEMA_VERSION).toBe(4);
   });
 });
 

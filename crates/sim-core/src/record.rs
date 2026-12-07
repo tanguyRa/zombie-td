@@ -23,7 +23,7 @@ pub const RECORD_FORMAT: u32 = 1;
 /// fixtures, the golden run record), then regenerate the golden record. A
 /// replay always runs on the version it was recorded with, so a verifier
 /// refuses records of another version.
-pub const SIM_RULES_VERSION: u32 = 23;
+pub const SIM_RULES_VERSION: u32 = 24;
 
 /// A `u64` as 16 lowercase hex digits (hashes: JS numbers can't hold them).
 pub mod hex64 {

@@ -25,6 +25,23 @@ pub struct Building {
 /// islands are simply more rings.
 pub type WaterArea = Vec<Vec<[f32; 2]>>;
 
+/// The linear obstacles of OpenStreetMap (DECISIONS.md, "OSM walls").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarrierKind {
+    Wall,
+    Fence,
+    Hedge,
+    TreeRow,
+}
+
+/// A barrier line (local meters) and its kind.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Barrier {
+    pub kind: BarrierKind,
+    pub line: Vec<[f32; 2]>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LevelPack {
     pub name: String,

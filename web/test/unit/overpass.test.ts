@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { blockAt, blockBoundsLocal, blockLatLonBounds, blockRowCol, blockId, blocksForDisc, type BlockId } from "../../src/map/blocks";
-import { assignToBlocks, blocksQuery, fetchBlocks, rawBuildingOf, stitchRings, waterOfBlocks } from "../../src/map/overpass";
+import { readFileSync } from "node:fs";
+import { assignToBlocks, barrierKindOf, barriersOfBlocks, blocksQuery, fetchBlocks, isGate, rawBuildingOf, stitchRings, waterOfBlocks } from "../../src/map/overpass";
 import { overpassBodyError, overpassQuery, project, type FetchFn, type OsmWay } from "../../src/map/osm";
-import { fakeOverpass, loadLevel, parseBboxes, timeoutBody, wayInBbox, waysFromLevel, wayFromPolygon } from "./fixtures";
+import { fakeOverpass, loadLevel, parseBboxes, timeoutBody, wayInBbox, waysFromLevel, wayFromPolygon, type Bbox } from "./fixtures";
 
 const PARIS = { lat: 48.858, lon: 2.358 };
 
@@ -318,5 +319,69 @@ describe("water and bridges", () => {
     expect(one.get(home)!.water).toHaveLength(1);
     expect(two.get(east)!.water).toHaveLength(1);
     expect(one.get(home)!.buildings).toEqual([]);
+  });
+});
+
+describe("barriers and gates", () => {
+  // A recorded Overpass answer: the barrier and tree-row ways and the gate
+  // nodes within 300 m of the Marais centre (OpenStreetMap, December 2026).
+  const recorded: OsmWay[] = JSON.parse(readFileSync(new URL("./overpass-marais-barriers.json", import.meta.url), "utf8")).elements;
+  const ids = blocksForDisc(PARIS.lat, PARIS.lon, 250);
+  const flat = (w: OsmWay) => w.geometry!.flatMap((p) => [p.lat, p.lon]);
+  const box = (id: BlockId): Bbox => {
+    const b = blockLatLonBounds(id);
+    return [b.south - 1e-6, b.west - 1e-6, b.north + 1e-6, b.east + 1e-6];
+  };
+
+  it("asks Overpass for barrier lines, tree rows and gate nodes in every box", () => {
+    const q = blocksQuery([PARIS].map((p) => blockAt(p.lat, p.lon)));
+    expect(q).toContain('way["barrier"~"^(wall|retaining_wall|city_wall|fence|railing|wire_fence|chain|handrail|hedge)$"](');
+    expect(q).toContain('way["man_made"="wall"](');
+    expect(q).toContain('way["natural"="tree_row"](');
+    expect(q).toContain('node["barrier"~"^(gate|lift_gate|swing_gate|sliding_gate|kissing_gate)$"](');
+  });
+
+  it("maps OSM tags to the four barrier kinds and gates", () => {
+    for (const b of ["wall", "retaining_wall", "city_wall"]) expect(barrierKindOf({ barrier: b })).toBe("wall");
+    expect(barrierKindOf({ man_made: "wall" })).toBe("wall");
+    for (const b of ["fence", "railing", "wire_fence", "chain", "handrail"]) expect(barrierKindOf({ barrier: b })).toBe("fence");
+    expect(barrierKindOf({ barrier: "hedge" })).toBe("hedge");
+    expect(barrierKindOf({ natural: "tree_row" })).toBe("tree_row");
+    expect(barrierKindOf({ barrier: "bollard" })).toBeNull();
+    expect(barrierKindOf({ building: "yes" })).toBeNull();
+    for (const b of ["gate", "lift_gate", "swing_gate", "sliding_gate", "kissing_gate"]) expect(isGate({ barrier: b })).toBe(true);
+    expect(isGate({ barrier: "turnstile" })).toBe(false);
+  });
+
+  it("keeps every line touching a block whole and each gate in the block containing it", () => {
+    const got = barriersOfBlocks(recorded, ids);
+    const lines = recorded.filter((e) => e.type === "way");
+    const gates = recorded.filter((e) => e.type === "node");
+    const inBlocks = new Map<number, number>();
+    for (const id of ids) {
+      const { barriers, gates: gs } = got.get(id)!;
+      const expected = lines.filter((w) => wayInBbox(w, box(id))).sort((a, b) => a.id - b.id);
+      expect(barriers).toEqual(expected.map((w) => ({ kind: barrierKindOf(w.tags), line: flat(w) })));
+      for (const w of expected) inBlocks.set(w.id, (inBlocks.get(w.id) ?? 0) + 1);
+      const mine = gates.filter((g) => blockAt(g.lat!, g.lon!) === id).sort((a, b) => a.id - b.id);
+      expect(gs).toEqual(mine.map((g) => [g.lat, g.lon]));
+    }
+    // A line crossing a block edge is in both blocks, whole.
+    expect([...inBlocks.values()].some((n) => n >= 2)).toBe(true);
+    // Every kind is in the recording; every gate inside the blocks is in exactly one.
+    const kinds = new Set([...got.values()].flatMap((b) => b.barriers.map((l) => l.kind)));
+    expect([...kinds].sort()).toEqual(["fence", "hedge", "tree_row", "wall"]);
+    const all = [...got.values()].flatMap((b) => b.gates);
+    expect(all.length).toBe(gates.filter((g) => ids.includes(blockAt(g.lat!, g.lon!))).length);
+    expect(all.length).toBeGreaterThan(10);
+  });
+
+  it("gives the same barriers and gates whatever the batching", async () => {
+    const fake = fakeOverpass(recorded);
+    const one = new Map<BlockId, unknown>();
+    for (const id of ids) one.set(id, (await fetchBlocks([id], { fetch: fake.fetch, urls: ["x"] })).get(id));
+    const all = await fetchBlocks([...ids].reverse(), { fetch: fake.fetch, urls: ["x"] });
+    for (const id of ids) expect(all.get(id)).toEqual(one.get(id));
+    expect([...all.values()].some((b) => b.barriers.length > 0)).toBe(true);
   });
 });

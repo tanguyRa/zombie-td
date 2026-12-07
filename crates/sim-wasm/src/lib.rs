@@ -677,8 +677,8 @@ impl WasmMatch {
         let s = self.m.sim();
         vec![s.hash_w as f32, s.hash_h as f32, s.cfg.hash_bucket_m]
     }
-    /// Fence and gate cells as [x, y, hp, gate] quads (cell centres, hp in
-    /// points, gate 1 for a checkpoint gate, 0 for a fence).
+    /// Fence and gate cells as [x, y, hp, flags] quads (cell centres, hp in
+    /// points, flags: 1 for a gate, + 2 on an OSM wall).
     pub fn fences(&self) -> Vec<f32> {
         use sim_core::grid::{FENCE, GATE};
         let g = &self.m.sim().grid;
@@ -686,7 +686,8 @@ impl WasmMatch {
         for i in 0..g.kind.len() {
             if g.kind[i] == FENCE || g.kind[i] == GATE {
                 let [x, y] = g.cell_center(i);
-                out.extend_from_slice(&[x, y, g.fence_hp[i], (g.kind[i] == GATE) as u8 as f32]);
+                let flags = (g.kind[i] == GATE) as u8 + 2 * self.m.is_osm_wall(i) as u8;
+                out.extend_from_slice(&[x, y, g.fence_hp[i], flags as f32]);
             }
         }
         out

@@ -3,7 +3,7 @@
   "center_lat": 48.858,
   "center_lon": 2.358,
   "level_radius_m": 500,
-  "schema_version": 3,
+  "schema_version": 4,
   "block_margin_m": 50,
   "coverage_slack_m": 2.8284271247461903,
   "ring_radii_m": [

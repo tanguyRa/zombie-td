@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::cards::{Behaviour, CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
 use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WALL, WATER};
-use crate::level::{Building, LevelPack, WaterArea};
+use crate::level::{Barrier, BarrierKind, Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, FuelDitch, GamePhase, GasTrap, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
@@ -320,6 +320,16 @@ pub struct BuildingChunk {
     pub water: Vec<WaterArea>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bridges: Vec<Vec<[f32; 2]>>,
+    /// Barrier lines touching the block, whole (DECISIONS.md, "OSM walls"):
+    /// a wall's cells inside `bounds` become fence cells when revealed.
+    /// Fences, hedges and tree rows are carried, with no effect yet.
+    /// Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub barriers: Vec<Barrier>,
+    /// Gates (points) inside the block: a wall cell holding one becomes a
+    /// gate cell. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -804,6 +814,9 @@ pub struct Match {
     /// Same with the disc grown by `ring_band_m` (what `ring_ready` checks).
     cell_ring_margin: Vec<u8>,
     level_fence: Vec<bool>,
+    /// OSM wall cells marked by the chunks applied so far (`OSM_WALL`, with
+    /// `OSM_GATE` where a gate stands on one), laid when their ring opens.
+    osm_wall: Vec<u8>,
     chunks: BTreeMap<u64, StoredChunk>,
     loaded: Vec<bool>,
     /// Cells of each wave's ring (index wave - 1) not covered by any chunk yet.
@@ -824,6 +837,10 @@ pub struct Match {
     /// Built by `Match::new` from a whole level (one chunk, id 0).
     whole_level: bool,
 }
+
+/// `Match::osm_wall` marks: a cell on an OSM wall line, and one holding a gate.
+const OSM_WALL: u8 = 1;
+const OSM_GATE: u8 = 2;
 
 /// The `ring_ready` band: every cell whose centre is within the ring radius +
 /// `block_margin_m` + `cell_size_m * SQRT_2` must be covered by a chunk.
@@ -866,6 +883,8 @@ impl Match {
             buildings: level.buildings.clone(),
             water: level.water.clone(),
             bridges: level.bridges.clone(),
+            barriers: Vec::new(),
+            gates: Vec::new(),
         };
         let mut m = Match::new_streaming_with_cards(&shell, cfg, cards, setup, vec![all])?;
         m.whole_level = true;
@@ -948,6 +967,7 @@ impl Match {
             cell_ring,
             cell_ring_margin,
             level_fence,
+            osm_wall: vec![0; cells],
             chunks: BTreeMap::new(),
             loaded: vec![false; cells],
             missing,
@@ -1139,6 +1159,8 @@ impl Match {
         if chunk.buildings.iter().any(|b| !b.floors.is_finite() || !b.polygon.iter().all(finite))
             || !chunk.water.iter().flatten().flatten().all(finite)
             || !chunk.bridges.iter().flatten().all(finite)
+            || !chunk.barriers.iter().flat_map(|b| &b.line).all(finite)
+            || !chunk.gates.iter().all(finite)
         {
             return Err(MatchError::BadChunk(chunk.block_id));
         }
@@ -2195,6 +2217,24 @@ impl Match {
                     st.base[c] = WATER;
                 }
             }
+            // OSM walls: this block's cells on a wall line, and gates on
+            // them, marked now and laid with the ring (below).
+            let g = &st.sim.grid;
+            let local = |&[x, y]: &[f32; 2]| [x - g.origin[0], y - g.origin[1]];
+            if let Some((x0, y0, x1, y1)) = g.cells_in_bounds(sc.chunk.bounds) {
+                let inside = |c: usize| (x0..=x1).contains(&(c % g.w)) && (y0..=y1).contains(&(c / g.w));
+                for b in sc.chunk.barriers.iter().filter(|b| b.kind == BarrierKind::Wall) {
+                    let pts: Vec<[f32; 2]> = b.line.iter().map(local).collect();
+                    for c in g.rasterize_polyline(&pts).into_iter().filter(|&c| inside(c)) {
+                        self.osm_wall[c] |= OSM_WALL;
+                    }
+                }
+            }
+            // A gate marks its own cell, whatever block holds the cell's
+            // centre: each gate is in one chunk only.
+            for c in sc.chunk.gates.iter().flat_map(|p| g.rasterize_polyline(&[local(p)])) {
+                self.osm_wall[c] |= OSM_GATE;
+            }
             st.applied.push(*id);
         }
         let g = &mut st.sim.grid;
@@ -2212,7 +2252,10 @@ impl Match {
             }
             if rc == k {
                 g.kind[c] = st.base[c];
-                if self.level_fence[c] && st.base[c] == WALK {
+                if self.osm_wall[c] & OSM_WALL != 0 && st.base[c] == WALK {
+                    g.kind[c] = if self.osm_wall[c] & OSM_GATE != 0 { GATE } else { FENCE };
+                    g.fence_hp[c] = self.cfg.osm_wall_cell_hp;
+                } else if self.level_fence[c] && st.base[c] == WALK {
                     g.kind[c] = FENCE;
                     g.fence_hp[c] = self.cfg.fence_cell_hp;
                 }
@@ -2405,6 +2448,11 @@ impl Match {
     /// Built by `Match::new` / `new_with_cards` from a whole level.
     pub fn is_whole_level(&self) -> bool {
         self.whole_level
+    }
+    /// Whether cell `c` lies on an OSM wall (a wall or gate cell when it
+    /// opened, open ground once broken).
+    pub fn is_osm_wall(&self, c: usize) -> bool {
+        self.osm_wall[c] & OSM_WALL != 0
     }
     /// Every chunk the match holds (applied or not), in block-id order.
     pub fn chunks(&self) -> impl Iterator<Item = &BuildingChunk> {

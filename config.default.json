@@ -23,6 +23,7 @@
   "field_interval_ticks": 5,
   "fence_path_cost": 400,
   "fence_cell_hp": 300.0,
+  "osm_wall_cell_hp": 1200.0,
   "zombie_fence_dps": 10.0,
   "heavy_fence_dps": 30.0,
   "quarantine_speed_factor": 0.4,

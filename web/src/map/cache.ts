@@ -4,7 +4,7 @@
 
 import type { BlockId } from "./blocks";
 import { fnv1a64Hex } from "./hash";
-import type { BlockWater, RawBuilding } from "./overpass";
+import type { RawBlock, RawBuilding } from "./overpass";
 
 /// Bump when the cached format or its derivation (kind/floors mapping,
 /// block assignment, grid) changes. Every block is then fetched again.
@@ -12,11 +12,15 @@ import type { BlockWater, RawBuilding } from "./overpass";
 ///    vertex mean; Overpass error remarks no longer cached as empty blocks;
 ///    floors rounded half up.
 /// 3: water areas and bridges.
-export const SCHEMA_VERSION = 3;
+/// 4: barrier lines (walls, fences, hedges, tree rows) and gates.
+export const SCHEMA_VERSION = 4;
 export const DB_NAME = "zt-map-blocks";
 const STORE = "blocks";
 
-export interface CachedBlock extends BlockWater {
+/// What a block holds besides its buildings.
+export type BlockExtras = Omit<RawBlock, "buildings">;
+
+export interface CachedBlock extends BlockExtras {
   id: BlockId;
   schema: number;
   /// When the block was downloaded (ISO 8601).
@@ -27,23 +31,27 @@ export interface CachedBlock extends BlockWater {
   buildings: RawBuilding[];
 }
 
-const NO_WATER: BlockWater = { water: [], bridges: [] };
+const NONE: BlockExtras = { water: [], bridges: [], barriers: [], gates: [] };
 
 /// FNV-1a 64 (hex) of `JSON.stringify([id, [[bid, kind, floors, ring], ...]])`
 /// over the raw lat/lon data, buildings in id order, with `water, bridges`
-/// appended to the array when either is not empty. Identifies the OSM
-/// snapshot of a block independently of any match centre.
-export function blockContentHash(id: BlockId, buildings: RawBuilding[], { water, bridges }: BlockWater = NO_WATER): string {
+/// appended to the array when any of the extras is not empty, then
+/// `[[kind, line], ...], gates` when barriers or gates are not empty.
+/// Identifies the OSM snapshot of a block independently of any match centre.
+export function blockContentHash(id: BlockId, buildings: RawBuilding[], extras: Partial<BlockExtras> = {}): string {
+  const { water, bridges, barriers, gates } = { ...NONE, ...extras };
   const sorted = [...buildings].sort((a, b) => a.id - b.id);
   const content: unknown[] = [id, sorted.map((b) => [b.id, b.kind, b.floors, b.ring])];
-  if (water.length || bridges.length) content.push(water, bridges);
+  const lines = barriers.length || gates.length;
+  if (water.length || bridges.length || lines) content.push(water, bridges);
+  if (lines) content.push(barriers.map((b) => [b.kind, b.line]), gates);
   return fnv1a64Hex(JSON.stringify(content));
 }
 
-export function makeCachedBlock(id: BlockId, buildings: RawBuilding[], fetchedAt: Date = new Date(), schema = SCHEMA_VERSION, w: BlockWater = NO_WATER): CachedBlock {
+export function makeCachedBlock(id: BlockId, buildings: RawBuilding[], fetchedAt: Date = new Date(), schema = SCHEMA_VERSION, extras: Partial<BlockExtras> = {}): CachedBlock {
   const sorted = [...buildings].sort((a, b) => a.id - b.id);
-  const { water, bridges } = w;
-  return { id, schema, fetchedAt: fetchedAt.toISOString(), hash: blockContentHash(id, sorted, w), buildings: sorted, water, bridges };
+  const { water, bridges, barriers, gates } = { ...NONE, ...extras };
+  return { id, schema, fetchedAt: fetchedAt.toISOString(), hash: blockContentHash(id, sorted, extras), buildings: sorted, water, bridges, barriers, gates };
 }
 
 export interface BlockStore {
