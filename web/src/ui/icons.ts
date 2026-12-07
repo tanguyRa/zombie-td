@@ -39,6 +39,10 @@ export const ICONS: Record<string, string> = {
   duration: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M10 2h4"/>',
   draw: '<rect x="4" y="7" width="10" height="14" rx="1.5"/><path d="M8 3h10.5A1.5 1.5 0 0 1 20 4.5V17"/><path d="M9 11v6M6 14h6"/>',
   route: '<circle cx="5" cy="19" r="2"/><path d="M7 19h6a3.5 3.5 0 0 0 0-7h-2a3.5 3.5 0 0 1 0-7h7"/><path d="m16 2 3 3-3 3"/>',
+  repair: '<path d="M14.5 4.5a4 4 0 0 0-5 5L4 15l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2-.5-.5-2z"/><path d="M17 15v6M14 18h6"/>',
+  income: '<circle cx="12" cy="12" r="8"/><path d="M12 7v10M9 10h6M9 14h6"/>',
+  train: '<circle cx="9" cy="5" r="2.5"/><path d="M9 8v7M5 11h8M6.5 21 9 15l2.5 6"/><path d="M15 9h6M18 6v6"/>',
+  seats: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M3 11h18M7 5v6M12 5v6M17 5v6"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
 };
 
 export const SPRITE =

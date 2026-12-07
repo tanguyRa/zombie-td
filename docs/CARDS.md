@@ -3,7 +3,8 @@
 Agreed in a design discussion on 2026-12-05. Target design; `cards.json`
 holds what is implemented today (fences, garrisons, garrison buffs,
 safe houses, evacuation corridors, broadcast stations, megaphones,
-strikes, units, troops, traps, lures). Match rules (deck size, hand, supply,
+engineers, looting depots, training centers, strikes, units, troops, the
+evac bus, traps, lures). Match rules (deck size, hand, supply,
 phases) live in `docs/GAMEPLAY.md`.
 
 ## Principles
@@ -189,7 +190,7 @@ building's band:
 | Police patrol *(existing)* | common | 2 | 2 officers, pistols (25 m, 34, 1/s) | **Guard**: stays within 30 m of its point. |
 | Infantry squad *(existing)* | uncommon | 4 | 4 soldiers, rifles (40 m, 34, 2/s) | **Hunt**: goes after the nearest zombie. |
 | Escort team *(existing)* | uncommon | 3 | 3 soldiers, rifles | **Protect**: follows the fleeing civilians within 60 m. |
-| River patrol | rare | 4 | Boat, machine gun (35 m, 25, 8/s) | **Guard** a stretch of water. Water maps only. |
+| River patrol *(existing)* | rare | 4 | Boat, machine gun (35 m, 25, 8/s) | **Guard** a stretch of water. Water maps only. |
 | Armored patrol *(existing, was Armored convoy)* | legendary | 6 | Armored car, 1000 HP, heavy machine gun (40 m, 34, 8/s) | Loops a drawn route at 5 m/s. Can't be bitten; zombies can wreck it. |
 
 ### Safe areas (P)
@@ -211,7 +212,7 @@ building's band:
 |---|---|---|---|---|
 | Evacuation corridor *(existing)* | common | 2 | P | 300 m route ending at a safe zone: civilians on it move ×1.5 and don't tire. |
 | Broadcast station *(existing)* | uncommon | 2 | P | Building: while it stands, civilians within 150 m (scales) wake and head to the nearest safe zone. |
-| Evac bus | rare | 4 | P | Bus, 10 m/s, 30 seats: drives to civilians until full, unloads at the nearest safe zone, repeats. Zombies can wreck it. |
+| Evac bus *(existing)* | rare | 4 | P | Bus, 10 m/s, 30 seats: drives to civilians until full, unloads at the nearest safe zone, repeats. Zombies can wreck it. |
 | Megaphone *(existing)* | common | 1 | W | Civilians within 60 m head to the nearest safe zone now. |
 
 ### Buffs (P, building; radius scales)
@@ -220,9 +221,9 @@ building's band:
 |---|---|---|---|
 | Observation post *(existing)* | common | 2 | Garrisons within 60 m: +15% range. |
 | Ammo depot *(existing)* | uncommon | 2 | Garrisons within 60 m: +25% fire rate. |
-| Engineer corps | uncommon | 3 | Fences and buildings within 80 m repair 5 HP/s. |
-| Looting depot | uncommon | 3 | +2 supply at the start of every later wave (scales, rounded down). **Consumable.** |
-| Training center | rare | 4 | A safe zone for 10 civilians (scales); one leaves as armed militia every 10 s. |
+| Engineer corps *(existing)* | uncommon | 3 | Fences and buildings within 80 m repair 5 HP/s. |
+| Looting depot *(existing)* | uncommon | 3 | +2 supply at the start of every later wave (scales, rounded down). **Consumable.** |
+| Training center *(existing)* | rare | 4 | A safe zone for 10 civilians (scales); one leaves as armed militia every 10 s. |
 
 ### Lure zombies
 

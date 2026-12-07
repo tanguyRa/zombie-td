@@ -3823,3 +3823,105 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `SIM_RULES_VERSION` 21 (`GOLDEN_HASHES`: config `163572520099a56e`,
   cards `9cd11c78d02c8981`; final hash unchanged). None of the cards is
   in the starter deck, and the bots don't play them.
+
+## Support cards (Engineer corps, Looting depot, Training center, Evac bus, River patrol)
+
+- **Five cards appended to `cards.json`**, after the Logistics officer and
+  Scavenge, so every existing card keeps its index: Engineer corps
+  (uncommon, 3), Looting depot (uncommon, 3, Consumable), Training center
+  (rare, 4), Evac bus (rare, 4), River patrol (rare, 4). The first three
+  are `CardKind::Buff` (`docs/CARDS.md` lists them under Buffs), so the
+  Quartermaster never draws a training center although it is a safe
+  zone; the bus and the boat are `CardKind::Troop` (played in prep, on the
+  map from the wave start to its end), the bus being the first troop with
+  no weapon. None is in the starter deck and the bots don't play them.
+- **Engineer corps** (`Effect::Repair {radius_m: 80, hp_per_s: 5}`, a
+  `StructureKind::Buff` like the garrison buffs: no HP, never attacked).
+  On each running tick, before the sim steps (`Match::repair_structures`),
+  every standing cell (`FENCE`, `GATE`) of a fence structure and every
+  held building (garrison, safe zone, training center) not overrun whose
+  centre is within `radius_m × the engineers' band scale` gets
+  `hp_per_s × dt` back, capped at its card's `cell_hp` / `max_hp`. It
+  repairs what the Repair action repairs: level fences (no structure, no
+  known full HP) are not repaired, a broken cell (open ground) is not
+  rebuilt mid-wave (the grid only changes by `break_fence_cell` during a
+  wave) and an overrun building stays overrun (its crew is gone). Two
+  engineers add up. Nothing happens in prep. Computed from the structures
+  each tick, so it adds no state to hash.
+- **Looting depot** (`Effect::Income {supply: 2}`, `StructureKind::Buff`):
+  when a prep opens (`enter_prep`), each depot on the map pays
+  `floor(supply × its building's band scale)` (1 / 2 / 2 / 3), on top of
+  the supply income; a depot played this prep is not on the map yet, so it
+  pays from the next wave. Like the Surplus bonus it is not a
+  `SupplyIncome` field: the HUD shows the supply. **"While it stands"** is
+  while it is on the map: a buff building has no HP and is never
+  overrun ("Garrison buffs"), so only a pull-down stops it (which refunds
+  by its cost; the card stays exiled unless pulled down in the prep it
+  was played). Consumable through the existing keyword. A lost wave pays
+  nothing more (the retry restores the prep, depots' pay included).
+- **Training center** (`Effect::Training {capacity: 10, interval_s: 10,
+  speed_m_s: 4, weapon}`): a safe zone (`StructureKind::Shelter`, its
+  tower built by the safe houses' `Match::safe_zone`, HP factor 1) whose
+  tower also holds the militia's weapon and speed and `Tower::train_ticks`
+  (200). Every `train_ticks` into the wave (not on tick 0), a center still
+  standing with people inside sends the lowest-index one out at its first
+  open door (`door_ring`; none open: no one comes out) as a `SOLDIER`
+  with a new unit tower hunting like a paratrooper (`Behaviour::Hunt`,
+  the Militia card's shotgun: 25 m, 34, 1/s). The agent slot is the
+  civilian's own, so `stats.civilians` drops by one: militia are soldiers,
+  not civilians, so they are not saved and count toward the defeat line
+  like any bitten civilian would (a center trades up to 6 civilians a
+  minute for guns). Like any soldier they can be bitten and leave the map
+  (`ABSENT`) when the next prep opens. Making room inside lets the next
+  fleeing civilian in.
+- **Evac bus** (`Effect::Bus {seats: 30, speed_m_s: 10, hp: 500,
+  reach_m: 3}`; HP and reach are first-pass numbers, `docs/CARDS.md` has
+  none): played in prep at a point (moved to open ground like a bait), a
+  unit tower with `capacity` = seats and no weapon (`Tower::is_bus`).
+  Passengers are civilian agents in the `SHELTERED` state with the bus's
+  tower index, as in a safe zone: never bitten, still civilians (saved,
+  counted for the defeat line), hidden. Each running tick (`drive_bus`,
+  after the soldiers): the civilians within `reach_m` get on, index order,
+  while seats are left; with seats left it drives its `Tower::path` to the
+  nearest cell holding a civilian, planned by a breadth-first search over
+  the steps people take (`path_to_civilians`, again whenever the path
+  ends; none found: it looks again a second later, `Tower::cooldown`).
+  Full, or with people on board and no civilian to drive to, it drives
+  down the shelter field, and on an open door of a safe zone with room
+  lets in as many as fit (a bus is not itself a safe zone:
+  `Tower::has_room` excludes units). With no safe zone with room it waits,
+  full. It moves cell centre to cell centre on cells people walk, so it
+  never crosses a fence, water or a wall. The chase field was the first
+  try: it is seeded on held buildings' doors too, so an empty bus parked
+  at a garrison's door forever.
+- **Wrecking the bus**: zombies claw it like the armored car, which now
+  reads "a unit with HP left" (`hp > 0`) instead of `attackable` (a safe
+  zone's rule, which needs people inside: an empty bus is a target too).
+  At 0 HP its passengers get out where it stopped, as civilians
+  (`Sim::let_out`, the safe zones' release, shared), and the wreck neither
+  moves nor takes anyone. When the next prep opens the passengers get out
+  where the bus is, like a safe zone's, and the bus leaves with the units.
+- **River patrol** (`Effect::Troop` with `behaviour: river`, 1 unit,
+  radius 60 m, 5 m/s, machine gun 35 m / 25 / 8 per s): played in prep on
+  a revealed `WATER` cell, refused elsewhere ("River patrol goes on
+  water"), so it can only be played on a map with water. A unit tower with
+  no agent and no HP (`max_hp` 0): nothing bites or wrecks the boat. While
+  the wave runs, with no zombie in range, it heads straight for the
+  nearest zombie within 60 m of its point (land or water), moving only
+  onto water within that radius, sliding along one axis like an agent at
+  a wall (`update_vehicles`). "Guarding a stretch of water" is that disc.
+- **Hashes**: a training center's `train_ticks` and a bus's reach enter
+  `Match::state_hash` only for towers with a capacity that train or are
+  units, so safe houses and older runs keep their hashes; the bus's path
+  is the tower path already hashed, its plan delay the tower cooldown.
+  The cards hash changed: `SIM_RULES_VERSION` 22 (`GOLDEN_HASHES`: cards
+  `7db4b51c45c8d60e`; final hash and config unchanged).
+- **UI**: four new stat keywords with icons: `repair` (engineers, with
+  their `area` and its targeting ring), `income` (depot), `train`
+  (training center, with `shelter` and the militia's range and fire rate)
+  and `seats` (bus, with `toughness` for its HP); the river patrol shows
+  `area` (its radius) and its weapon. The Buff kind's tooltip is worded per
+  card. Engineers and depots are drawn as buff buildings, the training
+  center as a safe zone with its occupancy, the bus and the boat as unit
+  markers. The hover tooltip of a building gives the engineers' radius,
+  the training center's capacity and the depot's supply for its band.

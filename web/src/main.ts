@@ -176,13 +176,15 @@ interface Bld {
 let buildings: Bld[] = [];
 const BANDS = ["small", "medium", "large", "landmark"];
 /** A building's size band, and the range a garrison of `card` (or the
- *  radius a buff or broadcast station, the capacity a safe zone of `card`)
- *  would have there. */
+ *  radius a buff, broadcast station or engineers, the capacity a safe zone
+ *  or training center, the supply a looting depot of `card`) would have
+ *  there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m`
-    : e?.type === "garrison_buff" || e?.type === "broadcast" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
-    : e?.type === "shelter" ? `shelters ${Math.round(e.capacity * b.scale)}`
+    : e?.type === "garrison_buff" || e?.type === "broadcast" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : e?.type === "shelter" || e?.type === "training" ? `shelters ${Math.round(e.capacity * b.scale)}`
+    : e?.type === "income" ? `+${Math.floor(e.supply * b.scale)} supply a wave`
     : `garrison range ×${b.scale}`;
   return `${BANDS[b.band]} building · ${reach}`;
 }

@@ -171,9 +171,12 @@ pub struct Tower {
     /// People inside (the garrison's crew, a safe zone's sheltered
     /// civilians); 0 once overrun.
     pub crew: u32,
-    /// A safe zone (safe house): how many civilians it takes in. 0: not a
-    /// safe zone. A safe zone never fires.
+    /// A safe zone (safe house): how many civilians it takes in; an evac
+    /// bus (a unit with a capacity): its seats. 0: neither. Neither fires
+    /// (a training center's `weapon` is its militia's).
     pub capacity: u32,
+    /// A training center: ticks between two militia coming out (0: not one).
+    pub train_ticks: u32,
     /// Cells next to the building (any kind): the open ones are where
     /// zombies attack it and where its people come out.
     pub doors: Vec<u32>,
@@ -264,11 +267,11 @@ impl Lure {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
     }
     /// A safe zone in `building`, at (x, y), for `capacity` civilians,
     /// empty. It has no weapon.
@@ -288,6 +291,10 @@ impl Tower {
     pub fn is_unit(&self) -> bool {
         self.building == NO_BUILDING
     }
+    /// An evac bus: a unit with seats.
+    pub fn is_bus(&self) -> bool {
+        self.is_unit() && self.capacity > 0
+    }
     /// Its building was overrun (or the vehicle wrecked): the card's effect has ended.
     pub fn overrun(&self) -> bool {
         self.max_hp > 0.0 && self.hp <= 0.0
@@ -297,9 +304,10 @@ impl Tower {
     pub fn attackable(&self) -> bool {
         self.hp > 0.0 && (self.capacity == 0 || self.crew > 0)
     }
-    /// A safe zone still standing with room for one more civilian.
+    /// A safe zone still standing with room for one more civilian (a bus
+    /// is not a safe zone).
     pub fn has_room(&self) -> bool {
-        self.crew < self.capacity && self.hp > 0.0
+        self.crew < self.capacity && self.hp > 0.0 && !self.is_unit()
     }
 }
 
@@ -1231,7 +1239,9 @@ impl Sim {
         mark(1, clock, &mut ms);
         self.update_civilians(running);
         if running {
+            self.train_militia();
             self.update_soldiers();
+            self.update_vehicles();
         }
         mark(2, clock, &mut ms);
         if running {
@@ -1786,25 +1796,199 @@ impl Sim {
         }
     }
 
-    /// The wave is over: everyone inside a safe zone comes out as a
-    /// civilian, spread over its open doors (`door_ring`; a building with no
-    /// open door lets them out at its centre, and the next
-    /// `push_agents_off_blocked_cells` moves them to open ground).
+    /// The wave is over: everyone inside a safe zone or a bus comes out as
+    /// a civilian (`let_out`); the next `push_agents_off_blocked_cells`
+    /// moves those let out at a building's centre to open ground.
     pub(crate) fn release_sheltered(&mut self) {
         for t in 0..self.towers.len() {
-            if self.towers[t].capacity == 0 {
-                continue;
-            }
-            self.towers[t].crew = 0;
-            let inside: Vec<usize> = (0..self.n).filter(|&i| self.state[i] == SHELTERED && self.timer[i] as usize == t).collect();
-            let doors = self.door_ring(t);
-            for (k, &i) in inside.iter().enumerate() {
-                [self.x[i], self.y[i]] = if doors.is_empty() { [self.towers[t].x, self.towers[t].y] } else { self.grid.cell_center(doors[k * doors.len() / inside.len()] as usize) };
-                self.state[i] = CIVILIAN;
-                self.timer[i] = 0;
+            if self.towers[t].capacity > 0 {
+                self.let_out(t);
             }
         }
         self.reset_shelter();
+    }
+
+    /// Everyone inside tower `t` (a safe zone, a bus) comes out as a
+    /// civilian, spread over its open doors (`door_ring`; with none, as for
+    /// a bus, where the tower stands).
+    fn let_out(&mut self, t: usize) {
+        self.towers[t].crew = 0;
+        let inside: Vec<usize> = (0..self.n).filter(|&i| self.state[i] == SHELTERED && self.timer[i] as usize == t).collect();
+        let doors = self.door_ring(t);
+        for (k, &i) in inside.iter().enumerate() {
+            [self.x[i], self.y[i]] = if doors.is_empty() { [self.towers[t].x, self.towers[t].y] } else { self.grid.cell_center(doors[k * doors.len() / inside.len()] as usize) };
+            self.state[i] = CIVILIAN;
+            self.timer[i] = 0;
+        }
+    }
+
+    /// Every `train_ticks` into the wave, a training center still standing with people
+    /// inside sends one out as militia: the lowest-index civilian inside
+    /// comes out at its first open door (`door_ring`; none open: no one) as
+    /// a soldier, no longer a civilian, with a new unit tower that hunts
+    /// with the center's weapon at its speed (`update_soldiers`). Like any
+    /// soldier it can be bitten and leaves the map when the wave ends.
+    fn train_militia(&mut self) {
+        for t in 0..self.towers.len() {
+            let tw = &self.towers[t];
+            if tw.train_ticks == 0 || self.tick == 0 || !self.tick.is_multiple_of(tw.train_ticks) || tw.crew == 0 || tw.hp <= 0.0 {
+                continue;
+            }
+            let Some(&door) = self.door_ring(t).first() else { continue };
+            let Some(i) = (0..self.n).find(|&i| self.state[i] == SHELTERED && self.timer[i] as usize == t) else { continue };
+            let [x, y] = self.grid.cell_center(door as usize);
+            let mut militia = Tower::unit(x, y, self.towers[t].weapon, 0, Vec::new(), self.towers[t].speed_m_tick);
+            militia.agent = i as u32;
+            self.towers[t].crew -= 1;
+            (self.x[i], self.y[i], self.vx[i], self.vy[i]) = (x, y, 0.0, 0.0);
+            (self.state[i], self.timer[i]) = (SOLDIER, 0);
+            self.stats.civilians -= 1;
+            self.towers.push(militia);
+        }
+    }
+
+    /// River patrol boats and evac buses move (`drive_bus`). A boat with no
+    /// zombie in range heads straight for the nearest zombie within its
+    /// radius of its point, moving only onto water within that radius
+    /// (sliding along one axis when the straight step leaves it).
+    fn update_vehicles(&mut self) {
+        for t in 0..self.towers.len() {
+            if self.towers[t].is_bus() {
+                self.drive_bus(t);
+                continue;
+            }
+            let tw = &self.towers[t];
+            if tw.behaviour != Behaviour::River || self.nearest_of_state(tw.x, tw.y, tw.weapon.range_m, ZOMBIE, usize::MAX).is_some() {
+                continue;
+            }
+            let (x, y, [hx, hy], r, step) = (tw.x, tw.y, tw.home, tw.radius_m, tw.speed_m_tick);
+            let Some((j, _)) = self.nearest_of_state(hx, hy, r, ZOMBIE, usize::MAX) else { continue };
+            let (dx, dy) = (self.x[j] - x, self.y[j] - y);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d <= 0.0 {
+                continue;
+            }
+            let k = step.min(d) / d;
+            let g = &self.grid;
+            let afloat = |px: f32, py: f32| px >= 0.0 && py >= 0.0 && g.kind[g.cell_of(px, py)] == WATER && (px - hx) * (px - hx) + (py - hy) * (py - hy) <= r * r;
+            if let Some((nx, ny)) = [(x + dx * k, y + dy * k), (x + dx * k, y), (x, y + dy * k)].into_iter().find(|&(px, py)| afloat(px, py)) {
+                (self.towers[t].x, self.towers[t].y) = (nx, ny);
+            }
+        }
+    }
+
+    /// Evac bus `t`. Wrecked (no HP left): its people get out where it
+    /// stands, as civilians, and it stays there. Otherwise the civilians
+    /// within its reach (`radius_m`) get on while it has seats, in index
+    /// order (`SHELTERED` with the bus's tower index: still civilians, never
+    /// bitten). With seats left it drives its `path` to the nearest cell
+    /// holding a civilian (`path_to_civilians`, planned again when it ends;
+    /// none found: it looks again a second later, `cooldown`). Full, or with
+    /// people on board and no civilians to drive to, it drives down the
+    /// shelter field; on an open door of a safe zone with room, as many as
+    /// fit go in. It keeps to the cells people walk (`step_flee`), one cell
+    /// centre at a time.
+    fn drive_bus(&mut self, t: usize) {
+        let tw = &mut self.towers[t];
+        if tw.hp <= 0.0 {
+            if tw.crew > 0 {
+                self.let_out(t);
+            }
+            return;
+        }
+        tw.cooldown = tw.cooldown.saturating_sub(1);
+        let (x, y, reach, seats) = (tw.x, tw.y, tw.radius_m, tw.capacity);
+        for i in 0..self.n {
+            if self.towers[t].crew == seats {
+                break;
+            }
+            if self.state[i] == CIVILIAN && (self.x[i] - x) * (self.x[i] - x) + (self.y[i] - y) * (self.y[i] - y) <= reach * reach {
+                (self.state[i], self.timer[i], self.vx[i], self.vy[i]) = (SHELTERED, t as u16, 0.0, 0.0);
+                self.towers[t].crew += 1;
+            }
+        }
+        let crew = self.towers[t].crew;
+        let c = self.grid.cell_of(x, y);
+        if crew == seats {
+            self.towers[t].path.clear();
+        } else if self.towers[t].path.is_empty() && self.towers[t].cooldown == 0 {
+            let path = self.path_to_civilians(c);
+            if path.is_empty() {
+                self.towers[t].cooldown = self.cfg.tick_hz;
+            }
+            self.towers[t].path = path;
+        }
+        let target = if let Some(&p) = self.towers[t].path.first() {
+            Some(p)
+        } else if crew > 0 && !self.shelter.is_empty() {
+            if self.shelter[c] == 0 {
+                if let Some(s) = self.towers.iter().position(|s| s.has_room() && s.doors.binary_search(&(c as u32)).is_ok()) {
+                    for i in 0..self.n {
+                        if !self.towers[s].has_room() {
+                            break;
+                        }
+                        if self.state[i] == SHELTERED && self.timer[i] as usize == t {
+                            self.timer[i] = s as u16;
+                            self.towers[s].crew += 1;
+                            self.towers[t].crew -= 1;
+                        }
+                    }
+                }
+                return;
+            }
+            let off = field::offsets(self.grid.w);
+            field::downhill_masked(self.grid.step_flee[c], &self.shelter, c, &off).map(|d| self.grid.cell_center((c as isize + off[d]) as usize))
+        } else {
+            None
+        };
+        let Some([tx, ty]) = target else { return };
+        let tw = &mut self.towers[t];
+        let (dx, dy) = (tx - x, ty - y);
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist <= tw.speed_m_tick {
+            (tw.x, tw.y) = (tx, ty);
+            if tw.path.first() == Some(&[tx, ty]) {
+                tw.path.remove(0);
+            }
+        } else {
+            let k = tw.speed_m_tick / dist;
+            (tw.x, tw.y) = (x + dx * k, y + dy * k);
+        }
+    }
+
+    /// Cell centres from cell `from` (excluded, unless it is the end) to
+    /// the nearest cell holding a civilian, by breadth-first search over the
+    /// steps people take (`step_flee`, directions in order). Empty: no
+    /// civilian can be reached.
+    fn path_to_civilians(&self, from: usize) -> Vec<[f32; 2]> {
+        let mut civilians: Vec<u32> = (0..self.n).filter(|&i| self.state[i] == CIVILIAN).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).collect();
+        civilians.sort_unstable();
+        let off = field::offsets(self.grid.w);
+        // Each reached cell's previous cell + 1 (0: not reached yet).
+        let mut parent = vec![0u32; self.grid.kind.len()];
+        parent[from] = from as u32 + 1;
+        let mut queue = std::collections::VecDeque::from([from]);
+        while let Some(c) = queue.pop_front() {
+            if civilians.binary_search(&(c as u32)).is_ok() {
+                let mut path = Vec::new();
+                let mut k = c;
+                while k != from || path.is_empty() {
+                    path.push(self.grid.cell_center(k));
+                    k = parent[k] as usize - 1;
+                }
+                path.reverse();
+                return path;
+            }
+            let mask = self.grid.step_flee[c];
+            for (d, o) in off.iter().enumerate() {
+                let n = (c as isize + o) as usize;
+                if (mask >> d) & 1 != 0 && parent[n] == 0 {
+                    parent[n] = c as u32 + 1;
+                    queue.push_back(n);
+                }
+            }
+        }
+        Vec::new()
     }
 
     /// Forget the shelter and corridor fields: they are recomputed on the
@@ -2017,8 +2201,9 @@ impl Sim {
         let dt = self.cfg.dt();
         let tick = self.tick;
         let reach2 = self.cfg.lure_reach_m * self.cfg.lure_reach_m;
-        // Patrol vehicles on the road (only units have HP).
-        let cars: Vec<usize> = (0..self.towers.len()).filter(|&t| self.towers[t].is_unit() && self.towers[t].attackable() && tick >= self.towers[t].active_from).collect();
+        // Vehicles on the road (patrol car, evac bus, empty or not: only
+        // units with HP).
+        let cars: Vec<usize> = (0..self.towers.len()).filter(|&t| self.towers[t].is_unit() && self.towers[t].hp > 0.0 && tick >= self.towers[t].active_from).collect();
         for i in 0..self.n {
             if self.state[i] != ZOMBIE {
                 continue;
@@ -2081,7 +2266,7 @@ impl Sim {
                 for &t in &cars {
                     let tw = &self.towers[t];
                     let d2 = (tw.x - x) * (tw.x - x) + (tw.y - y) * (tw.y - y);
-                    if tw.attackable() && d2 <= seek_r * seek_r && best.is_none_or(|(_, b)| d2 < b) && self.grid.clear_line(x, y, tw.x, tw.y) {
+                    if tw.hp > 0.0 && d2 <= seek_r * seek_r && best.is_none_or(|(_, b)| d2 < b) && self.grid.clear_line(x, y, tw.x, tw.y) {
                         best = Some((t, d2));
                     }
                 }

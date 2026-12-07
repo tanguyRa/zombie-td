@@ -54,6 +54,11 @@ const EXPECTED: Record<string, [string, string][]> = {
   police_patrol: [["units", "×2"], ["area", "30 m"], ["range", "25 m"], ["fire_rate", "1/s"]],
   infantry_squad: [["units", "×4"], ["range", "40 m"], ["fire_rate", "2/s"]],
   escort_team: [["units", "×3"], ["area", "60 m"], ["range", "40 m"], ["fire_rate", "2/s"]],
+  engineer_corps: [["area", "80 m"], ["repair", "5/s"]],
+  looting_depot: [["income", "+2"]],
+  training_center: [["shelter", "10"], ["train", "10 s"], ["range", "25 m"], ["fire_rate", "1/s"]],
+  evac_bus: [["seats", "30"], ["toughness", "500"]],
+  river_patrol: [["area", "60 m"], ["range", "35 m"], ["fire_rate", "8/s"]],
 };
 
 const LINES: Record<string, string> = {
@@ -78,6 +83,11 @@ const LINES: Record<string, string> = {
   evacuation_corridor: "Civilians on it run to its safe zone, x1.5, untired.",
   broadcast_station: "Sends civilians around it to a safe zone.",
   megaphone: "Sends civilians nearby to a safe zone now.",
+  engineer_corps: "Repairs fences and buildings nearby during the wave.",
+  looting_depot: "+2 supply every later wave (scales).",
+  training_center: "Shelters 10; one leaves as militia every 10 s.",
+  evac_bus: "Picks civilians up and drives them to a safe zone.",
+  river_patrol: "Guards a stretch of water. Played on water.",
 };
 
 // The targeting ring: weapon range (garrison, unit), strike area, where mines
@@ -122,6 +132,11 @@ const REACH: Record<string, { radius: number; deadZone: number } | null> = {
   police_patrol: { radius: 25, deadZone: 0 },
   infantry_squad: { radius: 40, deadZone: 0 },
   escort_team: { radius: 40, deadZone: 0 },
+  engineer_corps: { radius: 80, deadZone: 0 },
+  looting_depot: null,
+  training_center: null,
+  evac_bus: null,
+  river_patrol: { radius: 35, deadZone: 0 },
 };
 
 // Card keywords, by name, from cards.json.
@@ -129,6 +144,7 @@ const CARD_KEYWORDS: Record<string, string[]> = {
   barbed_wire: ["Surplus"],
   logistics_officer: ["Surplus"],
   airstrike: ["Consumable"],
+  looting_depot: ["Consumable"],
 };
 
 describe("card face", () => {
@@ -339,6 +355,28 @@ const TIPS: Record<string, Record<string, string>> = {
     range: "Fires at zombies up to 40 m away.",
     fire_rate: "2 shots per second: 68 damage per second, about one zombie every 1.5 s.",
   },
+  engineer_corps: {
+    area: "Reaches the fences and held buildings within 80 m of its building, more on a big building (it scales with the building's size).",
+    repair: "While a wave runs, each fence segment and held building in the area gets back 5 HP per second, up to its full HP. Broken segments and overrun buildings stay so.",
+  },
+  looting_depot: {
+    income: "Pays 2 supply at the start of every later wave while it stays on the map: 1 to 3 by the building's size. Nothing in the wave you play it.",
+  },
+  training_center: {
+    shelter: "Fleeing civilians head for the nearest safe zone with room and take refuge inside: 10 here, 8 to 15 by the building's size. No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn.",
+    train: "Every 10 s of a wave, one civilian inside comes out as militia and hunts the nearest zombie at 4 m/s until the wave ends. Militia no longer count as civilians, and zombies can bite them.",
+    range: "Fires at zombies up to 25 m away.",
+    fire_rate: "1 shot per second: 34 damage per second, about one zombie every 3.0 s.",
+  },
+  evac_bus: {
+    seats: "From the wave start it drives at 10 m/s to the nearest civilians and picks them up, 30 at most, then takes them to the nearest safe zone with room and goes again. No bite reaches them on board.",
+    toughness: "The bus has 500 HP. A zombie claws at 10 HP per second, so a lone zombie needs ~50 s to wreck it.",
+  },
+  river_patrol: {
+    area: "A boat on the water within 60 m of the point you pick, which must be on a river or canal. It sails after the zombies that come near.",
+    range: "Fires at zombies up to 35 m away.",
+    fire_rate: "8 shots per second: 200 damage per second, about one zombie every 0.5 s.",
+  },
 };
 
 describe("keyword tooltips", () => {
@@ -391,6 +429,11 @@ describe("keyword tooltips", () => {
     expect(tip("fortification", card("broadcast_station"))).toMatch(/^Pick a building: while it stands, civilians around it head/);
     const faster = gameNumbers({ ...CONFIG, corridor_speed_factor: 2 }, CARDS_FILE.deck_rules);
     expect(tip("length", card("evacuation_corridor"), faster)).toMatch(/at ×2 their speed/);
+    expect(tip("income", card("looting_depot"), bigger)).toMatch(/: 1 to 4 by the building's size/);
+    expect(tip("shelter", card("training_center"), bigger)).toMatch(/10 here, 5 to 20 by the building's size/);
+    expect(tip("buff", card("engineer_corps"))).toMatch(/repair themselves/);
+    expect(tip("buff", card("looting_depot"))).toMatch(/pays supply at the start of every later wave/);
+    expect(tip("buff", card("training_center"))).toMatch(/come out armed/);
     expect(tip("delay", card("airstrike"), tougher)).toMatch(/Zombies run 5 m\/s, about 25 m/);
   });
 

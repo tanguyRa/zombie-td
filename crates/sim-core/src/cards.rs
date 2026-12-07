@@ -151,12 +151,15 @@ pub enum Behaviour {
     Protect,
     /// A vehicle looping a drawn route.
     Patrol,
+    /// A boat that stays on water within the card's radius of its point,
+    /// heading for the nearest zombie within that radius (river patrol).
+    River,
 }
 
 /// A card's effect. Serialised with `"type"`: `fence`, `quarantine`, `gate`,
 /// `garrison`, `unit`, `troop`, `strike`, `spikes`, `mines`, `gas`, `ditch`,
 /// `lure`, `draw`, `draw_first`, `reorder`, `recover`, `garrison_buff`, `shelter`,
-/// `corridor`, `broadcast`, `alert`.
+/// `corridor`, `broadcast`, `alert`, `repair`, `income`, `training`, `bus`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Effect {
@@ -265,6 +268,25 @@ pub enum Effect {
     /// Civilians within `radius_m` of a point head to the nearest safe zone
     /// now (megaphone).
     Alert { radius_m: f32 },
+    /// On one building: while a wave runs, the fence cells of every fence
+    /// structure and the held buildings (garrisons, safe zones) within
+    /// `radius_m` (scaled by the building's band) of it get back
+    /// `hp_per_s`, up to their full HP (engineer corps).
+    Repair { radius_m: f32, hp_per_s: f32 },
+    /// On one building: `supply` (times the building's band scale, rounded
+    /// down) when each later prep opens, while it is on the map (looting
+    /// depot).
+    Income { supply: u32 },
+    /// A safe zone on one building for `capacity` civilians (scaled by the
+    /// building's band), the band's building HP. While a wave runs, every
+    /// `interval_s` one civilian inside comes out as militia: a soldier with
+    /// `weapon` hunting zombies at `speed_m_s` (training center).
+    Training { capacity: u32, interval_s: f32, speed_m_s: f32, weapon: WeaponDef },
+    /// Played in prep at a point, from the wave start to its end: a bus
+    /// with `hp` and `seats` driving at `speed_m_s` to the nearest civilians,
+    /// who get on within `reach_m`, then to the nearest safe zone with room
+    /// to let them in; zombies can wreck it (evac bus).
+    Bus { seats: u32, speed_m_s: f32, hp: f32, reach_m: f32 },
 }
 
 impl Effect {
@@ -272,9 +294,9 @@ impl Effect {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Spikes { .. } | Effect::Ditch { .. } | Effect::Corridor { .. } => TargetKind::Polyline,
             Effect::Gate { .. } => TargetKind::Points,
-            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } | Effect::Shelter { .. } | Effect::Broadcast { .. } => TargetKind::Buildings,
+            Effect::Garrison { .. } | Effect::GarrisonBuff { .. } | Effect::Shelter { .. } | Effect::Broadcast { .. } | Effect::Repair { .. } | Effect::Income { .. } | Effect::Training { .. } => TargetKind::Buildings,
             Effect::Troop { behaviour: Behaviour::Patrol, .. } => TargetKind::Polyline,
-            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } | Effect::Alert { .. } => TargetKind::Point,
+            Effect::Unit { .. } | Effect::Troop { .. } | Effect::Bus { .. } | Effect::Strike { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Lure { .. } | Effect::Alert { .. } => TargetKind::Point,
             Effect::Draw { .. } | Effect::DrawFirst { .. } => TargetKind::None,
             Effect::Reorder { .. } => TargetKind::Order,
             Effect::Recover => TargetKind::Discard,
@@ -285,9 +307,9 @@ impl Effect {
         match self {
             Effect::Fence { .. } | Effect::Quarantine { .. } | Effect::Gate { .. } | Effect::Shelter { .. } | Effect::Corridor { .. } | Effect::Broadcast { .. } => CardKind::Fortification,
             Effect::Garrison { .. } => CardKind::Armament,
-            Effect::GarrisonBuff { .. } => CardKind::Buff,
+            Effect::GarrisonBuff { .. } | Effect::Repair { .. } | Effect::Income { .. } | Effect::Training { .. } => CardKind::Buff,
             Effect::Unit { .. } | Effect::Strike { .. } | Effect::Alert { .. } => CardKind::Tactical,
-            Effect::Troop { .. } => CardKind::Troop,
+            Effect::Troop { .. } | Effect::Bus { .. } => CardKind::Troop,
             Effect::Spikes { .. } | Effect::Mines { .. } | Effect::Gas { .. } | Effect::Ditch { .. } => CardKind::Trap,
             Effect::Lure { duration_s, .. } if *duration_s > 0.0 => CardKind::Tactical,
             Effect::Lure { .. } => CardKind::Lure,
@@ -429,6 +451,7 @@ impl CardDb {
                     let by_behaviour = match behaviour {
                         Behaviour::Hunt => true,
                         Behaviour::Guard | Behaviour::Protect => *radius_m > 0.0,
+                        Behaviour::River => *units == 1 && *radius_m > 0.0,
                         Behaviour::Patrol => *units == 1 && *hp > 0.0,
                     };
                     by_behaviour && *units > 0 && *scatter_m >= 0.0 && *speed_m_s > 0.0 && weapon.fire_rate > 0.0
@@ -445,6 +468,10 @@ impl CardDb {
                 Effect::Shelter { capacity, hp_factor } => *capacity > 0 && *hp_factor > 0.0,
                 Effect::Corridor { length_m } => *length_m > 0.0,
                 Effect::Broadcast { radius_m } | Effect::Alert { radius_m } => *radius_m > 0.0,
+                Effect::Repair { radius_m, hp_per_s } => *radius_m > 0.0 && *hp_per_s > 0.0,
+                Effect::Income { supply } => *supply > 0,
+                Effect::Training { capacity, interval_s, speed_m_s, weapon } => *capacity > 0 && *interval_s > 0.0 && *speed_m_s > 0.0 && weapon.fire_rate > 0.0,
+                Effect::Bus { seats, speed_m_s, hp, reach_m } => *seats > 0 && *speed_m_s > 0.0 && *hp > 0.0 && *reach_m > 0.0,
                 Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => {
                     *radius_m > 0.0 && *range_bonus >= 0.0 && *fire_rate_bonus >= 0.0 && *range_bonus + *fire_rate_bonus > 0.0
                 }

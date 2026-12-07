@@ -3597,3 +3597,364 @@ fn the_megaphone_sends_civilians_nearby_to_a_safe_zone_at_once() {
     m.apply(Action::NextWave).unwrap();
     assert!(!m.sim().alerted.contains(&true));
 }
+
+// ------------------------------------------- support cards (#41)
+
+#[test]
+fn engineer_depot_training_bus_and_river_patrol_in_cards_json() {
+    use sim_core::cards::{Behaviour, WeaponDef};
+    let db = CardDb::default_cards();
+    let get = |id: &str| db.get(id).unwrap_or_else(|| panic!("missing {id}"));
+    for (id, kind, rarity, cost, target) in [
+        ("engineer_corps", CardKind::Buff, Rarity::Uncommon, 3, TargetKind::Buildings),
+        ("looting_depot", CardKind::Buff, Rarity::Uncommon, 3, TargetKind::Buildings),
+        ("training_center", CardKind::Buff, Rarity::Rare, 4, TargetKind::Buildings),
+        ("evac_bus", CardKind::Troop, Rarity::Rare, 4, TargetKind::Point),
+        ("river_patrol", CardKind::Troop, Rarity::Rare, 4, TargetKind::Point),
+    ] {
+        let c = get(id);
+        assert_eq!((c.kind, c.rarity, c.cost, c.effect.target_kind()), (kind, rarity, cost, target), "{id}");
+    }
+    assert_eq!(get("engineer_corps").effect, Effect::Repair { radius_m: 80.0, hp_per_s: 5.0 });
+    assert_eq!(get("looting_depot").effect, Effect::Income { supply: 2 });
+    assert!(get("looting_depot").has(Keyword::Consumable));
+    let shotgun = WeaponDef { range_m: 25.0, min_range_m: 0.0, damage: 34, fire_rate: 1.0, splash_m: 0.0, aim: Default::default() };
+    assert_eq!(get("training_center").effect, Effect::Training { capacity: 10, interval_s: 10.0, speed_m_s: 4.0, weapon: shotgun });
+    assert_eq!(get("evac_bus").effect, Effect::Bus { seats: 30, speed_m_s: 10.0, hp: 500.0, reach_m: 3.0 });
+    let Effect::Troop { units: 1, behaviour: Behaviour::River, weapon, .. } = get("river_patrol").effect else { panic!("{:?}", get("river_patrol").effect) };
+    assert_eq!((weapon.range_m, weapon.damage, weapon.fire_rate), (35.0, 25, 8.0));
+}
+
+#[test]
+fn engineer_corps_repairs_fences_and_buildings_in_range_during_the_wave() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 60_000; // nothing dies: the wave runs on
+    let deck = ids(&[("rifles", 6), ("light_fence", 6), ("engineer_corps", 8)]);
+    let mut m = (1..500)
+        .map(|seed| match_with(cfg.clone(), deck.clone(), seed))
+        .find(|m| ["rifles", "light_fence", "engineer_corps"].iter().all(|c| m.hand_ids().contains(c)))
+        .expect("a seed deals all three");
+    m.debug_edit_cards(DebugCardEdit::Supply(50));
+    let g = &m.sim().grid;
+    let free = free_buildings(&m, 10_000);
+    let centroid = |b: u32| g.buildings[b as usize].centroid;
+    let d = |p: [f32; 2], q: [f32; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+    // The engineers' building `e` (80 m scaled by its band), a building `near`
+    // and a short fence within reach, a building `far` out of it.
+    let [cx, cy] = m.center();
+    let e = *free.iter().min_by(|&&a, &&b| d(centroid(a), [cx, cy]).total_cmp(&d(centroid(b), [cx, cy]))).unwrap();
+    let r = 80.0 * band_scale(&m, e);
+    let near = *free.iter().find(|&&b| b != e && d(centroid(b), centroid(e)) < r - 5.0).unwrap();
+    let far = *free.iter().find(|&&b| d(centroid(b), centroid(e)) > r + 5.0).unwrap();
+    let c = (0..g.kind.len())
+        .find(|&c| c % g.w + 4 < g.w && (c..=c + 4).all(|k| g.kind[k] == WALK) && d(g.cell_center(c), centroid(e)) < r / 2.0)
+        .expect("open ground near the engineers");
+    let line = vec![g.cell_center(c), g.cell_center(c + 4)];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "engineer_corps"), target: Target::Buildings(vec![e]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "rifles"), target: Target::Buildings(vec![near, far]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "light_fence"), target: Target::Polyline(line) }).unwrap();
+    assert!(matches!(m.structure_of_building(e).unwrap().kind, StructureKind::Buff { building } if building == e));
+    let fence: Vec<usize> = m.structures().iter().find_map(|s| match &s.kind {
+        StructureKind::Fence { cells, .. } => Some(cells.iter().map(|&c| c as usize).collect()),
+        _ => None,
+    }).unwrap();
+    assert!(!fence.is_empty());
+    let tower = |m: &Match, b: u32| m.sim().towers.iter().position(|t| t.building == b).unwrap();
+    let (tn, tf) = (tower(&m, near), tower(&m, far));
+    let max = m.sim().towers[tn].max_hp;
+    let damage = |m: &mut Match| {
+        let s = m.debug_sim_mut();
+        for &c in &fence {
+            s.grid.fence_hp[c] = 100.0;
+        }
+        s.towers[tn].hp = max - 100.0;
+        s.towers[tf].hp = s.towers[tf].max_hp - 100.0;
+    };
+    // Not in prep.
+    damage(&mut m);
+    for _ in 0..20 {
+        m.step();
+    }
+    assert!(fence.iter().all(|&c| m.sim().grid.fence_hp[c] == 100.0));
+    assert_eq!(m.sim().towers[tn].hp, max - 100.0);
+    // During the wave: 5 HP/s to the fence and the building in reach.
+    let far_point = away(&m);
+    one_frozen_zombie(&mut m, far_point);
+    damage(&mut m);
+    for _ in 0..20 {
+        m.step();
+    }
+    assert_eq!(m.phase(), Phase::Running);
+    let s = m.sim();
+    for &c in &fence {
+        assert!((s.grid.fence_hp[c] - 105.0).abs() < 1e-3, "fence cell {c}: {}", s.grid.fence_hp[c]);
+    }
+    assert!((s.towers[tn].hp - (max - 95.0)).abs() < 1e-3, "{}", s.towers[tn].hp);
+    assert_eq!(s.towers[tf].hp, s.towers[tf].max_hp - 100.0, "out of reach");
+    // Up to full HP, never past it; a broken cell and an overrun building stay so.
+    {
+        let s = m.debug_sim_mut();
+        s.grid.fence_hp[fence[0]] = 299.9;
+        s.towers[tn].hp = max - 0.1;
+        s.debug_break_fence_cell(fence[1]);
+    }
+    m.step();
+    assert_eq!((m.sim().grid.fence_hp[fence[0]], m.sim().towers[tn].hp), (300.0, max));
+    assert_eq!((m.sim().grid.kind[fence[1]], m.sim().grid.fence_hp[fence[1]]), (WALK, 0.0));
+    m.debug_sim_mut().towers[tn].hp = 0.0;
+    m.step();
+    assert_eq!(m.sim().towers[tn].hp, 0.0);
+}
+
+#[test]
+fn a_looting_depot_pays_every_later_wave_while_it_stands_and_is_exiled() {
+    let mut m = mono("looting_depot", 50);
+    m.debug_edit_cards(DebugCardEdit::Supply(50));
+    let mc = m.config().match_.clone();
+    let free = free_buildings(&m, 10_000);
+    // A small building (x0.75: 1 supply) and a large one (x1.25: 2).
+    let small = *free.iter().find(|&&b| m.building_band(b) == Some(0)).unwrap();
+    let large = *free.iter().find(|&&b| m.building_band(b) == Some(2)).unwrap();
+    for b in [small, large] {
+        m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    }
+    assert_eq!(m.supply(), 50 - 6, "nothing this wave");
+    assert_eq!(m.exile_ids(), vec!["looting_depot"; 2], "consumable");
+    assert!(!m.discard_ids().contains(&"looting_depot"));
+    let depots = (2.0 * 0.75f32).floor() as u32 + (2.0 * 1.25f32).floor() as u32;
+    assert_eq!(depots, 3);
+    let next = |m: &mut Match| {
+        fast_win(m, 5);
+        let left = m.supply();
+        m.apply(Action::NextWave).unwrap();
+        m.supply() - left - m.supply_income().base - m.supply_income().civilians
+    };
+    assert_eq!(next(&mut m), depots, "wave 2");
+    assert_eq!(next(&mut m), depots, "and every later wave");
+    // Pulled down: it no longer pays (and stays exiled).
+    let id = m.structure_of_building(large).unwrap().id;
+    m.apply(Action::PullDown { placement_id: id }).unwrap();
+    assert_eq!(next(&mut m), (2.0 * 0.75f32).floor() as u32);
+    assert_eq!(m.exile_ids(), vec!["looting_depot"; 2]);
+    assert_eq!(mc.building_band_scale, vec![0.75, 1.0, 1.25, 1.5]);
+}
+
+#[test]
+fn a_training_center_shelters_civilians_and_releases_militia_that_hunt_zombies() {
+    let mut cfg = frozen_cfg();
+    cfg.wake_radius_m = 10_000.0;
+    let mut m = match_with(cfg.clone(), ids(&[("training_center", 20)]), 43);
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
+    assert!(matches!(m.structure_of_building(b).unwrap().kind, StructureKind::Shelter { building } if building == b));
+    let t = m.sim().towers[0].clone();
+    let band = m.building_band(b).unwrap();
+    assert_eq!((t.capacity, t.hp, t.train_ticks), ((10.0 * band_scale(&m, b)).round() as u32, m.config().match_.building_hp[band], 200));
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    // Fleeing civilians take refuge inside, as in a safe house.
+    for _ in 0..200 {
+        m.step();
+    }
+    let inside = sheltered_in(&m, 0);
+    assert!(!inside.is_empty(), "civilians inside within 10 s");
+    assert_eq!(m.sim().towers.len(), 1, "no militia before 10 s");
+    let civilians = m.sim().stats.civilians;
+    m.step();
+    // At 10 s the first one inside comes out at a door as militia.
+    let s = m.sim();
+    assert_eq!(s.towers.len(), 2);
+    let militia = s.towers[1].clone();
+    let a = militia.agent as usize;
+    assert_eq!(a, inside[0]);
+    assert_eq!(s.state[a], SOLDIER);
+    assert_eq!(s.stats.civilians, civilians - 1, "militia are not civilians");
+    let c = s.grid.cell_of(s.x[a], s.y[a]);
+    assert!(s.towers[0].doors.contains(&(c as u32)) && s.grid.kind[c] == WALK, "out at a door");
+    assert_eq!((militia.weapon.range_m, militia.weapon.damage, militia.behaviour), (25.0, 34, sim_core::cards::Behaviour::Hunt));
+    assert_eq!(s.towers[0].crew as usize, sheltered_in(&m, 0).len());
+    // It hunts: a zombie 40 m off is walked up to and shot.
+    let z = {
+        let p = open_between(&m, [s.x[a], s.y[a]], 35.0, 40.0);
+        zombie_at(&mut m, p)
+    };
+    let other = z_far(&m, z);
+    m.debug_sim_mut().force_kill(other);
+    for _ in 0..20 * 30 {
+        m.step();
+        if m.sim().state[z] != ZOMBIE {
+            break;
+        }
+    }
+    assert_ne!(m.sim().state[z], ZOMBIE, "the militia shot the zombie");
+    assert!(m.sim().towers[1].kills >= 1);
+}
+
+/// The zombie other than `z` (the frozen one keeping the wave running).
+fn z_far(m: &Match, z: usize) -> usize {
+    (0..m.sim().n).find(|&i| i != z && m.sim().state[i] == ZOMBIE).unwrap()
+}
+
+/// Passengers of bus tower `t`.
+fn on_board(m: &Match, t: usize) -> usize {
+    sheltered_in(m, t).len()
+}
+
+#[test]
+fn an_evac_bus_fills_up_unloads_at_a_safe_zone_and_repeats() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 60_000;
+    let deck = ids(&[("evac_bus", 10), ("safe_house", 10)]);
+    let mut m = (1..500)
+        .map(|seed| match_with(cfg.clone(), deck.clone(), seed))
+        .find(|m| ["evac_bus", "safe_house"].iter().all(|c| m.hand_ids().contains(c)))
+        .expect("a seed deals both");
+    let b = free_buildings(&m, 1)[0];
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "safe_house"), target: Target::Buildings(vec![b]) }).unwrap();
+    let p = open_near_centre(&m);
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "evac_bus"), target: Target::Point(p) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    let bus = m.sim().towers[k].clone();
+    assert!(bus.is_bus() && bus.is_unit());
+    assert_eq!((bus.capacity, bus.hp, bus.max_hp, bus.radius_m, bus.agent), (30, 500.0, 500.0, 3.0, sim_core::sim::NONE));
+    assert_eq!((bus.x, bus.y), (p[0], p[1]));
+    for _ in 0..20 {
+        m.step();
+    }
+    assert_eq!((m.sim().towers[k].x, m.sim().towers[k].y), (p[0], p[1]), "waits for the wave");
+    // A small bus (3 seats) and room for everyone in the safe house.
+    m.debug_sim_mut().towers[k].capacity = 3;
+    m.debug_sim_mut().towers[0].capacity = 10_000;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    for round in 0..3 {
+        let mut ticks = 0;
+        while on_board(&m, k) < 3 {
+            m.step();
+            ticks += 1;
+            assert!(ticks < 20 * 60, "round {round}: fills up");
+            assert_counts(&m);
+        }
+        let s = m.sim();
+        assert_eq!(s.towers[k].crew, 3);
+        let inside = s.towers[0].crew;
+        let mut ticks = 0;
+        while m.sim().towers[k].crew > 0 {
+            m.step();
+            ticks += 1;
+            assert!(ticks < 20 * 120, "round {round}: unloads");
+            assert_counts(&m);
+        }
+        assert_eq!(m.sim().towers[0].crew, inside + 3, "round {round}: all three into the safe house");
+        assert_eq!(sheltered_in(&m, 0).len() as u32, m.sim().towers[0].crew);
+        let c = m.sim().grid.cell_of(m.sim().towers[k].x, m.sim().towers[k].y);
+        assert!(m.sim().towers[0].doors.contains(&(c as u32)), "at its door");
+    }
+    assert_eq!(m.phase(), Phase::Running);
+}
+
+#[test]
+fn a_wrecked_evac_bus_lets_its_passengers_out_and_stops() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 60_000;
+    let mut m = match_with(cfg, ids(&[("evac_bus", 20)]), 44);
+    let p = open_near_centre(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(p) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    // No safe zone: it fills up and waits, full.
+    let mut ticks = 0;
+    while m.sim().towers[k].crew < 30 {
+        m.step();
+        ticks += 1;
+        assert!(ticks < 20 * 120, "fills up");
+    }
+    let riders = sheltered_in(&m, k);
+    assert_eq!(riders.len(), 30);
+    // Zombies claw at it like the armored car (here: one at its side).
+    let at = [m.sim().towers[k].x, m.sim().towers[k].y];
+    m.debug_sim_mut().towers[k].hp = 0.2;
+    let z = zombie_at(&mut m, at);
+    m.debug_sim_mut().zombie_type[z] = HEAVY;
+    m.step();
+    m.step();
+    let s = m.sim();
+    assert!(s.towers[k].overrun(), "wrecked");
+    assert_eq!(s.towers[k].crew, 0);
+    for &i in &riders {
+        assert_eq!(s.state[i], sim_core::sim::CIVILIAN, "out of the wreck");
+        assert!(((s.x[i] - at[0]).powi(2) + (s.y[i] - at[1]).powi(2)).sqrt() < 1.0, "where it stopped");
+    }
+    assert_counts(&m);
+    for _ in 0..100 {
+        m.step();
+    }
+    assert_eq!([m.sim().towers[k].x, m.sim().towers[k].y], at, "a wreck stays put");
+    assert_eq!(m.sim().towers[k].crew, 0, "and takes no one");
+}
+
+#[test]
+fn people_on_an_evac_bus_get_off_when_the_wave_ends() {
+    let mut cfg = frozen_cfg();
+    cfg.zombie_hp = 60_000;
+    let mut m = match_with(cfg, ids(&[("evac_bus", 20)]), 44);
+    let p = open_near_centre(&m);
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(p) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    let far = away(&m);
+    one_frozen_zombie(&mut m, far);
+    while m.sim().towers[k].crew == 0 {
+        m.step();
+    }
+    let riders = sheltered_in(&m, k);
+    clear_outbreak(&mut m);
+    m.step();
+    assert_eq!(m.phase(), Phase::WaveWon);
+    assert_eq!(m.results().last().unwrap().end_civilians, m.sim().stats.civilians, "riders are saved");
+    m.apply(Action::NextWave).unwrap();
+    assert!(m.sim().towers.iter().all(|t| !t.is_unit()), "the bus is gone");
+    assert!(riders.iter().all(|&i| m.sim().state[i] == sim_core::sim::CIVILIAN));
+    assert_counts(&m);
+}
+
+#[test]
+fn a_river_patrol_is_played_on_water_and_guards_it() {
+    use sim_core::grid::WATER;
+    let mut m = match_with(frozen_cfg(), ids(&[("river_patrol", 20)]), 45);
+    // A canal: one row of 26 cells (52 m) of water.
+    let (a, b) = open_run(&m, 25);
+    let row: Vec<usize> = {
+        let g = &m.sim().grid;
+        (g.cell_of(a[0], a[1])..=g.cell_of(b[0], b[1])).collect()
+    };
+    for &c in &row {
+        m.debug_sim_mut().grid.set_kind(c, WATER);
+    }
+    let land = open_near_centre(&m);
+    let e = m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(land) }).unwrap_err();
+    assert!(matches!(&e, ActionError::Placement { reason } if reason.contains("water")), "{e}");
+    m.apply(Action::PlayCard { hand_index: 0, target: Target::Point(a) }).unwrap();
+    let k = m.sim().towers.len() - 1;
+    let boat = m.sim().towers[k].clone();
+    assert_eq!((boat.agent, boat.behaviour, boat.home, boat.radius_m, boat.max_hp), (sim_core::sim::NONE, sim_core::cards::Behaviour::River, a, 60.0, 0.0));
+    assert_eq!((boat.weapon.range_m, boat.weapon.damage), (35.0, 25));
+    // A zombie on the bank by the far end, 50 m away: out of range, within
+    // the 60 m the boat guards.
+    let z = one_frozen_zombie(&mut m, [b[0], b[1] + 2.0]);
+    let mut shot = false;
+    for _ in 0..20 * 20 {
+        m.step();
+        let t = &m.sim().towers[k];
+        let g = &m.sim().grid;
+        assert_eq!(g.kind[g.cell_of(t.x, t.y)], WATER, "stays on the water");
+        assert!(((t.x - a[0]).powi(2) + (t.y - a[1]).powi(2)).sqrt() <= 60.0 + 1e-3);
+        if m.sim().state[z] != ZOMBIE {
+            shot = true;
+            break;
+        }
+    }
+    assert!(shot, "sailed up and shot it");
+    assert!(m.sim().towers[k].x > a[0] + 10.0, "it moved along the canal");
+    assert_eq!(m.sim().towers[k].kills, 1);
+}

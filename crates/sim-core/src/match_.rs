@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::{Behaviour, CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
-use crate::grid::{Grid, BUILDING, FENCE, GATE, WALK, WALL, WATER};
+use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WALL, WATER};
 use crate::level::{Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, FuelDitch, GamePhase, GasTrap, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
@@ -1372,22 +1372,20 @@ impl Match {
                 }
                 structure = Some(StructureKind::Garrison { buildings: bs.clone() });
             }
-            (Effect::GarrisonBuff { .. }, Target::Buildings(bs)) => {
+            (Effect::GarrisonBuff { .. } | Effect::Repair { .. } | Effect::Income { .. }, Target::Buildings(bs)) => {
                 self.check_buildings(&def.id, bs, 1)?;
                 structure = Some(StructureKind::Buff { building: bs[0] });
             }
             (Effect::Shelter { capacity, hp_factor }, Target::Buildings(bs)) => {
-                self.check_buildings(&def.id, bs, 1)?;
-                let mc = &self.cfg.match_;
-                let sim = &mut self.state.sim;
-                let b = bs[0];
-                let info = &sim.grid.buildings[b as usize];
-                let band = mc.building_band(info.area_m2);
-                let mut t = Tower::shelter(b, info.centroid[0], info.centroid[1], (*capacity as f32 * mc.building_band_scale[band]).round() as u32);
-                (t.max_hp, t.hp) = (mc.building_hp[band] * hp_factor, mc.building_hp[band] * hp_factor);
-                t.doors = sim.building_doors(b);
-                sim.towers.push(t);
-                structure = Some(StructureKind::Shelter { building: b });
+                let t = self.safe_zone(&def.id, bs, *capacity, *hp_factor)?;
+                self.state.sim.towers.push(t);
+                structure = Some(StructureKind::Shelter { building: bs[0] });
+            }
+            (Effect::Training { capacity, interval_s, speed_m_s, weapon }, Target::Buildings(bs)) => {
+                let mut t = self.safe_zone(&def.id, bs, *capacity, 1.0)?;
+                (t.weapon, t.speed_m_tick, t.train_ticks) = (weapon.weapon(&self.cfg), speed_m_s * self.cfg.dt(), self.cfg.ticks(*interval_s).max(1));
+                self.state.sim.towers.push(t);
+                structure = Some(StructureKind::Shelter { building: bs[0] });
             }
             (Effect::Broadcast { radius_m }, Target::Buildings(bs)) => {
                 self.check_buildings(&def.id, bs, 1)?;
@@ -1431,6 +1429,28 @@ impl Match {
             }
             // Played in prep, so `active_from` 0: they deploy on the wave's
             // first tick (`start_wave` resets the tick) and go at its end.
+            (Effect::Troop { behaviour: Behaviour::River, radius_m, speed_m_s, weapon, .. }, Target::Point(p)) => {
+                if !self.point_revealed(p[0], p[1]) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                let g = &self.state.sim.grid;
+                if g.kind[g.cell_of(p[0], p[1])] != WATER {
+                    return Err(ActionError::Placement { reason: format!("{} goes on water", def.name) });
+                }
+                let mut boat = Tower::unit(p[0], p[1], weapon.weapon(&self.cfg), 0, Vec::new(), speed_m_s * self.cfg.dt());
+                (boat.behaviour, boat.home, boat.radius_m) = (Behaviour::River, *p, *radius_m);
+                self.state.sim.towers.push(boat);
+            }
+            (Effect::Bus { seats, speed_m_s, hp, reach_m }, Target::Point(p)) => {
+                if !self.point_revealed(p[0], p[1]) {
+                    return Err(ActionError::OutsideRevealed);
+                }
+                let [x, y] = self.open_ground(*p)?;
+                // A unit with seats and no weapon (a safe zone's tower off any building).
+                let mut bus = Tower::shelter(NO_BUILDING, x, y, *seats);
+                (bus.speed_m_tick, bus.hp, bus.max_hp, bus.radius_m) = (speed_m_s * self.cfg.dt(), *hp, *hp, *reach_m);
+                self.state.sim.towers.push(bus);
+            }
             (Effect::Troop { behaviour: Behaviour::Patrol, speed_m_s, hp, weapon, .. }, Target::Polyline(pts)) if !pts.is_empty() => {
                 if pts.iter().any(|p| !self.point_revealed(p[0], p[1])) {
                     return Err(ActionError::OutsideRevealed);
@@ -1501,16 +1521,8 @@ impl Match {
                     return Err(ActionError::OutsideRevealed);
                 }
                 // On open ground, where zombies can reach it.
+                let [x, y] = self.open_ground([*x, *y])?;
                 let sim = &mut self.state.sim;
-                let c = sim.grid.cell_of(*x, *y);
-                let [x, y] = if sim.grid.kind[c] == WALK {
-                    [*x, *y]
-                } else {
-                    match sim.nearest_walkable(c) {
-                        Some(t) => sim.grid.cell_center(t),
-                        None => return Err(ActionError::Placement { reason: "no open ground near this point".into() }),
-                    }
-                };
                 let hp = (*hp > 0.0).then_some(*hp);
                 let until_tick = (*duration_s > 0.0).then(|| sim.tick + self.cfg.ticks(*duration_s));
                 sim.lures.push(Lure { x, y, radius_m: *radius_m, hp, until_tick });
@@ -1596,6 +1608,65 @@ impl Match {
         }
         let drawn: f32 = pts.windows(2).map(|s| ((s[1][0] - s[0][0]) * (s[1][0] - s[0][0]) + (s[1][1] - s[0][1]) * (s[1][1] - s[0][1])).sqrt()).sum();
         Ok((all[..end].iter().map(|&c| c as u32).collect(), drawn * end as f32 / all.len() as f32))
+    }
+
+    /// `p` if it is on open ground, else the centre of the nearest open cell.
+    fn open_ground(&self, p: [f32; 2]) -> Result<[f32; 2], ActionError> {
+        let sim = &self.state.sim;
+        let c = sim.grid.cell_of(p[0], p[1]);
+        if sim.grid.kind[c] == WALK {
+            return Ok(p);
+        }
+        match sim.nearest_walkable(c) {
+            Some(t) => Ok(sim.grid.cell_center(t)),
+            None => Err(ActionError::Placement { reason: "no open ground near this point".into() }),
+        }
+    }
+
+    /// A safe zone's tower on building `bs[0]` (checked like any building
+    /// card's target, one building), empty: `capacity` scaled by the
+    /// building's band, the band's building HP times `hp_factor`.
+    fn safe_zone(&self, card: &str, bs: &[u32], capacity: u32, hp_factor: f32) -> Result<Tower, ActionError> {
+        self.check_buildings(card, bs, 1)?;
+        let mc = &self.cfg.match_;
+        let sim = &self.state.sim;
+        let b = bs[0];
+        let info = &sim.grid.buildings[b as usize];
+        let band = mc.building_band(info.area_m2);
+        let mut t = Tower::shelter(b, info.centroid[0], info.centroid[1], (capacity as f32 * mc.building_band_scale[band]).round() as u32);
+        (t.max_hp, t.hp) = (mc.building_hp[band] * hp_factor, mc.building_hp[band] * hp_factor);
+        t.doors = sim.building_doors(b);
+        Ok(t)
+    }
+
+    /// Engineer corps at work, once per running tick: each gives `hp_per_s`
+    /// back (up to full HP) to the standing cells (`FENCE`, `GATE`) of every
+    /// fence structure and to every held building (garrison, safe zone) not
+    /// overrun within its radius, scaled by its building's band. Several
+    /// engineers add up. Broken cells and overrun buildings stay as they are.
+    fn repair_structures(&mut self) {
+        let mc = &self.cfg.match_;
+        let hp = |hp_per_s: f32| hp_per_s * self.cfg.dt();
+        let sim = &mut self.state.sim;
+        let structures = &self.state.cards.structures;
+        for st in structures {
+            let (StructureKind::Buff { building }, Effect::Repair { radius_m, hp_per_s }) = (&st.kind, &self.cards.get(&st.card).expect("known card").effect) else { continue };
+            let info = &sim.grid.buildings[*building as usize];
+            let ([ex, ey], r, gain) = (info.centroid, radius_m * mc.building_band_scale[mc.building_band(info.area_m2)], hp(*hp_per_s));
+            let near = |[x, y]: [f32; 2]| (x - ex) * (x - ex) + (y - ey) * (y - ey) <= r * r;
+            for f in structures {
+                let StructureKind::Fence { cells, cell_hp, .. } = &f.kind else { continue };
+                for &c in cells {
+                    let c = c as usize;
+                    if matches!(sim.grid.kind[c], FENCE | GATE) && near(sim.grid.cell_center(c)) {
+                        sim.grid.fence_hp[c] = (sim.grid.fence_hp[c] + gain).min(*cell_hp);
+                    }
+                }
+            }
+            for t in sim.towers.iter_mut().filter(|t| !t.is_unit() && t.hp > 0.0 && near([t.x, t.y])) {
+                t.hp = (t.hp + gain).min(t.max_hp);
+            }
+        }
     }
 
     /// The open cells, sorted, under a trap's line (spike strip, fuel ditch):
@@ -1968,6 +2039,7 @@ impl Match {
         match self.state.phase {
             Phase::Prep => self.state.sim.step_timed(clock),
             Phase::Running => {
+                self.repair_structures();
                 let sim = &mut self.state.sim;
                 let t = sim.tick as f32 / sim.cfg.tick_hz as f32;
                 sim.fatigue = self.cfg.match_.fatigue_at(t);
@@ -2040,6 +2112,14 @@ impl Match {
             SupplyIncome { base: mc.supply_base_income, civilians: earned.saturating_sub(mc.supply_base_income) }
         };
         cs.supply += cs.income.base + cs.income.civilians;
+        // Looting depots on the map (all played in an earlier prep) pay too.
+        let grid = &st.sim.grid;
+        for s in &cs.structures {
+            if let (StructureKind::Buff { building }, Effect::Income { supply }) = (&s.kind, &self.cards.get(&s.card).expect("known card").effect) {
+                let band = mc.building_band(grid.buildings[*building as usize].area_m2);
+                cs.supply += (*supply as f32 * mc.building_band_scale[band]).floor() as u32;
+            }
+        }
         cs.deck_rng = Pcg32::new(self.setup.seed, streams::stream(streams::DECK, k));
         if k == 1 {
             cs.shuffle_deck();
@@ -2579,9 +2659,14 @@ impl Match {
             eat(&t.hp.to_bits().to_le_bytes());
             eat(&t.max_hp.to_bits().to_le_bytes());
             eat(&t.crew.to_le_bytes());
-            // Safe zones only, so hashes without one are unchanged.
+            // Safe zones only, so hashes without one are unchanged; training
+            // centers and buses only, likewise.
             if t.capacity > 0 {
                 eat(&t.capacity.to_le_bytes());
+                if t.train_ticks > 0 || t.is_unit() {
+                    eat(&t.train_ticks.to_le_bytes());
+                    eat(&t.radius_m.to_bits().to_le_bytes());
+                }
             }
             // Broadcast stations only (a building's reach), likewise.
             if !t.is_unit() && t.radius_m > 0.0 {
@@ -2894,6 +2979,26 @@ mod tests {
         let mut clawed = with_bait();
         clawed.state.sim.lures[0].hp = Some(299.5);
         assert_ne!(clawed.state_hash(), with_bait().state_hash(), "bait HP is not in the hash");
+        // A training center's interval, a bus's reach and its path.
+        let with_center = || {
+            let mut m = running();
+            let t = m.state.sim.towers.iter_mut().find(|t| !t.is_unit()).unwrap();
+            (t.capacity, t.train_ticks) = (10, 200);
+            let mut bus = Tower::shelter(NO_BUILDING, 1.0, 2.0, 30);
+            bus.radius_m = 3.0;
+            m.state.sim.towers.push(bus);
+            m
+        };
+        let edits: Vec<(&str, Edit)> = vec![
+            ("training interval", |m| m.state.sim.towers.iter_mut().find(|t| t.train_ticks > 0).unwrap().train_ticks = 100),
+            ("bus reach", |m| m.state.sim.towers.last_mut().unwrap().radius_m = 4.0),
+            ("bus path", |m| m.state.sim.towers.last_mut().unwrap().path.push([5.0, 6.0])),
+        ];
+        for (name, edit) in edits {
+            let mut m = with_center();
+            edit(&mut m);
+            assert_ne!(m.state_hash(), with_center().state_hash(), "{name} is not in the hash");
+        }
         // Threat values above `threat_limit` are never read exactly (the lazy
         // job leaves them unfinished): they don't count.
         let mut m = running();

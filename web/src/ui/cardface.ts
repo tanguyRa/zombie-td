@@ -24,7 +24,7 @@ export type EffectDef =
   | { type: "garrison"; buildings: number; weapon: WeaponDef }
   | { type: "strike"; delay_s: number; radius_m: number; damage: number; pulses: number; interval_s: number }
   | { type: "unit"; delay_s: number; scatter_m?: number; speed_m_s: number; weapon: WeaponDef }
-  | { type: "troop"; units: number; behaviour: "hunt" | "guard" | "protect" | "patrol"; radius_m?: number; scatter_m?: number; speed_m_s: number; hp?: number; weapon: WeaponDef }
+  | { type: "troop"; units: number; behaviour: "hunt" | "guard" | "protect" | "patrol" | "river"; radius_m?: number; scatter_m?: number; speed_m_s: number; hp?: number; weapon: WeaponDef }
   | { type: "spikes"; length_m: number; damage: number; slow_s: number }
   | { type: "mines"; mines: number; scatter_m: number; trigger_m: number; radius_m: number; damage: number }
   | { type: "gas"; radius_m: number; damage: number; interval_s: number }
@@ -39,7 +39,11 @@ export type EffectDef =
   | { type: "shelter"; capacity: number; hp_factor: number }
   | { type: "corridor"; length_m: number }
   | { type: "broadcast"; radius_m: number }
-  | { type: "alert"; radius_m: number };
+  | { type: "alert"; radius_m: number }
+  | { type: "repair"; radius_m: number; hp_per_s: number }
+  | { type: "income"; supply: number }
+  | { type: "training"; capacity: number; interval_s: number; speed_m_s: number; weapon: WeaponDef }
+  | { type: "bus"; seats: number; speed_m_s: number; hp: number; reach_m: number };
 
 /** A card as in cards.json. */
 export interface CardDef {
@@ -58,7 +62,7 @@ export interface CardDef {
 
 /** The stat keywords a card can show, in no particular order. Each is a
  *  glossary entry and an icon in the sprite (icons.ts). */
-export const KEYWORDS = ["length", "toughness", "gates", "buildings", "units", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw", "shelter"] as const;
+export const KEYWORDS = ["length", "toughness", "gates", "buildings", "units", "range", "damage", "fire_rate", "dead_zone", "splash", "delay", "area", "burn", "scatter", "route", "pull", "duration", "draw", "shelter", "repair", "income", "train", "seats"] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 type Rarity = CardDef["rarity"];
 
@@ -129,7 +133,7 @@ const plural = (v: number, one: string, many = `${one}s`) => `${fmt(v)} ${v === 
 const pct = (f = 0) => `${Math.round(f * 100)}%`;
 /** "second" for 1 s, otherwise "<n> s" (damage "every …"). */
 const every = (s: number) => (s === 1 ? "second" : `${fmt(s)} s`);
-const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" || c.effect.type === "troop" ? c.effect.weapon : null);
+const weaponOf = (c: CardDef) => (c.effect.type === "garrison" || c.effect.type === "unit" || c.effect.type === "troop" || c.effect.type === "training" ? c.effect.weapon : null);
 /** Hits for one zombie at this damage per hit. */
 const hits = (damage: number, n: GameNumbers) => Math.ceil(n.zombieHp / damage);
 
@@ -202,8 +206,12 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
   buff: {
     name: "Buff",
     icon: "buff",
-    short: "Improves the garrisons around a building.",
-    long: () => "Pick a building to hold it. Garrisons around it, placed before or after, fight better for the rest of the match; several buffs add up.",
+    short: "Holds a building that helps the defence around it.",
+    long: (c) =>
+      c.effect.type === "repair" ? "Pick a building to hold it. While a wave runs, fences and held buildings around it, placed before or after, repair themselves; several add up."
+      : c.effect.type === "income" ? "Pick a building to hold it. It pays supply at the start of every later wave for as long as it stays on the map."
+      : c.effect.type === "training" ? "Pick a building: fleeing civilians take refuge inside, and some come out armed to hunt zombies."
+      : "Pick a building to hold it. Garrisons around it, placed before or after, fight better for the rest of the match; several buffs add up.",
   },
   tactical: {
     name: "Tactical",
@@ -275,8 +283,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     icon: "toughness",
     short: "Hit points of each fence segment.",
     long: (c, n) => {
-      if (c.effect.type === "lure" || c.effect.type === "troop") {
-        const [what, verb] = c.effect.type === "lure" ? ["bait", "destroy"] : ["car", "wreck"];
+      if (c.effect.type === "lure" || c.effect.type === "troop" || c.effect.type === "bus") {
+        const [what, verb] = c.effect.type === "lure" ? ["bait", "destroy"] : c.effect.type === "bus" ? ["bus", "wreck"] : ["car", "wreck"];
         const hp = c.effect.hp ?? 0;
         return `The ${what} has ${fmt(hp)} HP. A zombie claws at ${fmt(n.zombieFenceDps)} HP per second, so a lone zombie needs ~${fmt(Math.round(hp / n.zombieFenceDps))} s to ${verb} it.`;
       }
@@ -387,6 +395,8 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       : c.effect.type === "alert" ? `Civilians within ${fmt(c.effect.radius_m)} m of the point head to the nearest safe zone with room at once, for the rest of the wave.`
       : c.effect.type === "troop" && c.effect.behaviour === "guard" ? `Each stays within ${fmt(c.effect.radius_m ?? 0)} m of the point you pick, going after the zombies that come near.`
       : c.effect.type === "troop" && c.effect.behaviour === "protect" ? `Each follows the fleeing civilians within ${fmt(c.effect.radius_m ?? 0)} m of it, firing as it goes.`
+      : c.effect.type === "troop" && c.effect.behaviour === "river" ? `A boat on the water within ${fmt(c.effect.radius_m ?? 0)} m of the point you pick, which must be on a river or canal. It sails after the zombies that come near.`
+      : c.effect.type === "repair" ? `Reaches the fences and held buildings within ${fmt(c.effect.radius_m)} m of its building, more on a big building (it scales with the building's size).`
       : "",
   },
   burn: {
@@ -446,13 +456,51 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     short: "How many civilians it takes in.",
     long: (c, n) => {
       const e = c.effect;
-      if (e.type !== "shelter") return "";
+      if (e.type !== "shelter" && e.type !== "training") return "";
       const [lo, hi] = [n.bandScale[0], n.bandScale[n.bandScale.length - 1]].map((s) => Math.round(e.capacity * s));
       return (
         `Fleeing civilians head for the nearest safe zone with room and take refuge inside: ${fmt(e.capacity)} here, ${fmt(lo)} to ${fmt(hi)} by the building's size. ` +
         "No bite reaches them while it stands, and they come out when the wave ends. Zombies go for its doors once someone is inside: if they break in, half run out and half turn."
       );
     },
+  },
+  repair: {
+    name: "Repair",
+    icon: "repair",
+    short: "HP given back each second.",
+    long: (c) =>
+      c.effect.type === "repair"
+        ? `While a wave runs, each fence segment and held building in the area gets back ${fmt(c.effect.hp_per_s)} HP per second, up to its full HP. Broken segments and overrun buildings stay so.`
+        : "",
+  },
+  income: {
+    name: "Income",
+    icon: "income",
+    short: "Supply paid every later wave.",
+    long: (c, n) => {
+      const e = c.effect;
+      if (e.type !== "income") return "";
+      const [lo, hi] = [n.bandScale[0], n.bandScale[n.bandScale.length - 1]].map((s) => Math.floor(e.supply * s));
+      return `Pays ${plural(e.supply, "supply", "supply")} at the start of every later wave while it stays on the map: ${fmt(lo)} to ${fmt(hi)} by the building's size. Nothing in the wave you play it.`;
+    },
+  },
+  train: {
+    name: "Training",
+    icon: "train",
+    short: "How often militia come out.",
+    long: (c) =>
+      c.effect.type === "training"
+        ? `Every ${fmt(c.effect.interval_s)} s of a wave, one civilian inside comes out as militia and hunts the nearest zombie at ${fmt(c.effect.speed_m_s)} m/s until the wave ends. Militia no longer count as civilians, and zombies can bite them.`
+        : "",
+  },
+  seats: {
+    name: "Seats",
+    icon: "seats",
+    short: "How many civilians it carries.",
+    long: (c) =>
+      c.effect.type === "bus"
+        ? `From the wave start it drives at ${fmt(c.effect.speed_m_s)} m/s to the nearest civilians and picks them up, ${fmt(c.effect.seats)} at most, then takes them to the nearest safe zone with room and goes again. No bite reaches them on board.`
+        : "",
   },
 };
 
@@ -468,9 +516,10 @@ export interface CardFace {
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
    *  the strike's, buff's, gas trap's, broadcast station's or megaphone's
-   *  area, where mines land or the lure's pull, and the weapon's dead zone
-   *  (0 without one). Fences, gates, quarantine zones, corridors, spike
-   *  strips, fuel ditches, safe zones and logistics cards have none. */
+   *  area, where mines land or the lure's pull, the engineers' area, and
+   *  the weapon's dead zone (0 without one). Fences, gates, quarantine
+   *  zones, corridors, spike strips, fuel ditches, safe zones, training
+   *  centers, looting depots, the evac bus and logistics cards have none. */
   reach: { radius: number; deadZone: number } | null;
   /** Card keyword names, in cards.json order. */
   keywords: string[];
@@ -510,8 +559,8 @@ export function cardFace(c: CardDef): CardFace {
       break;
     case "troop":
       if (e.behaviour === "patrol") s.push(["route", `${e.speed_m_s} m/s`], ["toughness", String(e.hp ?? 0)]);
-      else s.push(["units", `×${e.units}`]);
-      if (e.behaviour === "guard" || e.behaviour === "protect") s.push(["area", `${e.radius_m ?? 0} m`]);
+      else if (e.behaviour !== "river") s.push(["units", `×${e.units}`]);
+      if (e.behaviour === "guard" || e.behaviour === "protect" || e.behaviour === "river") s.push(["area", `${e.radius_m ?? 0} m`]);
       weapon(e.weapon, false);
       break;
     case "spikes":
@@ -548,6 +597,19 @@ export function cardFace(c: CardDef): CardFace {
     case "alert":
       s.push(["area", `${e.radius_m} m`]);
       break;
+    case "repair":
+      s.push(["area", `${e.radius_m} m`], ["repair", `${e.hp_per_s}/s`]);
+      break;
+    case "income":
+      s.push(["income", `+${e.supply}`]);
+      break;
+    case "training":
+      s.push(["shelter", String(e.capacity)], ["train", `${e.interval_s} s`]);
+      weapon(e.weapon, false);
+      break;
+    case "bus":
+      s.push(["seats", String(e.seats)], ["toughness", String(e.hp)]);
+      break;
     case "garrison_buff":
       s.push(["area", `${e.radius_m} m`]);
       if (e.range_bonus) s.push(["range", `+${pct(e.range_bonus)}`]);
@@ -555,8 +617,8 @@ export function cardFace(c: CardDef): CardFace {
       break;
   }
   const reach =
-    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" || e.type === "shelter" || e.type === "corridor" ? null
-    : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" || e.type === "broadcast" || e.type === "alert" ? { radius: e.radius_m, deadZone: 0 }
+    e.type === "fence" || e.type === "quarantine" || e.type === "gate" || e.type === "spikes" || e.type === "ditch" || e.type === "draw" || e.type === "draw_first" || e.type === "reorder" || e.type === "recover" || e.type === "shelter" || e.type === "corridor" || e.type === "income" || e.type === "training" || e.type === "bus" ? null
+    : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" || e.type === "broadcast" || e.type === "alert" || e.type === "repair" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
   return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,

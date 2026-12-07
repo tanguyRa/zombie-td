@@ -233,6 +233,36 @@
       "text": "Civilians within 60 m of a point head to the nearest safe zone now.",
       "line": "Sends civilians nearby to a safe zone now.",
       "effect": { "type": "alert", "radius_m": 60.0 }
+    },
+    {
+      "id": "engineer_corps", "name": "Engineer corps", "rarity": "uncommon", "kind": "buff", "cost": 3,
+      "text": "On a building: during a wave, fences and held buildings within 80 m (more around a big building) repair 5 HP per second.",
+      "line": "Repairs fences and buildings nearby during the wave.",
+      "effect": { "type": "repair", "radius_m": 80.0, "hp_per_s": 5.0 }
+    },
+    {
+      "id": "looting_depot", "name": "Looting depot", "rarity": "uncommon", "kind": "buff", "cost": 3,
+      "text": "On a building: +2 supply (more in a big building) at the start of every later wave, while it stands.", "keywords": ["consumable"],
+      "line": "+2 supply every later wave (scales).",
+      "effect": { "type": "income", "supply": 2 }
+    },
+    {
+      "id": "training_center", "name": "Training center", "rarity": "rare", "kind": "buff", "cost": 4,
+      "text": "On a building: fleeing civilians take refuge inside, up to 10 (more in a big building). Every 10 s one comes out as militia with a shotgun and hunts zombies. Militia can be bitten.",
+      "line": "Shelters 10; one leaves as militia every 10 s.",
+      "effect": { "type": "training", "capacity": 10, "interval_s": 10.0, "speed_m_s": 4.0, "weapon": { "range_m": 25.0, "damage": 34, "fire_rate": 1.0 } }
+    },
+    {
+      "id": "evac_bus", "name": "Evac bus", "rarity": "rare", "kind": "troop", "cost": 4,
+      "text": "From the wave start: a bus with 30 seats drives to civilians until it is full, takes them to the nearest safe zone with room, and goes again. Zombies can wreck it.",
+      "line": "Picks civilians up and drives them to a safe zone.",
+      "effect": { "type": "bus", "seats": 30, "speed_m_s": 10.0, "hp": 500.0, "reach_m": 3.0 }
+    },
+    {
+      "id": "river_patrol", "name": "River patrol", "rarity": "rare", "kind": "troop", "cost": 4,
+      "text": "From the wave start: a boat with a machine gun guards the water within 60 m of a point on a river or canal. Water maps only.",
+      "line": "Guards a stretch of water. Played on water.",
+      "effect": { "type": "troop", "units": 1, "behaviour": "river", "radius_m": 60.0, "speed_m_s": 5.0, "weapon": { "range_m": 35.0, "damage": 25, "fire_rate": 8.0 } }
     }
   ]
 }
