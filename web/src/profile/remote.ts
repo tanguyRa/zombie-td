@@ -4,7 +4,8 @@
 // account) is kept in localStorage; the first visit creates the account.
 // A match is issued by the server (`issueMatch`: its id, seed, deck and
 // multiplier), and `claimMatch` claims an issued match
-// (POST /api/matches/<id>/claim): the RPC route doesn't pay.
+// (POST /api/matches/<id>/claim, with the record's map chunks): the server
+// replays the run and pays from its replay; the RPC route doesn't pay.
 import type { ProfileService } from "./service";
 import { ProfileError, type ProfileErrorCode } from "./store";
 import type { MatchClaim, Tier } from "./types";
@@ -114,7 +115,7 @@ export async function remoteProfile(): Promise<RemoteProfile> {
   return {
     ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
     issueMatch: async (deck, tier) => (await post("/api/matches", token, { deck, tier })) as IssuedMatch,
-    claimMatch: async (summary, runRecord) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord })) as MatchClaim,
+    claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

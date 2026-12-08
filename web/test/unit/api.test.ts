@@ -3,7 +3,8 @@
 // kept apart, the crate RNG and the daily caps on the server's side, matches
 // issued by the server and paid once through their claim route, and the
 // database migrations.
-import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,12 @@ import { MIGRATIONS, migrate, openDb } from "../../server/db";
 import { createServer } from "../../server/main";
 import { memoryProfile } from "../../src/profile/service";
 import type { ApiOptions } from "../../server/api";
-import { FakeClock, PARIS, T0, summary } from "./profile_helpers";
+import { FakeClock, T0, summary } from "./profile_helpers";
+import { DEFAULT_TABLES } from "../../src/profile/data";
+import { computePayout } from "../../src/profile/rewards";
+import { Verifier } from "../../server/verifier";
+import { REPO } from "./fixtures";
+import { CHUNKS, GOLDEN, MARAIS, maraisRun, streamedRun } from "./runs";
 
 const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((c) => c()));
@@ -44,12 +50,11 @@ async function start(opts: Partial<ApiOptions> = {}) {
       return { status: res.status, ...(await res.json()) };
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const claim = async (matchId: string, s = summary(), runRecord: unknown = null): Promise<any> => {
-      const res = await post(`/api/matches/${matchId}/claim`, { summary: s, runRecord }, token);
+    const claim = async (matchId: string, runRecord: unknown, s = summary(), chunks?: unknown[]): Promise<any> => {
+      const res = await post(`/api/matches/${matchId}/claim`, { summary: s, runRecord, chunks }, token);
       return { status: res.status, ...(await res.json()) };
     };
-    const play = async (s = summary(), runRecord: unknown = null) => claim((await issue()).matchId, s, runRecord);
-    return { token, rpc, issue, claim, play };
+    return { token, rpc, issue, claim };
   };
   return { base, post, account };
 }
@@ -86,17 +91,16 @@ describe("accounts", () => {
     expect(await a.rpc("listCards")).toHaveLength(20);
   });
 
-  it("two accounts never see each other's cards, decks, matches or coverage", async () => {
-    const { account } = await start();
+  it("two accounts never see each other's cards, decks, matches or tickets", async () => {
+    const { account } = await start({ matchSeed: () => 12n });
     const a = await account();
     const b = await account();
     const [starter] = await a.rpc("listDecks");
     const saved = await a.rpc("saveDeck", { name: "Mine", instanceIds: starter.instanceIds });
     expect(saved.ok).toBe(true);
-    const { matchId } = await a.issue();
-    expect((await a.claim(matchId, summary(), { log: [1] })).paid).toBe(true);
-    const box = { south: PARIS.lat - 0.1, west: PARIS.lon - 0.1, north: PARIS.lat + 0.1, east: PARIS.lon + 0.1 };
-    expect((await a.rpc("coverageInBox", box)).length).toBeGreaterThan(0);
+    const m = await a.issue();
+    expect((await a.claim(m.matchId, maraisRun(m, true))).paid).toBe(true);
+    expect((await a.rpc("listTickets")).length).toBeGreaterThan(0);
 
     expect((await b.rpc("listDecks")).map((d: { name: string }) => d.name)).toEqual(["Civil Defence Issue"]);
     expect(await b.rpc("getDeck", saved.deck.id)).toBeNull();
@@ -104,9 +108,8 @@ describe("accounts", () => {
     expect((await a.rpc("listCards")).some((c: { instanceId: string }) => bCards.has(c.instanceId))).toBe(false);
     await expect(b.rpc("checkDeck", starter.instanceIds)).resolves.not.toEqual([]); // not B's cards
     expect(await b.rpc("listMatches")).toEqual([]);
-    expect(await b.rpc("getMatch", matchId)).toBeNull();
+    expect(await b.rpc("getMatch", m.matchId)).toBeNull();
     expect(await b.rpc("listTickets")).toEqual([]);
-    expect(await b.rpc("coverageInBox", box)).toEqual([]);
   });
 
   it("answers a profile error as 400 with its code, refuses a body that isn't an argument list", async () => {
@@ -127,13 +130,14 @@ describe("accounts", () => {
 
 describe("rules on the server's side", () => {
   it("a crate rolls with the server's RNG: the client sends nothing that changes it", async () => {
-    const { account } = await start({ seed: () => 7n, now: () => T0 });
+    const { account } = await start({ seed: () => 7n, now: () => T0, matchSeed: () => 12n });
     const a = await account();
     // The same profile kept locally with the server's seed and clock.
     const local = await memoryProfile({ seed: 7n, clock: new FakeClock(T0) });
-    const s = summary();
-    const paid = await a.play(s);
-    await local.claimMatch({ ...s, matchId: paid.tickets[0].matchId }, null);
+    const m = await a.issue();
+    const paid = await a.claim(m.matchId, maraisRun(m, true));
+    expect(paid.tickets).toHaveLength(1);
+    await local.claimMatch(paid.summary, null);
     // Extra arguments (a would-be seed) are ignored.
     const remote = await a.rpc("openCrate", undefined, { seed: "1", rng: { state: "0", inc: "1" } });
     const expected = JSON.parse(JSON.stringify(await local.openCrate()));
@@ -173,18 +177,24 @@ describe("issued matches", () => {
     expect(row).toEqual({ seed: m.seed, deck: JSON.stringify(m.deck), multiplier: m.populationMultiplier, issued_at: T0 });
   });
 
-  it("an issued match is paid once, under its issued id", async () => {
+  it("an issued match is paid once, under its issued id, from the replay's summary", async () => {
     const db = openDb(":memory:");
-    const { account } = await start({ db, now: () => T0 });
+    const { account } = await start({ db, now: () => T0, matchSeed: () => 12n });
     const a = await account();
-    const { matchId } = await a.issue();
-    const first = await a.claim(matchId, summary({ matchId: "client-picked" }));
+    const m = await a.issue();
+    const run = maraisRun(m, true);
+    // The client claims a cleared elite match elsewhere; the replay says wave 1 won on the Marais.
+    const first = await a.claim(m.matchId, run, summary({ matchId: "client-picked", tier: "elite", center: { lat: 1, lon: 1 }, mvpCard: "not-in-the-deck" }));
     expect(first).toMatchObject({ status: 200, paid: true });
-    expect(first.tickets.length).toBeGreaterThan(0);
-    expect(first.tickets.every((t: { matchId: string }) => t.matchId === matchId)).toBe(true);
-    expect((await a.rpc("listMatches")).map((m: { summary: { matchId: string } }) => m.summary.matchId)).toEqual([matchId]);
+    expect(first.summary).toMatchObject({ matchId: m.matchId, tier: "recruit", wavesWon: 1, furthestWave: 2, savedPerWave: [744], retries: 0, center: { lat: 48.858, lon: 2.358 }, defendedRadiusM: 150, mvpCard: null });
+    expect(first.payout).toEqual(computePayout(DEFAULT_TABLES.rewards.payout, first.summary));
+    expect(first.tickets).toHaveLength(1);
+    expect(first.tickets.every((t: { matchId: string }) => t.matchId === m.matchId)).toBe(true);
+    const [stored] = await a.rpc("listMatches");
+    expect(stored.summary).toEqual(first.summary);
+    expect(db.prepare("SELECT verdict, map_hash, record FROM runs WHERE match_id = ?").get(m.matchId)).toEqual({ verdict: "ok", map_hash: run.map.snapshot_hash, record: JSON.stringify(run) });
     const tickets = (await a.rpc("listTickets")).length;
-    const again = await a.claim(matchId);
+    const again = await a.claim(m.matchId, run);
     expect(again).toMatchObject({ status: 200, paid: false, tickets: [] });
     expect((await a.rpc("listTickets")).length).toBe(tickets);
   });
@@ -192,8 +202,8 @@ describe("issued matches", () => {
   it("two claims of one match at once pay once", async () => {
     const { account } = await start();
     const a = await account();
-    const { matchId } = await a.issue();
-    const both = await Promise.all([a.claim(matchId), a.claim(matchId)]);
+    const m = await a.issue();
+    const both = await Promise.all([a.claim(m.matchId, maraisRun(m)), a.claim(m.matchId, maraisRun(m))]);
     expect(both.map((c) => c.status)).toEqual([200, 200]);
     expect(both.filter((c) => c.paid)).toHaveLength(1);
   });
@@ -202,12 +212,12 @@ describe("issued matches", () => {
     const { account } = await start();
     const a = await account();
     const b = await account();
-    expect(await a.claim("never-issued")).toMatchObject({ status: 404, code: "unknown_match" });
-    const { matchId } = await b.issue();
-    expect(await a.claim(matchId)).toMatchObject({ status: 404, code: "unknown_match" });
+    expect(await a.claim("never-issued", null)).toMatchObject({ status: 404, code: "unknown_match" });
+    const m = await b.issue();
+    expect(await a.claim(m.matchId, maraisRun(m))).toMatchObject({ status: 404, code: "unknown_match" });
     expect(await a.rpc("listTickets")).toEqual([]);
     // B's own claim still pays: A's attempt didn't use it up.
-    expect(await b.claim(matchId)).toMatchObject({ status: 200, paid: true });
+    expect(await b.claim(m.matchId, maraisRun(m))).toMatchObject({ status: 200, paid: true });
   });
 
   it("the RPC route refuses the payout method", async () => {
@@ -243,8 +253,126 @@ describe("issued matches", () => {
     const a = await account();
     const { matchId } = await a.issue();
     expect((await post("/api/matches", { deck: [], tier: "recruit" })).status).toBe(401);
-    expect((await post(`/api/matches/${matchId}/claim`, { summary: summary() })).status).toBe(401);
+    expect((await post(`/api/matches/${matchId}/claim`, { summary: summary(), runRecord: null })).status).toBe(401);
   });
+});
+
+describe("verified claims", () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Run = any;
+  const tampered: [string, (r: Run) => void, string][] = [
+    ["a changed action", (r) => (r.actions.at(-1).tick += 1), "diverged"],
+    ["a changed seed", (r) => (r.setup.seed = "13"), "unexpected"],
+    ["a changed deck", (r) => r.setup.deck.reverse(), "unexpected"],
+    ["a changed multiplier", (r) => (r.setup.population_multiplier = 0.6), "unexpected"],
+    ["a summary that claims more than the replay", (r) => (r.end.waves[0].end_civilians += 1000), "outcome"],
+  ];
+  for (const [what, tamper, error] of tampered) {
+    it(`a record with ${what} is refused, pays nothing, and its verdict is kept`, async () => {
+      const db = openDb(":memory:");
+      const { account } = await start({ db, matchSeed: () => 12n });
+      const a = await account();
+      const m = await a.issue();
+      const run = maraisRun(m, true);
+      tamper(run);
+      const out = await a.claim(m.matchId, run);
+      expect(out).toMatchObject({ status: 400, code: "run_refused", verdict: { error } });
+      expect(out.error).toContain("could not verify this run");
+      expect(await a.rpc("listTickets")).toEqual([]);
+      expect(await a.rpc("listMatches")).toEqual([]);
+      const row = db.prepare("SELECT verdict, summary, record FROM runs WHERE match_id = ?").get(m.matchId) as { verdict: string; summary: null; record: string };
+      expect(row).toEqual({ verdict: JSON.stringify(out.verdict), summary: null, record: JSON.stringify(run) });
+      // A run is judged once: the genuine record no longer pays either.
+      expect(await a.claim(m.matchId, maraisRun(m, true))).toMatchObject({ status: 400, code: "run_refused", verdict: out.verdict });
+    });
+  }
+
+  it("a streamed run replays on the server's shell and its chunks, each stored once; chunks that don't hash to the record's map are refused", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db });
+    const a = await account();
+    const chunks = () => db.prepare("SELECT hash FROM map_chunks ORDER BY hash").all();
+    const m1 = await a.issue();
+    const r1 = streamedRun(m1);
+    expect(r1.map.source).toBe("chunks");
+    expect(await a.claim(m1.matchId, r1, summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
+    const stored = chunks();
+    expect(stored).toHaveLength(CHUNKS.length);
+    const m2 = await a.issue();
+    expect(await a.claim(m2.matchId, streamedRun(m2), summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
+    expect(chunks()).toEqual(stored);
+    const runChunks = db.prepare("SELECT chunks FROM runs ORDER BY verified_at, rowid").all() as { chunks: string }[];
+    expect(new Set(runChunks.map((r) => r.chunks)).size).toBe(1);
+
+    // One building fewer in a chunk: not the map the record was played on.
+    const m3 = await a.issue();
+    const forged = structuredClone(CHUNKS) as { buildings: unknown[] }[];
+    forged.find((c) => c.buildings.length)!.buildings.pop();
+    expect(await a.claim(m3.matchId, streamedRun(m3), summary(), forged)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "map_hash" } });
+    const m4 = await a.issue();
+    expect(await a.claim(m4.matchId, streamedRun(m4), summary(), [])).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "missing_block" } });
+    expect(await a.rpc("listTickets")).toEqual([]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE verdict != 'ok'").get()).toEqual({ n: 2 });
+  });
+
+  it("a replay past the time limit is refused without blocking other requests; a full queue answers busy", async () => {
+    const db = openDb(":memory:");
+    const verifier = new Verifier(1000, 1);
+    closers.push(() => verifier.close());
+    const { account, base } = await start({ db, verifier, matchSeed: () => 12n });
+    const a = await account();
+    const m = await a.issue();
+    const busy = await a.issue();
+    let done = false;
+    // The golden record is this match's whole run: tens of seconds of replay.
+    const slow = a.claim(m.matchId, JSON.parse(GOLDEN)).finally(() => (done = true));
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(await a.claim(busy.matchId, maraisRun(busy))).toMatchObject({ status: 503, code: "busy" });
+    expect((await fetch(`${base}/api/health`)).ok).toBe(true);
+    expect((await a.rpc("info")).profileId).toBeTruthy();
+    expect(done).toBe(false);
+    expect(await slow).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "timeout" } });
+    expect(db.prepare("SELECT verdict FROM runs WHERE match_id = ?").get(m.matchId)).toEqual({ verdict: JSON.stringify((await slow).verdict) });
+    // The next replay gets a new worker; the busy match was never judged.
+    expect(await a.claim(busy.matchId, maraisRun(busy))).toMatchObject({ status: 200, paid: true });
+  });
+
+  it("gives the verdicts of sim-headless verify on the golden record and a tampered copy, and pays the golden run as a cleared match", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db, matchSeed: () => 12n });
+    const a = await account();
+    const b = await account();
+    const golden = JSON.parse(GOLDEN);
+    const copy = structuredClone(golden);
+    copy.actions[0].action.target.buildings = [337];
+    // `sim-headless verify` with what the server issued: its summary or its
+    // refusal as JSON (the WASM refusal adds the CLI's "rejected: " line as
+    // `message`).
+    const native = (record: unknown) => {
+      const file = join(mkdtempSync(join(tmpdir(), "zt-verify-")), "run.json");
+      writeFileSync(file, JSON.stringify(record));
+      const args = ["run", "--release", "-q", "-p", "sim-headless", "--", "verify", file, "--level", MARAIS, "--expect-seed", "12", "--expect-deck", golden.setup.deck.join(","), "--expect-multiplier", "0.3", "--quiet"];
+      const r = spawnSync("cargo", args, { cwd: REPO, encoding: "utf8" });
+      const out = r.stdout.trimEnd();
+      const json = JSON.parse(out.slice(0, out.lastIndexOf("\n")));
+      const line = out.slice(out.lastIndexOf("\n") + 1);
+      return line.startsWith("rejected: ") ? { ...json, message: line.slice("rejected: ".length) } : json;
+    };
+    const m1 = await a.issue();
+    const paid = await a.claim(m1.matchId, golden, summary({ wavesWon: 0, city: "Paris" }));
+    expect(paid).toMatchObject({ status: 200, paid: true, summary: { wavesWon: 8, defendedRadiusM: 400 } });
+    expect(paid.payout).toEqual(computePayout(DEFAULT_TABLES.rewards.payout, paid.summary));
+    const row = db.prepare("SELECT summary FROM runs WHERE match_id = ?").get(m1.matchId) as { summary: string };
+    expect(JSON.parse(row.summary)).toEqual(native(golden));
+    const m2 = await a.issue();
+    const refused = await a.claim(m2.matchId, copy);
+    expect(refused).toMatchObject({ status: 400, code: "run_refused" });
+    expect(refused.verdict).toEqual(native(copy));
+    // The cleared match's coverage is the account's own.
+    const box = { south: 48.8, west: 2.3, north: 48.9, east: 2.4 };
+    expect((await a.rpc("coverageInBox", box)).length).toBeGreaterThan(0);
+    expect(await b.rpc("coverageInBox", box)).toEqual([]);
+  }, 600_000);
 });
 
 describe("migrations", () => {

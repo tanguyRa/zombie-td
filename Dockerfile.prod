@@ -34,7 +34,8 @@ COPY web ./
 COPY --from=wasm /pkg src/wasm/pkg
 RUN npx vite build && npm run build:server
 
-# 3. Runtime: Node and the bundled server (built-ins only, no node_modules),
+# 3. Runtime: Node, the bundled server (built-ins only, no node_modules) and
+#    the WASM of its run verifier,
 #    as the image's non-root `node` user. /data holds the SQLite database,
 #    /backups its nightly backups (volumes in deploy/compose.yml).
 FROM node:22-bookworm-slim
@@ -42,6 +43,8 @@ ENV NODE_ENV=production PORT=8080 DB_PATH=/data/zombie-td.sqlite BACKUP_DIR=/bac
 WORKDIR /app/web
 COPY --from=web /src/web/dist dist
 COPY --from=web /src/web/server-dist server-dist
+# The run verifier's WASM, where the bundle's worker looks for it (server/verifier.ts).
+COPY --from=web /src/web/src/wasm/pkg/sim_wasm_bg.wasm src/wasm/pkg/sim_wasm_bg.wasm
 RUN mkdir /data /backups && chown node:node /data /backups
 USER node
 EXPOSE 8080

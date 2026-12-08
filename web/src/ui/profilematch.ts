@@ -8,11 +8,13 @@
 // Local verification: the record is NOT replayed before the claim. The
 // profile is the player's own data on their own machine (they can edit
 // IndexedDB anyway), and a local replay costs what playing cost (seconds on
-// the Marais, minutes at 1.3 km). The server re-runs every record before it
-// pays (DECISIONS "Profile UI (T7b)").
+// the Marais, minutes at 1.3 km). The server re-runs every record (with its
+// map chunks) before it pays, and pays from its replay's summary
+// (DECISIONS "Profile UI (T7b)", "Verified claims").
 import { TOWER_STRIDE, type MatchStatus, type Structure, type WaveResult } from "../protocol";
 import { placeFromGeocoder } from "../profile/place";
 import type { ProfileService } from "../profile/service";
+import { ProfileError } from "../profile/store";
 import type { LatLon, MatchClaim, MatchSummary, Tier } from "../profile/types";
 
 /** City and district of a place, as the profile stores them. */
@@ -154,7 +156,17 @@ export interface TrackerDeps {
    *  its request synchronously, so it is answered before a following
    *  `stop` or `init`. */
   record: () => Promise<string>;
+  /** The map chunks of a record from `record()` ([] for a built-in
+   *  level), taken from the map of the match on screen: called at once,
+   *  before the match is left. */
+  mapChunks: (record: Promise<string>) => Promise<unknown[]>;
   maxRadiusM: number;
+  /** A claim was sent (the server verifies the run before it answers). */
+  onClaimStart: (ctx: MatchContext, reason: ClaimReason) => void;
+  /** The claim failed: `e` is a ProfileError `run_refused` when the
+   *  server's replay refused the run (nothing paid; not reported again to
+   *  `onError`). */
+  onClaimFailed: (ctx: MatchContext, reason: ClaimReason, e: unknown) => void;
   onClaim: (n: ClaimNotice) => void;
   onDaily: () => void;
   onError: (message: string) => void;
@@ -262,6 +274,8 @@ export class MatchTracker {
     ctx.claimed = true;
     const summary = buildSummary(ctx, snap, this.d.maxRadiusM);
     const record = this.d.record();
+    const chunks = this.d.mapChunks(record);
+    this.d.onClaimStart(ctx, reason);
     return this.track(
       (async () => {
         let runRecord: unknown = null;
@@ -270,8 +284,15 @@ export class MatchTracker {
         } catch (e) {
           console.error("profile: no run record for the claim", e);
         }
-        const claim = await p.claimMatch(summary, runRecord);
-        const n: ClaimNotice = { ctx, reason, claim, summary };
+        let claim: MatchClaim;
+        try {
+          claim = await p.claimMatch(summary, runRecord, await chunks.catch(() => []));
+        } catch (e) {
+          this.d.onClaimFailed(ctx, reason, e);
+          if (e instanceof ProfileError && e.code === "run_refused") return undefined;
+          throw e;
+        }
+        const n: ClaimNotice = { ctx, reason, claim, summary: claim.summary ?? summary };
         this.claims.push(n);
         this.d.onClaim(n);
         return n;

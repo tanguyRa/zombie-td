@@ -238,6 +238,9 @@ export interface MatchClaim {
   /// City progress after this match (cleared matches only).
   city: CityProgress | null;
   newAchievements: Achievement[];
+  /// The summary paid from, when it is not the one sent: the server pays
+  /// from its replay of the run record.
+  summary?: MatchSummary;
 }
 
 /// One coverage cell: a block of the global grid (map/blocks.ts, ~251 m).

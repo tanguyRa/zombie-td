@@ -4,26 +4,29 @@
 // saved through the deck builder survives a page reload and a restart of
 // the server on the same database; the recovery code carries an account to
 // another browser; a match is played with what the server issued (seed,
-// deck, multiplier) and its claim pays once.
+// deck, multiplier) and its claim pays once; the server replays a played
+// match before it pays from the replay, and refuses a tampered record.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import golden from "../../crates/sim-core/tests/fixtures/run_record_golden.json" with { type: "json" };
+import rewards from "../../rewards.json" with { type: "json" };
 import type { Page } from "@playwright/test";
 import { expect, hook, hookWith, isLocal, test } from "./offline";
-import { LOAD_WAIT_MS, OPEN_LEVEL_MS } from "./ui";
+import { LOAD_WAIT_MS, OPEN_LEVEL_MS, openMenu } from "./ui";
 
 const WEB = fileURLToPath(new URL("..", import.meta.url));
 
 let serverLog = "";
 
 /** Start the server on the test's port with this database; resolves once it answers. */
-async function startServer(baseURL: string, db: string): Promise<ChildProcess> {
+async function startServer(baseURL: string, db: string, env: Record<string, string> = {}): Promise<ChildProcess> {
   const server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "server-dist/main.js"], {
     cwd: WEB,
-    env: { ...process.env, PORT: new URL(baseURL).port, DB_PATH: db },
+    env: { ...process.env, PORT: new URL(baseURL).port, DB_PATH: db, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   // Everything the server prints, to check no recovery code is ever logged.
@@ -174,6 +177,79 @@ test("a match is played with the seed, deck and multiplier the server issued, an
     // The record writes the f32 multiplier at its shortest ("0.3"); the server keeps it widened to a double.
     expect({ ...record.setup, population_multiplier: Math.fround(record.setup.population_multiplier) }).toEqual({ seed: issued!.seed, deck: JSON.parse(issued!.deck), population_multiplier: issued!.multiplier });
     expect(await hookWith(page, (h, id) => h.profile.claimAgain(id), matchId)).toMatchObject({ paid: false });
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("a played match is verified by the server and paid from its replay; a tampered record is refused", async ({ page, baseURL }) => {
+  test.setTimeout(2 * OPEN_LEVEL_MS + 120_000);
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  // Seed 12 and the starter deck: the golden record's first plays win wave 1.
+  const server = await startServer(baseURL!, db, { ZT_MATCH_SEED: "12" });
+  // Claims wait here until released, so the "verifying" panel can be seen;
+  // `tamper` rewrites the record sent.
+  let release: () => void = () => {};
+  let gate = Promise.resolve();
+  const hold = () => (gate = new Promise<void>((ok) => (release = ok)));
+  let tamper: ((r: { setup: { seed: string } }) => void) | null = null;
+  await page.route("**/api/matches/*/claim", async (route) => {
+    await gate;
+    const body = route.request().postDataJSON();
+    tamper?.(body.runRecord);
+    await route.continue({ postData: JSON.stringify(body) });
+  });
+  const play = async () => {
+    await page.getByRole("button", { name: "Paris — Le Marais" }).click();
+    await expect.poll(() => hook(page, (h) => (h.phase === "prep" && h.profile.match?.live ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+    return (await hook(page, (h) => h.profile.match))!.matchId;
+  };
+  try {
+    await openApp(page);
+    hold();
+    const matchId = await play();
+    for (const a of golden.actions.slice(0, 6)) expect(await hookWith(page, (h, act) => h.act(act as never), a.action)).toBeNull();
+    expect(await hook(page, (h) => h.act({ type: "start_wave" }))).toBeNull();
+    await hook(page, (h) => h.speed(0));
+    await expect.poll(() => hook(page, (h) => h.phase), { timeout: 120_000 }).toBe("wave_won");
+    // On to wave 2's prep (the result panel closes), then leave: abandoned after wave 1 won.
+    expect(await hook(page, (h) => h.act({ type: "next_wave" }))).toBeNull();
+    await expect(page.locator("#result")).toBeHidden();
+    await openMenu(page);
+    await page.locator("#back").click();
+    await expect(page.locator("#payout")).toContainText("Verifying the run on the server");
+    release();
+    await expect(page.locator("#payout .po-total")).toHaveText("+1 resupply ticket");
+    const [claim] = await hook(page, async (h) => (await h.profile.settle(), h.profile.claims()));
+    expect(claim).toMatchObject({ matchId, paid: true, total: 1 });
+    // Paid from the replay: wave 1 won, its civilians, by the payout rules.
+    const stored = (await hookWith(page, (h, id) => h.profile.getMatch(id), matchId))!;
+    expect(stored.summary).toMatchObject({ wavesWon: 1, furthestWave: 2, savedPerWave: [744], retries: 0 });
+    const t = rewards.payout;
+    const civilians = Math.min(t.max_civilian_tickets, Math.floor(744 / t.civilians_per_ticket));
+    expect(stored.payout).toEqual({ waveTickets: t.furthest_wave_tickets[1], clearedTickets: 0, civilianTickets: civilians, noRetryBonus: 0, total: t.furthest_wave_tickets[1] + civilians });
+    const run = new DatabaseSync(db, { readOnly: true }).prepare("SELECT verdict, summary FROM runs WHERE match_id = ?").get(matchId) as { verdict: string; summary: string };
+    expect(run.verdict).toBe("ok");
+    expect(JSON.parse(run.summary)).toMatchObject({ waves_won: 1, waves: [{ wave: 1, won: true, end_civilians: 744 }] });
+
+    // A record whose seed is not the issued one: refused, nothing paid.
+    await page.locator("#payout-close").click();
+    const tickets = await hook(page, async (h) => (await h.profile.state()).tickets);
+    tamper = (r) => (r.setup.seed = "13");
+    hold();
+    const second = await play();
+    expect(await hook(page, (h) => h.act({ type: "start_wave" }))).toBeNull();
+    await expect.poll(() => hook(page, (h) => h.status?.phase)).toBe("running");
+    await openMenu(page);
+    await page.locator("#back").click();
+    await expect(page.locator("#payout")).toContainText("Verifying the run on the server");
+    release();
+    await expect(page.locator("#payout")).toContainText("Run not verified");
+    await expect(page.locator("#payout .po-refused")).toContainText("could not verify this run, so it pays nothing");
+    expect(await hook(page, async (h) => (await h.profile.settle(), (await h.profile.state()).tickets))).toBe(tickets);
+    expect(await hookWith(page, (h, id) => h.profile.getMatch(id), second)).toBeNull();
+    const refused = new DatabaseSync(db, { readOnly: true }).prepare("SELECT verdict FROM runs WHERE match_id = ?").get(second) as { verdict: string };
+    expect(JSON.parse(refused.verdict)).toMatchObject({ error: "unexpected", what: "seed" });
   } finally {
     await stopServer(server);
   }

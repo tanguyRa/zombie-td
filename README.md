@@ -209,7 +209,11 @@ first visit creates it (`POST /api/accounts`) and the browser keeps only its
 token. The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
 what the server issues (`POST /api/matches`: seed, deck, multiplier) and
-is paid only through `POST /api/matches/<id>/claim`. The Vite dev server
+is paid only through `POST /api/matches/<id>/claim`, which carries the run
+record and its map chunks: the server replays the run against what it
+issued (the WASM verifier in a worker thread, `web/server/verifier.ts`) and
+pays from its replay, or refuses it; either way the record and the verdict
+are kept (`runs`, chunks once each in `map_chunks`). The Vite dev server
 keeps the profile in the browser (IndexedDB), as before.
 
 ```sh

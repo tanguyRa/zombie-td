@@ -14,6 +14,7 @@ import config from "../../../config.default.json";
 import {
   DEFAULT_TABLES,
   LocalProfileService,
+  ProfileError,
   STARTER_DECK_ID,
   TIERS,
   deckErrorMessage,
@@ -34,7 +35,7 @@ import {
 import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
-import { MatchTracker, type ClaimNotice, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
+import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
 import "./profile.css";
 
 const DECK_KEY = "ztd.activeDeck";
@@ -199,6 +200,8 @@ export interface ProfileUiDeps {
   toast: (msg: string) => void;
   snapshot: () => MatchSnapshot | null;
   record: () => Promise<string>;
+  /** The map chunks of the match on screen's record (`MatchTracker`'s `mapChunks`). */
+  mapChunks: (record: Promise<string>) => Promise<unknown[]>;
   /** The result panel is showing the match won (the payout goes into it). */
   resultShowsMatchWon: () => boolean;
   /** Open the replay viewer on a stored run record (the history's Replay). */
@@ -236,7 +239,10 @@ export class ProfileUi {
       profile: () => this.profile,
       snapshot: d.snapshot,
       record: d.record,
+      mapChunks: d.mapChunks,
       maxRadiusM: DEFAULT_TABLES.maxDefendedRadiusM,
+      onClaimStart: (ctx, reason) => this.onClaimStart(ctx, reason),
+      onClaimFailed: (ctx, reason, e) => this.onClaimFailed(ctx, reason, e),
       onClaim: (n) => this.onClaim(n),
       onDaily: () => void this.refreshBar(),
       onError: (m) => d.toast(m),
@@ -454,9 +460,35 @@ export class ProfileUi {
     this.rPayout.hidden = true;
   }
 
+  /** Where a claim's payout goes: the match-won panel, or the payout panel. */
+  private payoutBox(ctx: MatchContext, reason: ClaimReason): { box: HTMLElement; intoResult: boolean } {
+    const intoResult = reason === "cleared" && this.d.resultShowsMatchWon() && this.tracker.current === ctx;
+    return { box: intoResult ? this.rPayout : this.payout, intoResult };
+  }
+
+  /** The server replays the run before it pays: say so until it answers. */
+  private onClaimStart(ctx: MatchContext, reason: ClaimReason) {
+    if (!this.profile || !("issueMatch" in this.profile)) return;
+    const { box } = this.payoutBox(ctx, reason);
+    box.replaceChildren(el("h3", { text: reason === "cleared" ? "Match cleared: resupply" : "Match abandoned: resupply" }), el("p", { class: "po-verifying", text: "Verifying the run on the server…" }));
+    box.hidden = false;
+  }
+
+  /** A refused run says so where its payout would have been; any other
+   *  failure clears the panel (the error is a toast). */
+  private onClaimFailed(ctx: MatchContext, reason: ClaimReason, e: unknown) {
+    const { box, intoResult } = this.payoutBox(ctx, reason);
+    if (!(e instanceof ProfileError && e.code === "run_refused")) {
+      box.hidden = true;
+      return;
+    }
+    box.replaceChildren(el("h3", { text: "Run not verified" }), el("p", { class: "po-refused", text: errMessage(e) }));
+    if (!intoResult) box.append(el("div", { class: "row" }, button("Close", { id: "payout-close" }, () => (box.hidden = true))));
+    box.hidden = false;
+  }
+
   private onClaim(n: ClaimNotice) {
-    const intoResult = n.reason === "cleared" && this.d.resultShowsMatchWon() && this.tracker.current === n.ctx;
-    const box = intoResult ? this.rPayout : this.payout;
+    const { box, intoResult } = this.payoutBox(n.ctx, n.reason);
     this.renderPayout(box, n, !intoResult);
     box.hidden = false;
     // In a match the panel goes away by itself (on the map screen it stays until closed).

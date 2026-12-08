@@ -84,7 +84,9 @@ export interface ProfileService {
   /// from the place search's admin fields (`placeFromGeocoder`), never from
   /// `road`, `house_number`, `postcode`, `display_name` or free text;
   /// `summary.cityId` is `osm:relation:<digits>` or it is ignored.
-  claimMatch(summary: MatchSummary, runRecord: unknown): Promise<MatchClaim>;
+  /// `mapChunks`: the record's map chunks (a streamed match), for the
+  /// server's replay; the local profile doesn't replay and ignores them.
+  claimMatch(summary: MatchSummary, runRecord: unknown, mapChunks?: unknown[]): Promise<MatchClaim>;
   /// First blood / wave victory, capped per local day. Same input contract
   /// as `claimMatch` for `event.city` and `event.district`.
   recordDailyEvent(event: DailyEvent): Promise<DailyResult>;

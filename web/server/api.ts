@@ -9,10 +9,16 @@
 //                                { error, code } for a ProfileError (400)
 //   POST /api/matches         body { deck: instance ids, tier } -> 201 IssuedMatch
 //                             (the server's seed), or 400 { code: "illegal_deck", problems }
-//   POST /api/matches/<id>/claim  body { summary, runRecord } -> MatchClaim;
-//                             404 unless <id> was issued to this account
+//   POST /api/matches/<id>/claim  body { summary, runRecord, chunks } ->
+//                             MatchClaim & { summary }: paid from the replay
+//                             of the record (claimRun); 404 unless <id> was
+//                             issued to this account, 400 { code: "run_refused",
+//                             verdict } when the replay refuses the run, 503
+//                             { code: "busy" } when the verifier's queue is full
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import marais from "../../levels/paris-marais.json";
+import suburb from "../../levels/suburb.json";
 import { populationMultiplier } from "../src/profile/data";
 import { randomSeed } from "../src/profile/pcg32";
 import { RPC_METHODS } from "../src/profile/remote";
@@ -20,7 +26,14 @@ import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
 import type { MatchSummary, Tier } from "../src/profile/types";
-import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend } from "./db";
+import { buildShell, shellRingRadii } from "../src/stream";
+import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
+import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend, storeChunks, storedRun, storeRun } from "./db";
+import { Verifier, type Verdict, type VerifyJob } from "./verifier";
+
+/// The built-in levels, by the name their records' shells carry: a run on
+/// one replays on the server's own copy.
+const LEVELS: Record<string, string> = Object.fromEntries([marais, suburb].map((l) => [l.name, JSON.stringify(l)]));
 
 export interface ApiOptions {
   db: DatabaseSync;
@@ -33,6 +46,8 @@ export interface ApiOptions {
   /// production e2e test sets it through ZT_MATCH_SEED to play a scripted
   /// scenario; a real deployment never sets it.
   matchSeed?: () => bigint;
+  /// The run verifier (a new one by default: one worker, a small queue).
+  verifier?: Verifier;
 }
 
 export function json(res: http.ServerResponse, status: number, body: unknown) {
@@ -48,6 +63,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 /// Answer an /api/ request other than /api/health; false when no route matches.
 export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<boolean> {
+  o.verifier ??= new Verifier();
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
   if (req.method !== "POST") return false;
@@ -76,15 +92,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     if (method === null) {
       const body = (args ?? {}) as Record<string, unknown>;
       if (claimId === undefined) await issue(o, res, await open(account), account, body);
-      else if (!issuedTo(o.db, claimId, account)) json(res, 404, { error: `no match ${claimId} issued to this account`, code: "unknown_match" });
-      else {
-        // The profile's match record (written in the paying commit) is the
-        // claim: a second claim pays nothing, as claimMatch is idempotent
-        // per match id.
-        const service = await open(account);
-        const summary = { ...(body.summary as MatchSummary), matchId: claimId, runRecordId: claimId };
-        json(res, 200, await service.claimMatch(summary, body.runRecord ?? null));
-      }
+      else await claimRun(o, res, () => open(account), account, claimId, body);
       return true;
     }
     if (!Array.isArray(args)) {
@@ -115,5 +123,60 @@ async function issue(o: ApiOptions, res: http.ServerResponse, service: LocalProf
   if (problems.length) return json(res, 400, { error: `the deck is not legal: ${JSON.stringify(problems)}`, code: "illegal_deck", problems });
   const cardOf = new Map((await service.listCards()).map((c) => [c.instanceId, c.cardId]));
   const m = { seed: (o.matchSeed ?? randomSeed)().toString(), deck: deck.map((id) => cardOf.get(id)!), populationMultiplier: populationMultiplier(await service.difficulty(tier)) };
-  json(res, 201, issueMatch(o.db, account, m, (o.now ?? Date.now)()));
+  json(res, 201, issueMatch(o.db, account, m, tier, (o.now ?? Date.now)()));
+}
+
+/// What the claim route reads of a run record (the verifier checks the rest).
+type Rec = { map?: { source?: string; snapshot_hash?: string; shell?: { name?: string; center_lat?: number; center_lon?: number } } };
+
+/// Claim match `id`: its run is replayed against what was issued (once:
+/// the first verdict is kept with the record), then paid from the replay's
+/// summary, never the client's. The client's summary only names the place
+/// (city, district, city id) and the MVP card, a card of the issued deck.
+async function claimRun(o: ApiOptions, res: http.ServerResponse, open: () => Promise<LocalProfileService>, account: string, id: string, body: Record<string, unknown>) {
+  const issued = issuedTo(o.db, id, account);
+  if (!issued) return json(res, 404, { error: `no match ${id} issued to this account`, code: "unknown_match" });
+  let run = storedRun(o.db, id);
+  if (!run) {
+    const rec = body.runRecord as Rec | null | undefined;
+    const shell = rec?.map?.shell;
+    const record = JSON.stringify(rec ?? null);
+    const expected = JSON.stringify({ seed: issued.seed, deck: issued.deck, population_multiplier: issued.populationMultiplier });
+    const streamed = rec?.map?.source !== "level";
+    const chunks = streamed && Array.isArray(body.chunks) ? body.chunks.map((c) => JSON.stringify(c)) : [];
+    const chunkHashes = storeChunks(o.db, chunks);
+    let job: VerifyJob | null = null;
+    if (!streamed) {
+      const level = LEVELS[shell?.name ?? ""];
+      if (level) job = { record, level, expected };
+    } else {
+      // The shell is the server's, for the record's centre; the chunks are
+      // the client's (DECISIONS.md, "Verified claims").
+      let shellJson = "{}";
+      try {
+        shellJson = JSON.stringify(buildShell(shell?.center_lat as number, shell?.center_lon as number));
+      } catch {}
+      job = { record, shell: shellJson, chunks: `[${chunks.join(",")}]`, expected };
+    }
+    let verdict: Verdict = { ok: false, error: { error: "unknown_level", message: `no built-in level ${JSON.stringify(shell?.name)}` } };
+    if (job) {
+      const pending = o.verifier!.verify(job);
+      if (!pending) return json(res, 503, { error: "The server is busy verifying other runs: try again in a few minutes.", code: "busy" });
+      verdict = await pending;
+    }
+    if (verdict.ok && !verdict.summary.setup_checked) verdict = { ok: false, error: { error: "unchecked", message: "the setup was not checked against the issued match" } };
+    storeRun(o.db, id, { record, mapHash: String(rec?.map?.snapshot_hash ?? ""), chunks: chunkHashes }, verdict, (o.now ?? Date.now)());
+    run = storedRun(o.db, id)!; // the first run, when two claims raced
+  }
+  const v = run.verdict;
+  if (!v.ok) return json(res, 400, { error: `The server could not verify this run, so it pays nothing (${v.error.message}).`, code: "run_refused", verdict: v.error });
+  // The summary from the replay, by the browser's own rules (buildSummary).
+  const rec = run.record as Rec;
+  const shell = rec.map!.shell!;
+  const client = (body.summary ?? {}) as Partial<MatchSummary>;
+  const center = { lat: shell.center_lat!, lon: shell.center_lon! };
+  const ctx = { matchId: id, tier: issued.tier, place: { center, city: client.city, district: client.district, cityId: client.cityId } } as MatchContext;
+  const snap = { status: v.summary, results: v.summary.waves, towers: [], structures: [], rings: shellRingRadii(shell as never) } as unknown as MatchSnapshot;
+  const summary: MatchSummary = { ...buildSummary(ctx, snap, Infinity), mvpCard: issued.deck.includes(client.mvpCard as string) ? client.mvpCard! : null };
+  json(res, 200, { ...(await (await open()).claimMatch(summary, rec)), summary });
 }

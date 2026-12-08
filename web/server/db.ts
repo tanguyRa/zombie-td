@@ -5,7 +5,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { IssuedMatch } from "../src/profile/remote";
 import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/store";
-import type { CoverageCell, MatchRecord, ProfileState } from "../src/profile/types";
+import type { CoverageCell, MatchRecord, ProfileState, Tier } from "../src/profile/types";
+import type { ReplaySummary, Verdict } from "./verifier";
 
 /// Schema migrations: entry i takes the database from version i to i + 1
 /// (`PRAGMA user_version`). Only ever append.
@@ -39,7 +40,23 @@ export const MIGRATIONS: string[] = [
      seed        TEXT NOT NULL,
      deck        TEXT NOT NULL,
      multiplier  REAL NOT NULL,
+     tier        TEXT NOT NULL,
      issued_at   INTEGER NOT NULL
+   );`,
+  // Claimed runs, kept with their verdict so they can be replayed later,
+  // and the streamed map chunks they were replayed on, once per content.
+  `CREATE TABLE runs (
+     match_id    TEXT PRIMARY KEY REFERENCES issued_matches(id),
+     record      TEXT NOT NULL,
+     map_hash    TEXT NOT NULL,
+     chunks      TEXT NOT NULL,
+     verdict     TEXT NOT NULL,
+     summary     TEXT,
+     verified_at INTEGER NOT NULL
+   );
+   CREATE TABLE map_chunks (
+     hash        TEXT PRIMARY KEY,
+     chunk       TEXT NOT NULL
    );`,
 ];
 
@@ -94,16 +111,61 @@ export function accountOf(db: DatabaseSync, token: string): string | null {
   return row?.id ?? null;
 }
 
-/// Store a match issued to `account`, under a new id.
-export function issueMatch(db: DatabaseSync, account: string, m: Omit<IssuedMatch, "matchId">, now: number): IssuedMatch {
+/// Store a match issued to `account` on `tier`, under a new id.
+export function issueMatch(db: DatabaseSync, account: string, m: Omit<IssuedMatch, "matchId">, tier: Tier, now: number): IssuedMatch {
   const matchId = randomUUID();
-  db.prepare("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, issued_at) VALUES (?, ?, ?, ?, ?, ?)").run(matchId, account, m.seed, JSON.stringify(m.deck), m.populationMultiplier, now);
+  db.prepare("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    matchId,
+    account,
+    m.seed,
+    JSON.stringify(m.deck),
+    m.populationMultiplier,
+    tier,
+    now,
+  );
   return { matchId, ...m };
 }
 
-/// Whether match `id` was issued to `account`.
-export function issuedTo(db: DatabaseSync, id: string, account: string): boolean {
-  return db.prepare("SELECT 1 FROM issued_matches WHERE id = ? AND account_id = ?").get(id, account) !== undefined;
+/// Match `id` as it was issued to `account`, or null.
+export function issuedTo(db: DatabaseSync, id: string, account: string): (Omit<IssuedMatch, "matchId"> & { tier: Tier }) | null {
+  const r = db.prepare("SELECT seed, deck, multiplier, tier FROM issued_matches WHERE id = ? AND account_id = ?").get(id, account) as
+    | { seed: string; deck: string; multiplier: number; tier: Tier }
+    | undefined;
+  return r ? { seed: r.seed, deck: JSON.parse(r.deck) as string[], populationMultiplier: r.multiplier, tier: r.tier } : null;
+}
+
+/// Match `id`'s stored run: its record and the verdict (the replay's
+/// summary, or the refusal); undefined before its first claim.
+export function storedRun(db: DatabaseSync, id: string): { record: unknown; verdict: Verdict } | undefined {
+  const r = db.prepare("SELECT record, verdict, summary FROM runs WHERE match_id = ?").get(id) as { record: string; verdict: string; summary: string | null } | undefined;
+  if (!r) return undefined;
+  const verdict: Verdict = r.verdict === "ok" ? { ok: true, summary: JSON.parse(r.summary!) as ReplaySummary } : { ok: false, error: JSON.parse(r.verdict) };
+  return { record: JSON.parse(r.record), verdict };
+}
+
+/// Keep match `id`'s run (record JSON, its map hash, the content hashes of
+/// the chunks it was replayed on) with its verdict. The first one stays:
+/// a run is judged once.
+export function storeRun(db: DatabaseSync, id: string, run: { record: string; mapHash: string; chunks: string[] }, v: Verdict, now: number) {
+  db.prepare("INSERT INTO runs (match_id, record, map_hash, chunks, verdict, summary, verified_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (match_id) DO NOTHING").run(
+    id,
+    run.record,
+    run.mapHash,
+    JSON.stringify(run.chunks),
+    v.ok ? "ok" : JSON.stringify(v.error),
+    v.ok ? JSON.stringify(v.summary) : null,
+    now,
+  );
+}
+
+/// Store map chunks (JSON texts) once per content: returns their SHA-256s, in order.
+export function storeChunks(db: DatabaseSync, chunks: string[]): string[] {
+  const put = db.prepare("INSERT INTO map_chunks (hash, chunk) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING");
+  return chunks.map((c) => {
+    const hash = createHash("sha256").update(c).digest("hex");
+    put.run(hash, c);
+    return hash;
+  });
 }
 
 /// One account's profile (store.ts `ProfileBackend`). Every call is

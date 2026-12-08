@@ -63,6 +63,10 @@ export type ProfileErrorCode =
   | "hometown_claimed"
   | "unknown_deck"
   | "illegal_deck"
+  /// The server's replay of the run refused it: nothing is paid.
+  | "run_refused"
+  /// The server's verifier has too many runs waiting.
+  | "busy"
   | "storage";
 
 export interface Commit {

@@ -136,9 +136,14 @@ export class MapSession {
 
   /** The map bundle JSON for this run record (its blocks, the shell). */
   bundle(recordJson: string): string {
+    return JSON.stringify({ ...this.shell, chunks: this.recordChunks(recordJson) });
+  }
+
+  /** This run record's chunks (its blocks, in block id order), as the map bundle and the server's replay take them. */
+  recordChunks(recordJson: string): BuildingChunk[] {
     const rec = JSON.parse(recordJson) as { map: { source: string; blocks: number[] } };
     if (rec.map.source !== "chunks") throw new Error("not a streamed match");
-    return JSON.stringify(mapBundle(this.shell, this.loader.chunks(), rec.map.blocks));
+    return mapBundle(this.shell, this.loader.chunks(), rec.map.blocks).chunks;
   }
 
   /** For the test hook and the HUD. */

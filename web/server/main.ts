@@ -13,6 +13,7 @@ import http from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { isMainThread } from "node:worker_threads";
 import { handleApi, json, type ApiOptions } from "./api";
 import { startBackups } from "./backup";
 import { openDb } from "./db";
@@ -93,7 +94,8 @@ export function createServer(dist: string, api: ApiOptions): http.Server {
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Not in the run verifier's worker, which runs this same bundle (verifier.ts).
+if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   const dist = process.env.DIST_DIR ?? fileURLToPath(new URL("../dist", import.meta.url));
   const port = Number(process.env.PORT ?? 8080);
   const db = openDb(process.env.DB_PATH ?? fileURLToPath(new URL("../zombie-td.sqlite", import.meta.url)));

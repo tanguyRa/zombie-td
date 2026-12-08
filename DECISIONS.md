@@ -1112,9 +1112,8 @@ Every choice the spec left open, and every simplification, in one place.
   seed (`randomSeed`), and stores the seed, the deck's card ids and the
   f32 multiplier in `issued_matches`. It answers the id, seed, deck and
   multiplier, and the browser plays exactly those: the seed input shows
-  the issued seed, and what was typed in it is ignored. The tier is not
-  stored: the claim still trusts the client's summary until the replay
-  (#50).
+  the issued seed, and what was typed in it is ignored. The tier is
+  stored too: the claim pays on the issued tier, not the client's.
 - **One claim route pays:** `claimMatch` is off the RPC list (404 there);
   `POST /api/matches/<id>/claim` pays only a match issued to this account,
   with the summary's match id replaced by the issued one. `issued_matches`
@@ -1128,6 +1127,48 @@ Every choice the spec left open, and every simplification, in one place.
   `playwright.prod.config.ts` runs the image with `ZT_MATCH_SEED=12`, so
   `prod.spec.ts` keeps its scenario scripted for seed 12 instead of a
   seed-independent one. A real deployment never sets it.
+- **Verified claims:** the claim body is the client's summary, the run
+  record and the record's map chunks (`[]` for a built-in level). The
+  server replays the record with the issued seed, deck and multiplier as
+  the `ExpectedRun` (and refuses a summary whose `setup_checked` is
+  false): a built-in level on the server's own copy (by the shell's name,
+  bundled into the server), a streamed match on the shell the server
+  builds for the record's centre (`buildShell`) and the client's chunks.
+  It pays from the replay: waves won, furthest wave, civilians saved per
+  wave and retries come from the `ReplaySummary` through the browser's own
+  `buildSummary`, the tier from the issue, the centre from the verified
+  shell, the defended radius from the shell's ring radii. Only the city,
+  district and city id are the client's, and the MVP card if it is a card
+  of the issued deck (null otherwise: the replay keeps no per-card kills).
+  The answer carries that summary, which the payout panel shows.
+- **A run is judged once:** its first claim stores the record, its map
+  hash, the content hashes of its chunks and the verdict (`ok` with the
+  replay's summary, or the verifier's error JSON) in `runs`; a later claim
+  reads that verdict instead of replaying, so a refused run stays refused
+  even with a genuine record, and two claims at once keep the first
+  verdict. Chunks are stored once per content (SHA-256 of their JSON) in
+  `map_chunks`, shared across accounts, so a stored run can be replayed
+  later from its record and its chunk hashes. A refusal answers 400
+  `run_refused` with the verdict; the UI shows "Verifying the run on the
+  server…" in the payout panel while the claim is out, then the payout or
+  "Run not verified" with the reason.
+- **The verifier runs in one worker thread** (`web/server/verifier.ts`,
+  the web WASM build loaded with `initSync`, no second `--target nodejs`
+  build), so a replay never blocks the server's other requests. The worker
+  runs the module it is defined in: the bundled `server-dist/main.js` in
+  production (whose start-up is skipped off the main thread), the `.ts`
+  file under the unit tests (Node strips its types, so it uses no
+  parameter properties and imports only Node built-ins and the WASM glue).
+  The WASM is read from `src/wasm/pkg/` next to `server-dist/`, which the
+  image copies. Replays run one at a time, at most 16 claims waiting (more
+  answer 503 `busy`, nothing stored), each under 5 minutes (a 1.3 km match
+  replays in minutes): past it the worker is ended, the run refused as
+  `timeout`, and the next replay gets a new worker.
+- **Known gap (v1): the chunks come from the client**, so a modified
+  client could replay a run on a made-up map (it must also make the map
+  hash match). The fix is the server's own map cache from Overpass,
+  checking submitted chunks against it (SERVER_PLAN, GAMEPLAY "Map cache
+  shared per city grid block"). Built-in levels are not affected.
 
 ## Map screen and live levels
 
@@ -1950,7 +1991,8 @@ yet: that comes after T5).
   - **Map:** the level file, or for streamed runs the shell and the chunks
     from the server's own map source (never the client's, see "Map
     snapshot" above), the shell for the record's centre as the server
-    computes it.
+    computes it (v1 takes the client's chunks: "Known gap
+    (v1)" under "Production server").
   - **Rewards:** paid from the `ReplaySummary`, never from the record's
     own `end`.
   `ExpectedRun` fields left `None` are not checked (`replay` passes no
