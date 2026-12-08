@@ -2,6 +2,8 @@
 #profile-bar { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
 #profile-bar .p-row { display: flex; gap: 8px; flex-wrap: wrap; }
 #profile-bar .p-row label { flex: 1; min-width: 0; }
+#account .p-row { display: flex; gap: 8px; }
+#account input { flex: 1; min-width: 0; font-family: monospace; }
 #profile-bar select { flex: 1; min-width: 0; }
 .p-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 .p-buttons button { padding: 4px 8px; font-size: 12px; }

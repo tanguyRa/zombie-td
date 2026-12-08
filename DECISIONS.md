@@ -1100,6 +1100,12 @@ Every choice the spec left open, and every simplification, in one place.
   it under the page. Ignored by the main config, like `prod.spec.ts`.
 - **No request size limit yet**: rate and size limits are the operations
   step of the server plan.
+- **The recovery code is the token itself**, shown in an Account section
+  at the foot of the Progress screen (only for the server's profile) with
+  a Copy button. Using another code checks it first (format, then
+  `info` under it: no new route), then asks for confirmation, then stores
+  it and reopens the profile in place. A wrong or malformed code changes
+  nothing; it only travels in the `Authorization` header, never a URL.
 
 ## Map screen and live levels
 

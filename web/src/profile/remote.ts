@@ -62,9 +62,23 @@ async function newAccount(): Promise<string> {
   return token;
 }
 
+/// Why a recovery code (an account's token, from another browser) can't be
+/// used, or null when it opens an account. The stored token is not touched.
+export async function recoveryCodeProblem(code: string): Promise<string | null> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return "That is not a recovery code: it is 43 letters, digits, - and _.";
+  try {
+    await post("/api/rpc/info", code, []);
+  } catch (e) {
+    if (e instanceof Unauthorized) return "No account has this recovery code.";
+    throw e;
+  }
+  return null;
+}
+
 /// The server's profile for this browser's account (created on the first
-/// visit, or again when the server no longer knows the stored token).
-export async function remoteProfile(): Promise<ProfileService & { readonly persistent: boolean }> {
+/// visit, or again when the server no longer knows the stored token), with
+/// its recovery code: the token, to carry the account to another browser.
+export async function remoteProfile(): Promise<ProfileService & { readonly persistent: boolean; readonly recoveryCode: string }> {
   let token = localStorage.getItem(TOKEN_KEY) ?? (await newAccount());
   const call = (method: string, args: unknown[]) => post(`/api/rpc/${method}`, token, args);
   try {
@@ -80,5 +94,6 @@ export async function remoteProfile(): Promise<ProfileService & { readonly persi
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },
     persistent: true,
+    recoveryCode: token,
   };
 }

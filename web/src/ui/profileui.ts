@@ -30,7 +30,7 @@ import {
   type ProfileService,
   type Tier,
 } from "../profile";
-import { remoteProfile } from "../profile/remote";
+import { recoveryCodeProblem, remoteProfile, TOKEN_KEY } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { MatchTracker, type ClaimNotice, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
@@ -204,7 +204,7 @@ export interface ProfileUiDeps {
 }
 
 export class ProfileUi {
-  profile: (ProfileService & { readonly persistent: boolean }) | null = null;
+  profile: (ProfileService & { readonly persistent: boolean; readonly recoveryCode?: string }) | null = null;
   error: string | null = null;
   readonly tracker: MatchTracker;
   readonly ready: Promise<void>;
@@ -840,6 +840,48 @@ export class ProfileUi {
       cityList,
       el("h3", { text: "Achievements" }),
       achList,
+      this.profile?.recoveryCode ? this.accountView(this.profile.recoveryCode) : null,
+    );
+  }
+
+  // The account on the server: its recovery code to copy, and a field to
+  // switch this browser to another account's code.
+  private accountView(code: string): HTMLElement {
+    const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": "Recovery code" });
+    const status = el("p", { id: "pa-status", class: "hint" });
+    const copy = button("Copy", { id: "pa-copy", class: "small" }, () => {
+      shown.select();
+      // No clipboard API outside a secure context: the code stays selected.
+      Promise.resolve(code).then((c) => navigator.clipboard.writeText(c)).then(
+        () => (status.textContent = "Recovery code copied."),
+        () => (status.textContent = "Copy it by hand: it is selected."),
+      );
+    });
+    const other = el("input", { id: "pa-other", type: "text", autocomplete: "off", "aria-label": "Another account's recovery code" });
+    const use = button("Use this account", { id: "pa-use", class: "small" }, () => {
+      void this.track(
+        (async () => {
+          const next = other.value.trim();
+          if (next === code) return void (status.textContent = "That is already this browser's account.");
+          const problem = await recoveryCodeProblem(next).catch((e) => `The account could not be checked: ${errMessage(e)}`);
+          if (problem) return void (status.textContent = problem);
+          if (!confirm("Switch this browser to the other account? The current account is lost unless you have kept its recovery code.")) return;
+          localStorage.setItem(TOKEN_KEY, next);
+          this.draft = null;
+          await this.open();
+          if (this.screen) await this.render();
+        })(),
+      );
+    });
+    return el(
+      "section",
+      { id: "account" },
+      el("h3", { text: "Account" }),
+      el("p", { class: "hint", text: "Your recovery code moves this account to another browser or device. Keep it private: anyone with it can play as you." }),
+      el("div", { class: "p-row" }, shown, copy),
+      el("p", { class: "hint", text: "Use another account: paste its recovery code." }),
+      el("div", { class: "p-row" }, other, use),
+      status,
     );
   }
 
