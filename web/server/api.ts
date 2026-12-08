@@ -29,6 +29,10 @@ export interface ApiOptions {
   now?: () => number;
   /// The crate RNG seed of a new account's profile (tests; random by default).
   seed?: () => bigint;
+  /// The seed of an issued match (random by default). Tests only: the
+  /// production e2e test sets it through ZT_MATCH_SEED to play a scripted
+  /// scenario; a real deployment never sets it.
+  matchSeed?: () => bigint;
 }
 
 export function json(res: http.ServerResponse, status: number, body: unknown) {
@@ -75,9 +79,10 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
       else if (!issuedTo(o.db, claimId, account)) json(res, 404, { error: `no match ${claimId} issued to this account`, code: "unknown_match" });
       else {
         // The payout and the issued match's claimed mark are one transaction
-        // (a commit carrying the match record is the paying one); a second
+        // (the commit carrying this match's record is the paying one; a
+        // migration's commit carries every old match, and isn't); a second
         // claim pays nothing, as claimMatch is idempotent per match id.
-        const service = await open(account, undefined, (c) => c.matches?.length && markClaimed(o.db, claimId, clock.now()));
+        const service = await open(account, undefined, (c) => c.matches?.some((m) => m.summary.matchId === claimId) && markClaimed(o.db, claimId, clock.now()));
         const summary = { ...(body.summary as MatchSummary), matchId: claimId, runRecordId: claimId };
         json(res, 200, await service.claimMatch(summary, body.runRecord ?? null));
       }
@@ -110,6 +115,6 @@ async function issue(o: ApiOptions, res: http.ServerResponse, service: LocalProf
   const problems = await service.checkDeck(deck);
   if (problems.length) return json(res, 400, { error: `the deck is not legal: ${JSON.stringify(problems)}`, code: "illegal_deck", problems });
   const cardOf = new Map((await service.listCards()).map((c) => [c.instanceId, c.cardId]));
-  const m = { seed: randomSeed().toString(), deck: deck.map((id) => cardOf.get(id)!), populationMultiplier: populationMultiplier(await service.difficulty(tier)) };
+  const m = { seed: (o.matchSeed ?? randomSeed)().toString(), deck: deck.map((id) => cardOf.get(id)!), populationMultiplier: populationMultiplier(await service.difficulty(tier)) };
   json(res, 201, issueMatch(o.db, account, m, (o.now ?? Date.now)()));
 }

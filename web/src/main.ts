@@ -2164,7 +2164,9 @@ function requestNewMatch() {
   }
   const s = status;
   const progress = !!s && (s.wave > 1 || s.retries > 0 || s.restarts > 0 || structures.length > 0 || s.phase !== "prep");
-  if ((progress || shownResult !== null) && !confirm(`Start a new match with seed ${seed}? The current match will be lost.`)) return;
+  // On the server the match's seed is the one it issues, not the typed one.
+  const issued = !!profileUi.profile && "issueMatch" in profileUi.profile;
+  if ((progress || shownResult !== null) && !confirm(`Start a new match${issued ? "" : ` with seed ${seed}`}? The current match will be lost.`)) return;
   void newMatch();
 }
 
