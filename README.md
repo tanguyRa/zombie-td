@@ -238,6 +238,25 @@ search and Overpass blocks load under the headers (real network).
    `/data` for later) to the project's folder as `compose.yml`.
 3. There: `docker compose pull && docker compose up -d`.
 
+**Backups.** The server backs its database up every night (soon after
+midnight UTC, and at start-up on a day without one) with SQLite's online
+backup, to `zombie-td-<YYYY-MM-DD>.sqlite` in the `zombie-td-backups`
+volume (`/backups`), and keeps the last 14 days (`web/server/backup.ts`).
+Copying them off the VPS is left to the owner. To restore one, in the
+project's folder on the VPS:
+
+```sh
+docker compose run --rm --no-deps zombie-td ls /backups     # pick a day
+docker compose stop zombie-td
+docker compose run --rm --no-deps zombie-td sh -c \
+  'rm -f /data/zombie-td.sqlite-wal /data/zombie-td.sqlite-shm && cp /backups/zombie-td-2026-12-07.sqlite /data/zombie-td.sqlite'
+docker compose start zombie-td
+```
+
+The old database's `-wal` and `-shm` files must go with it: SQLite would
+otherwise replay the old WAL onto the backup. `backup.test.ts` follows
+these steps against the server.
+
 Opening the app with `?test=1` (for example http://localhost:5173/?test=1)
 installs the test hook `window.__zt` (version 2: match state snapshots, the
 run record, action helpers that send exactly what the UI sends, and

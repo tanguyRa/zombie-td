@@ -1044,6 +1044,14 @@ Every choice the spec left open, and every simplification, in one place.
   requests, so `credentialless` was not needed.
 - **`deploy/compose.yml` has a fixed project name** (`zombie-td`), so the
   data volume keeps its name whatever folder it is in on the VPS.
+- **Backups are a timer in the server** (`web/server/backup.ts`, on when
+  `BACKUP_DIR` is set, as in the image), not a cron container: it backs
+  up through the server's own connection with `node:sqlite`'s online
+  backup, so writes go on during it, and the stack needs no second
+  service or host cron. Every hour it takes the UTC day's backup if that
+  file is missing (written as `.part`, then renamed), so a restart never
+  skips or doubles a night; days before the last 14 are removed by the
+  date in the name.
 
 ## Profile on the server
 

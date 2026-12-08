@@ -5,13 +5,15 @@
 // src/profile, so it is bundled (`npm run build:server`, to
 // server-dist/main.js) and run from web/: `node server-dist/main.js`.
 // PORT (default 8080), DIST_DIR (default ../dist) and DB_PATH (default
-// ../zombie-td.sqlite) configure it.
+// ../zombie-td.sqlite) configure it; with BACKUP_DIR it backs the database
+// up there every night (backup.ts).
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { handleApi, json, type ApiOptions } from "./api";
+import { startBackups } from "./backup";
 import { openDb } from "./db";
 
 const TYPES: Record<string, string> = {
@@ -94,6 +96,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dist = process.env.DIST_DIR ?? fileURLToPath(new URL("../dist", import.meta.url));
   const port = Number(process.env.PORT ?? 8080);
   const db = openDb(process.env.DB_PATH ?? fileURLToPath(new URL("../zombie-td.sqlite", import.meta.url)));
+  if (process.env.BACKUP_DIR) startBackups(db, process.env.BACKUP_DIR);
   createServer(dist, { db }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
   // PID 1 in a container: exit on `docker stop` instead of waiting for SIGKILL.
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));

@@ -1,8 +1,10 @@
 # Zombie TD on the BigGer VPS, behind its Traefik (`make deploy` pushes the
 # image; README.md, "Production image"). Copy this file to the project's
 # folder on the VPS, then `docker compose pull && docker compose up -d`.
-# Fixed project name: the volume is zombie-td_zombie-td-data wherever the
-# file lives.
+# Fixed project name: the volumes are zombie-td_zombie-td-data and
+# zombie-td_zombie-td-backups wherever the file lives. The server backs the
+# database up every night into the backups volume, keeping 14 days
+# (README.md, "Backups").
 name: zombie-td
 
 services:
@@ -11,6 +13,7 @@ services:
     restart: unless-stopped
     volumes:
       - zombie-td-data:/data
+      - zombie-td-backups:/backups
     networks: [traefik-public]
     labels:
       - "traefik.enable=true"
@@ -21,6 +24,7 @@ services:
 
 volumes:
   zombie-td-data:
+  zombie-td-backups:
 
 networks:
   traefik-public:
