@@ -1117,13 +1117,11 @@ Every choice the spec left open, and every simplification, in one place.
   (#50).
 - **One claim route pays:** `claimMatch` is off the RPC list (404 there);
   `POST /api/matches/<id>/claim` pays only a match issued to this account,
-  with the summary's match id replaced by the issued one. The issued
-  match's `claimed_at` is set by a hook of `SqliteProfileBackend` inside
-  the paying commit's transaction (the commit that carries this match's
-  record; a schema migration's commit carries every old match and doesn't
-  mark it), so the payout and the mark land together or not at all. A
-  second claim is answered as `claimMatch` answers one (paid nothing),
-  not refused. With the server's profile, "New match" asks "Start a new
+  with the summary's match id replaced by the issued one. `issued_matches`
+  has no "claimed" column: the profile's match record, written in the
+  paying commit, is the claim (a check for "not claimed yet" reads the
+  `matches` row of that account and id). A second claim is answered as
+  `claimMatch` answers one (paid nothing), not refused. With the server's profile, "New match" asks "Start a new
   match?" without the typed seed, which the server ignores.
 - **A fixed seed for the production e2e test:** the server issues every
   match on `ZT_MATCH_SEED` when it is set (`ApiOptions.matchSeed`);

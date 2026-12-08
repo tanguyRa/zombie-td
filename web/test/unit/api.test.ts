@@ -169,8 +169,8 @@ describe("issued matches", () => {
     expect(m.deck).toEqual(await a.rpc("deckCardIds", starter.id));
     expect(m.populationMultiplier).toBe(Math.fround(0.3));
     expect((await a.issue(starter.instanceIds)).seed).not.toBe(m.seed);
-    const row = db.prepare("SELECT seed, deck, multiplier, issued_at, claimed_at FROM issued_matches WHERE id = ?").get(m.matchId);
-    expect(row).toEqual({ seed: m.seed, deck: JSON.stringify(m.deck), multiplier: m.populationMultiplier, issued_at: T0, claimed_at: null });
+    const row = db.prepare("SELECT seed, deck, multiplier, issued_at FROM issued_matches WHERE id = ?").get(m.matchId);
+    expect(row).toEqual({ seed: m.seed, deck: JSON.stringify(m.deck), multiplier: m.populationMultiplier, issued_at: T0 });
   });
 
   it("an issued match is paid once, under its issued id", async () => {
@@ -183,7 +183,6 @@ describe("issued matches", () => {
     expect(first.tickets.length).toBeGreaterThan(0);
     expect(first.tickets.every((t: { matchId: string }) => t.matchId === matchId)).toBe(true);
     expect((await a.rpc("listMatches")).map((m: { summary: { matchId: string } }) => m.summary.matchId)).toEqual([matchId]);
-    expect(db.prepare("SELECT claimed_at FROM issued_matches WHERE id = ?").get(matchId)).toEqual({ claimed_at: T0 });
     const tickets = (await a.rpc("listTickets")).length;
     const again = await a.claim(matchId);
     expect(again).toMatchObject({ status: 200, paid: false, tickets: [] });

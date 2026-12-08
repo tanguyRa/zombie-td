@@ -162,11 +162,10 @@ test("a match is played with the seed, deck and multiplier the server issued, an
     await page.getByRole("button", { name: "Paris — Le Marais" }).click();
     await expect.poll(() => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
     const matchId = (await hook(page, (h) => h.profile.match))!.matchId;
-    const issued = new DatabaseSync(db, { readOnly: true }).prepare("SELECT seed, deck, multiplier, claimed_at FROM issued_matches WHERE id = ?").get(matchId) as
-      | { seed: string; deck: string; multiplier: number; claimed_at: number | null }
+    const issued = new DatabaseSync(db, { readOnly: true }).prepare("SELECT seed, deck, multiplier FROM issued_matches WHERE id = ?").get(matchId) as
+      | { seed: string; deck: string; multiplier: number }
       | undefined;
     expect(issued).toBeDefined();
-    expect(issued!.claimed_at).toBeNull();
     await expect(page.locator("#seed")).toHaveValue(issued!.seed);
 
     expect(await hook(page, (h) => h.startWave())).toBeNull();
@@ -175,8 +174,6 @@ test("a match is played with the seed, deck and multiplier the server issued, an
     // The record writes the f32 multiplier at its shortest ("0.3"); the server keeps it widened to a double.
     expect({ ...record.setup, population_multiplier: Math.fround(record.setup.population_multiplier) }).toEqual({ seed: issued!.seed, deck: JSON.parse(issued!.deck), population_multiplier: issued!.multiplier });
     expect(await hookWith(page, (h, id) => h.profile.claimAgain(id), matchId)).toMatchObject({ paid: false });
-    const claimed = new DatabaseSync(db, { readOnly: true }).prepare("SELECT claimed_at FROM issued_matches WHERE id = ?").get(matchId) as { claimed_at: number | null };
-    expect(claimed.claimed_at).not.toBeNull();
   } finally {
     await stopServer(server);
   }

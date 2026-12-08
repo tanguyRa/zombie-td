@@ -18,9 +18,9 @@ import { randomSeed } from "../src/profile/pcg32";
 import { RPC_METHODS } from "../src/profile/remote";
 import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
-import { ProfileError, type Commit } from "../src/profile/store";
+import { ProfileError } from "../src/profile/store";
 import type { MatchSummary, Tier } from "../src/profile/types";
-import { accountOf, createAccount, issueMatch, issuedTo, markClaimed, SqliteProfileBackend } from "./db";
+import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend } from "./db";
 
 export interface ApiOptions {
   db: DatabaseSync;
@@ -49,7 +49,7 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 /// Answer an /api/ request other than /api/health; false when no route matches.
 export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<boolean> {
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
-  const open = (account: string, seed?: bigint, onCommit?: (c: Commit) => void) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account, onCommit), clock, seed });
+  const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
   if (req.method !== "POST") return false;
   if (path === "/api/accounts") {
     const { id, token } = createAccount(o.db);
@@ -78,11 +78,10 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
       if (claimId === undefined) await issue(o, res, await open(account), account, body);
       else if (!issuedTo(o.db, claimId, account)) json(res, 404, { error: `no match ${claimId} issued to this account`, code: "unknown_match" });
       else {
-        // The payout and the issued match's claimed mark are one transaction
-        // (the commit carrying this match's record is the paying one; a
-        // migration's commit carries every old match, and isn't); a second
-        // claim pays nothing, as claimMatch is idempotent per match id.
-        const service = await open(account, undefined, (c) => c.matches?.some((m) => m.summary.matchId === claimId) && markClaimed(o.db, claimId, clock.now()));
+        // The profile's match record (written in the paying commit) is the
+        // claim: a second claim pays nothing, as claimMatch is idempotent
+        // per match id.
+        const service = await open(account);
         const summary = { ...(body.summary as MatchSummary), matchId: claimId, runRecordId: claimId };
         json(res, 200, await service.claimMatch(summary, body.runRecord ?? null));
       }
