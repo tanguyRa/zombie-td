@@ -1010,6 +1010,15 @@ Every choice the spec left open, and every simplification, in one place.
 - **Search:** Nominatim, one request per submit (its usage policy forbids
   search-as-you-type). Clicking the map drops a pin and asks Nominatim's
   reverse endpoint for a street name.
+- **Nominatim usage policy** (`web/src/nominatim.ts`): one client for the
+  search and the dropped pin's reverse lookup. A search goes out 400 ms after
+  the last submit (repeated Enter sends one request), every request at least
+  1 s after the previous one (searches and reverse lookups share the slot), a
+  newer request of the same kind aborts the one in flight and its answer is
+  never shown, and each sends the page's origin as referrer
+  (`strict-origin-when-cross-origin`; a browser can't set the user agent).
+  The search still fires on submit only, not as the player types: the
+  policy forbids client-side autocomplete even when debounced.
 - **Play area preview:** the dashed circle on the map is the play area,
   the 1.3 km wave-8 disc (T6b; it was levelgen's 600 m query radius).
 - **Live level generation** (`web/src/levelgen.ts`, retired by T6b:

@@ -5,12 +5,12 @@
 // The same map stays on screen during the game, under the deck.gl layers.
 import maplibregl, { GeoJSONSource, LngLatLike } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { nominatimClient } from "./nominatim";
 import { placeFromGeocoder } from "./profile/place";
 import { PLAY_RADIUS_M } from "./stream";
 import { adminOf, type PlaceAdmin } from "./ui/profilematch";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-const NOMINATIM = "https://nominatim.openstreetmap.org";
 const LAST_KEY = "ztd.lastPlace";
 
 export interface Place {
@@ -75,7 +75,7 @@ export function createExplore(opts: ExploreOptions) {
   const last = loadLast();
   const start = last ?? opts.presets[0];
   let pick: Place | null = last ? { ...last } : null;
-  let reverseSeq = 0;
+  const geo = nominatimClient();
   let active = true;
 
   const map = new maplibregl.Map({
@@ -151,12 +151,9 @@ export function createExplore(opts: ExploreOptions) {
   // so the answer names no street; its admin fields give the city and
   // district (placeFromGeocoder), its display name the label.
   async function reverse(lat: number, lon: number) {
-    const seq = ++reverseSeq;
     try {
-      const r = await fetch(`${NOMINATIM}/reverse?format=jsonv2&zoom=14&addressdetails=1&lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`);
-      if (!r.ok) return;
-      const j = (await r.json()) as { display_name?: string; address?: Record<string, string> };
-      if (seq === reverseSeq && pick && pick.lat === lat) {
+      const j = (await geo.reverse(lat, lon)) as { display_name?: string; address?: Record<string, string> } | null;
+      if (j && pick && pick.lat === lat) {
         pick.admin = placeFromGeocoder(j.address ?? {});
         if (j.display_name) pick.name = shortName(j.display_name);
         render();
@@ -166,7 +163,9 @@ export function createExplore(opts: ExploreOptions) {
     }
   }
 
-  // Search: one request per submit (Nominatim's usage policy forbids autocomplete).
+  // Search: one request per submit (Nominatim's usage policy forbids
+  // autocomplete), after a pause, a second after the last request; a newer
+  // search supersedes one in flight (src/nominatim.ts).
   const form = $<HTMLFormElement>("search");
   const input = $<HTMLInputElement>("search-q");
   const list = $<HTMLUListElement>("results");
@@ -177,10 +176,8 @@ export function createExplore(opts: ExploreOptions) {
     list.innerHTML = "<li class='muted'>Searching…</li>";
     list.hidden = false;
     try {
-      // addressdetails=1: the admin fields for the profile (city, district).
-      const r = await fetch(`${NOMINATIM}/search?format=jsonv2&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`);
-      if (!r.ok) throw new Error(`search failed (${r.status})`);
-      const items = (await r.json()) as { lat: string; lon: string; display_name: string; address?: Record<string, string>; osm_type?: string; osm_id?: number; addresstype?: string }[];
+      const items = (await geo.search(q)) as { lat: string; lon: string; display_name: string; address?: Record<string, string>; osm_type?: string; osm_id?: number; addresstype?: string }[] | null;
+      if (!items) return; // a newer search took over
       list.innerHTML = "";
       if (!items.length) {
         list.innerHTML = "<li class='muted'>No results</li>";
