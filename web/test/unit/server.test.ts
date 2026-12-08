@@ -25,7 +25,7 @@ beforeAll(async () => {
   writeFileSync(join(dist, "assets", "main-abc123.js"), "console.log(1);");
   writeFileSync(join(dist, "assets", "sim_wasm_bg-abc123.wasm"), new Uint8Array([0, 97, 115, 109]));
   writeFileSync(join(dist, "assets", "big-abc123.wasm"), new Uint8Array(16 * 1024 * 1024));
-  const server = createServer(dist, { db: openDb(":memory:") });
+  const server = createServer(dist, { db: openDb(":memory:"), log: () => {} });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   close = () => server.close();
@@ -162,7 +162,7 @@ describe("production server", () => {
   it("survives a file that cannot be read", async () => {
     // A site without index.html (the server started before a build): the
     // page request fails, the server keeps answering.
-    const server = createServer(mkdtempSync(join(tmpdir(), "zt-empty-")), { db: openDb(":memory:") });
+    const server = createServer(mkdtempSync(join(tmpdir(), "zt-empty-")), { db: openDb(":memory:"), log: () => {} });
     await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
     const empty = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {

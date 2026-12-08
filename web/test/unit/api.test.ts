@@ -1,10 +1,11 @@
 // The server's profile API (web/server/api.ts on db.ts): anonymous accounts
 // with a bearer token, the RPC route onto each account's profile, accounts
 // kept apart, the crate RNG and the daily caps on the server's side, matches
-// issued by the server and paid once through their claim route, and the
-// database migrations.
+// issued by the server and paid once through their claim route, the rate
+// and size limits and the request log, and the database migrations.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +26,7 @@ const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((c) => c()));
 
 async function start(opts: Partial<ApiOptions> = {}) {
-  const server = createServer(mkdtempSync(join(tmpdir(), "zt-api-")), { db: openDb(":memory:"), ...opts });
+  const server = createServer(mkdtempSync(join(tmpdir(), "zt-api-")), { db: openDb(":memory:"), log: () => {}, ...opts });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   closers.push(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -373,6 +374,111 @@ describe("verified claims", () => {
     expect((await a.rpc("coverageInBox", box)).length).toBeGreaterThan(0);
     expect(await b.rpc("coverageInBox", box)).toEqual([]);
   }, 600_000);
+});
+
+describe("operations", () => {
+  const HOUR = 3_600_000;
+  const fromIp = (base: string, ip: string) => fetch(`${base}/api/accounts`, { method: "POST", headers: { "X-Forwarded-For": `10.9.9.9, ${ip}` }, body: "null" });
+
+  it("account creation past its limit per client IP (as Traefik forwards it) answers 429 with a retry delay", async () => {
+    let now = T0;
+    const { base } = await start({ now: () => now, limits: { accountsPerIp: 2 } });
+    expect((await fromIp(base, "1.2.3.4")).status).toBe(201);
+    expect((await fromIp(base, "1.2.3.4")).status).toBe(201);
+    const over = await fromIp(base, "1.2.3.4");
+    expect(over.status).toBe(429);
+    const retry = Number(over.headers.get("Retry-After"));
+    expect(retry).toBeGreaterThan(0);
+    expect(retry).toBeLessThanOrEqual(3600);
+    expect(await over.json()).toMatchObject({ code: "rate_limited", retryAfter: retry });
+    expect((await fromIp(base, "5.6.7.8")).status).toBe(201);
+    now += retry * 1000;
+    expect((await fromIp(base, "1.2.3.4")).status).toBe(201);
+  });
+
+  it("claims and match issues past their limits answer 429 for that token only", async () => {
+    let now = T0;
+    const { account } = await start({ now: () => now, limits: { issuesPerAccount: 3, claimsPerAccount: 2 } });
+    const a = await account();
+    const b = await account();
+    const [m1, m2, m3] = [await a.issue(), await a.issue(), await a.issue()];
+    expect(await a.issue()).toMatchObject({ status: 429, code: "rate_limited" });
+    expect((await b.issue()).status).toBe(201);
+    expect(await a.claim(m1.matchId, maraisRun(m1))).toMatchObject({ status: 200, paid: true });
+    expect((await a.claim(m2.matchId, maraisRun(m2))).status).toBe(200);
+    const over = await a.claim(m3.matchId, maraisRun(m3));
+    expect(over).toMatchObject({ status: 429, code: "rate_limited" });
+    expect(over.retryAfter).toBeGreaterThan(0);
+    const mb = await b.issue();
+    expect(await b.claim(mb.matchId, maraisRun(mb))).toMatchObject({ status: 200, paid: true });
+    expect((await a.rpc("info")).profileId).toBeTruthy(); // the other routes still answer
+    now += HOUR;
+    expect(await a.claim(m3.matchId, maraisRun(m3))).toMatchObject({ status: 200, paid: true });
+  });
+
+  /// Send `head` of a body and never the rest: the answer must come anyway.
+  function partial(base: string, path: string, headers: Record<string, string | number>, head: string): Promise<{ status: number; body: string }> {
+    return new Promise((ok, fail) => {
+      const req = http.request(`${base}${path}`, { method: "POST", headers }, (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => (ok({ status: res.statusCode!, body }), req.destroy()));
+      });
+      req.on("error", fail);
+      req.write(head);
+    });
+  }
+
+  it("an oversized body answers 413 before it is read in full; a claim may be larger than other requests", async () => {
+    const { base, account } = await start({ limits: { bodyBytes: 1000, claimBodyBytes: 5000 } });
+    const a = await account();
+    const auth = { Authorization: `Bearer ${a.token}`, "Content-Type": "application/json" };
+    // A declared gigabyte: refused from its Content-Length.
+    const declared = await partial(base, "/api/matches/x/claim", { ...auth, "Content-Length": 1e9 }, "{");
+    expect(declared.status).toBe(413);
+    expect(JSON.parse(declared.body)).toMatchObject({ code: "too_large" });
+    // A chunked body: refused once it passes the limit, while it is still coming.
+    expect((await partial(base, "/api/matches/x/claim", auth, `[${" ".repeat(6000)}`)).status).toBe(413);
+    expect((await partial(base, "/api/rpc/info", auth, `[${" ".repeat(1500)}`)).status).toBe(413);
+    expect((await partial(base, "/api/accounts", { "Content-Length": 2000 }, "")).status).toBe(413);
+    // Under the claim's limit but over the others': the claim is read.
+    const m = await a.issue();
+    const res = await fetch(`${base}/api/matches/${m.matchId}/claim`, { method: "POST", headers: auth, body: JSON.stringify({ pad: " ".repeat(3000) }) });
+    expect(res.status).toBe(400); // read, then refused for its missing record
+    expect((await a.rpc("info")).profileId).toBeTruthy();
+  });
+
+  it("writes one JSON line per request: time, route, status, duration, account id; never a token or a run record", async () => {
+    const lines: string[] = [];
+    const db = openDb(":memory:");
+    const { base, account } = await start({ db, log: (l) => lines.push(l), matchSeed: () => 12n });
+    const a = await account();
+    const m = await a.issue();
+    const run = maraisRun(m, true);
+    await a.claim(m.matchId, run);
+    await fetch(`${base}/api/health`);
+    await fetch(`${base}/api/rpc/info`, { method: "POST", headers: { Authorization: "Bearer wrong" }, body: "[]" });
+    await new Promise((ok) => setTimeout(ok, 50));
+    const entries = lines.map((l) => JSON.parse(l));
+    const id = (db.prepare("SELECT id FROM accounts").get() as { id: string }).id;
+    expect(entries.map((e) => [e.route, e.status, e.account])).toEqual([
+      ["POST /api/accounts", 201, id],
+      ["POST /api/rpc/listDecks", 200, id],
+      ["POST /api/matches", 201, id],
+      [`POST /api/matches/${m.matchId}/claim`, 200, id],
+      ["GET /api/health", 200, undefined],
+      ["POST /api/rpc/info", 401, undefined],
+    ]);
+    for (const e of entries) {
+      expect(Object.keys(e).sort()).toEqual(["time", "route", "status", "durationMs", ...(e.account ? ["account"] : [])].sort());
+      expect(new Date(e.time).toISOString()).toBe(e.time);
+      expect(e.durationMs).toBeGreaterThanOrEqual(0);
+    }
+    const all = lines.join("\n");
+    expect(all).not.toContain(a.token);
+    expect(all).not.toContain(run.map.snapshot_hash);
+    expect(lines.every((l) => !l.includes("\n"))).toBe(true);
+  });
 });
 
 describe("migrations", () => {

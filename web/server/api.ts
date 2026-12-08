@@ -15,6 +15,12 @@
 //                             issued to this account, 400 { code: "run_refused",
 //                             verdict } when the replay refuses the run, 503
 //                             { code: "busy" } when the verifier's queue is full
+//
+// Every route: a body over its size limit answers 413 { code: "too_large" }
+// (from Content-Length, or as soon as a streamed body passes it), and past
+// a rate limit (account creation per client IP, issues and claims per
+// account) 429 { code: "rate_limited", retryAfter } with a Retry-After
+// header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import marais from "../../levels/paris-marais.json";
@@ -30,6 +36,22 @@ import { buildShell, shellRingRadii } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
 import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend, storeChunks, storedRun, storeRun } from "./db";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
+
+/// The server's limits (DECISIONS.md, "Rate and size limits").
+export const LIMITS = {
+  /// Accounts one client IP may create per window.
+  accountsPerIp: 20,
+  /// Matches one account may be issued per window.
+  issuesPerAccount: 60,
+  /// Claims one account may send per window.
+  claimsPerAccount: 60,
+  /// The rate limits' window: fixed, aligned on the clock.
+  windowMs: 3_600_000,
+  /// Largest body of any request but a claim.
+  bodyBytes: 64 * 1024,
+  /// Largest claim body: the run record and its map chunks.
+  claimBodyBytes: 16 * 1024 * 1024,
+};
 
 /// The built-in levels, by the name their records' shells carry: a run on
 /// one replays on the server's own copy.
@@ -48,6 +70,45 @@ export interface ApiOptions {
   matchSeed?: () => bigint;
   /// The run verifier (a new one by default: one worker, a small queue).
   verifier?: Verifier;
+  /// Overrides of LIMITS.
+  limits?: Partial<typeof LIMITS>;
+  /// Where the request log's JSON lines go (default console.log).
+  log?: (line: string) => void;
+}
+
+/// The account a request was made for, once known: the request log's.
+export const accountOfRequest = new WeakMap<http.IncomingMessage, string>();
+
+/// This window's request counts per key, per server (its options).
+const counts = new WeakMap<ApiOptions, { window: number; n: Map<string, number> }>();
+
+/// Count one request under `key`: past `max` this window, answer 429 and true.
+function limited(o: ApiOptions, res: http.ServerResponse, key: string, max: number): boolean {
+  const w = { ...LIMITS, ...o.limits }.windowMs;
+  const now = (o.now ?? Date.now)();
+  const window = Math.floor(now / w);
+  let c = counts.get(o);
+  if (c?.window !== window) counts.set(o, (c = { window, n: new Map() }));
+  const n = (c.n.get(key) ?? 0) + 1;
+  c.n.set(key, n);
+  if (n <= max) return false;
+  const wait = Math.ceil(((window + 1) * w - now) / 1000);
+  res.setHeader("Retry-After", wait);
+  json(res, 429, { error: `Too many requests: try again in ${Math.ceil(wait / 60)} min.`, code: "rate_limited", retryAfter: wait });
+  return true;
+}
+
+/// The client's IP: the last X-Forwarded-For entry, the one Traefik adds.
+function clientIp(req: http.IncomingMessage): string {
+  return (req.headers["x-forwarded-for"] as string | undefined)?.split(",").at(-1)?.trim() || (req.socket.remoteAddress ?? "");
+}
+
+class TooLarge extends Error {}
+
+function tooLarge(res: http.ServerResponse, max: number) {
+  // Close the connection rather than read the rest of the body.
+  res.setHeader("Connection", "close");
+  json(res, 413, { error: `The request is larger than ${max} bytes.`, code: "too_large" });
 }
 
 export function json(res: http.ServerResponse, status: number, body: unknown) {
@@ -55,9 +116,16 @@ export function json(res: http.ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body ?? null));
 }
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
+/// The body as JSON; TooLarge as soon as it passes `max` bytes, the rest unread.
+async function readJson(req: http.IncomingMessage, max: number): Promise<unknown> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  // Not destroyed on a throw: the socket must still carry the 413.
+  for await (const c of req.iterator({ destroyOnReturn: false })) {
+    size += (c as Buffer).length;
+    if (size > max) throw new TooLarge();
+    chunks.push(c as Buffer);
+  }
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
 }
 
@@ -67,14 +135,22 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
   if (req.method !== "POST") return false;
+  const limits = { ...LIMITS, ...o.limits };
+  const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
+  const maxBody = claimId === undefined ? limits.bodyBytes : limits.claimBodyBytes;
+  if (Number(req.headers["content-length"] ?? 0) > maxBody) {
+    tooLarge(res, maxBody);
+    return true;
+  }
   if (path === "/api/accounts") {
+    if (limited(o, res, `ip ${clientIp(req)}`, limits.accountsPerIp)) return true;
     const { id, token } = createAccount(o.db);
+    accountOfRequest.set(req, id);
     await open(id, o.seed?.()); // the new profile: the starter deck and the crate RNG's seed
     json(res, 201, { token });
     return true;
   }
   const method = path.startsWith("/api/rpc/") ? path.slice("/api/rpc/".length) : null;
-  const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
   if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined) return false;
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
   const account = token ? accountOf(o.db, token) : null;
@@ -82,10 +158,16 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     json(res, 401, { error: "unknown or missing token" });
     return true;
   }
+  accountOfRequest.set(req, account);
+  if (method === null && limited(o, res, `${claimId === undefined ? "issue" : "claim"} ${account}`, claimId === undefined ? limits.issuesPerAccount : limits.claimsPerAccount)) return true;
   let args: unknown;
   try {
-    args = await readJson(req);
-  } catch {
+    args = await readJson(req, maxBody);
+  } catch (e) {
+    if (e instanceof TooLarge) {
+      tooLarge(res, maxBody);
+      return true;
+    }
     args = null;
   }
   try {

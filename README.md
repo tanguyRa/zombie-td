@@ -213,8 +213,12 @@ is paid only through `POST /api/matches/<id>/claim`, which carries the run
 record and its map chunks: the server replays the run against what it
 issued (the WASM verifier in a worker thread, `web/server/verifier.ts`) and
 pays from its replay, or refuses it; either way the record and the verdict
-are kept (`runs`, chunks once each in `map_chunks`). The Vite dev server
-keeps the profile in the browser (IndexedDB), as before.
+are kept (`runs`, chunks once each in `map_chunks`). Account creation
+(per client IP), issued matches and claims (per account) are rate-limited
+(429 with `Retry-After`), request bodies are size-limited (413), and every
+request writes one JSON line to stdout (time, route, status, duration,
+account id); the limits are `LIMITS` in `web/server/api.ts`. The Vite dev
+server keeps the profile in the browser (IndexedDB), as before.
 
 ```sh
 make image                                   # build it, tagged zombie-td

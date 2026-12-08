@@ -71,7 +71,7 @@ describe("backups", () => {
     const dir = scratch();
     const path = join(dir, "zombie-td.sqlite");
     const serve = async (db: DatabaseSync) => {
-      const server = createServer(dir, { db });
+      const server = createServer(dir, { db, log: () => {} });
       await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const call = (path: string, token?: string) =>

@@ -7,14 +7,15 @@
 // PORT (default 8080), DIST_DIR (default ../dist) and DB_PATH (default
 // ../zombie-td.sqlite) configure it; with BACKUP_DIR it backs the database
 // up there every night (backup.ts). ZT_MATCH_SEED fixes every issued
-// match's seed, for the production e2e test only.
+// match's seed, for the production e2e test only. Every request writes one
+// JSON line to stdout (see createServer).
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { isMainThread } from "node:worker_threads";
-import { handleApi, json, type ApiOptions } from "./api";
+import { accountOfRequest, handleApi, json, type ApiOptions } from "./api";
 import { startBackups } from "./backup";
 import { openDb } from "./db";
 
@@ -53,6 +54,7 @@ export function createServer(dist: string, api: ApiOptions): http.Server {
   const root = resolve(dist);
   const index = join(root, "index.html");
   const assets = join(root, "assets") + sep;
+  const log = api.log ?? console.log;
   return http.createServer((req, res) => {
     // Every response: the page must be cross-origin isolated (SharedArrayBuffer).
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
@@ -60,6 +62,11 @@ export function createServer(dist: string, api: ApiOptions): http.Server {
     // Not `new URL`: it throws on a path like "//[x", which would take the
     // whole process down from one request.
     const path = (req.url ?? "/").split("?")[0];
+    // One JSON line per request, when it is answered: never a header, a
+    // query or a body (tokens, run records).
+    const time = new Date().toISOString();
+    const start = performance.now();
+    res.on("close", () => log(JSON.stringify({ time, route: `${req.method} ${path}`, status: res.statusCode, durationMs: Math.round(performance.now() - start), account: accountOfRequest.get(req) })));
     const read = req.method === "GET" || req.method === "HEAD";
     if (path === "/api/health" && read) return json(res, 200, { ok: true });
     if (path.startsWith("/api/")) {

@@ -1098,8 +1098,26 @@ Every choice the spec left open, and every simplification, in one place.
   (`playwright.server.config.ts`, `e2e/server.spec.ts`): it builds the site
   and the server once, then starts the server itself, as it must restart
   it under the page. Ignored by the main config, like `prod.spec.ts`.
-- **No request size limit yet**: rate and size limits are the operations
-  step of the server plan.
+- **Rate and size limits** (`LIMITS` in `web/server/api.ts`, overridden
+  through `ApiOptions.limits`, not environment variables): per hour, 20
+  accounts per client IP, 60 issued matches and 60 claims per account;
+  past one, 429 `rate_limited` with `Retry-After` (seconds) and
+  `retryAfter` in the body. The windows are fixed and aligned on the
+  clock, the counts in memory and cleared when the window turns, so they
+  need no sweep and a restart forgets them (a burst at a window's edge can
+  reach twice the limit). The client IP is the last `X-Forwarded-For`
+  entry, the one Traefik adds; a claim is counted per account, after the
+  token is checked, so one account's limit never touches another's. Bodies
+  are capped at 64 KiB, a claim's (record and chunks, about 250 KB for
+  the Marais) at 16 MiB: a larger `Content-Length` answers 413
+  `too_large` before any of it is read, a streamed body as soon as it
+  passes the cap, and the connection is closed instead of drained.
+- **The request log is one JSON line per request** on stdout (`time` at
+  arrival, `route` as method and path without the query, `status`,
+  `durationMs`, `account` once the token or the new account is known),
+  written by `createServer` when the response closes. Headers, queries
+  and bodies are never logged, so no token, recovery code or run record
+  reaches it.
 - **The recovery code is the token itself**, shown in an Account section
   at the foot of the Progress screen (only for the server's profile) with
   a Copy button. Using another code checks it first (format, then
