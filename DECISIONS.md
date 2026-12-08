@@ -1005,10 +1005,13 @@ Every choice the spec left open, and every simplification, in one place.
 
 ## Production server
 
-- **One Node file, built-ins only** (`web/server/main.ts`, `node:http`):
-  no framework and no `node_modules` in the image. Node 22.18+ runs the
-  TypeScript as it is (type stripping), so there is no server build step;
-  the web tests' tsconfig typechecks it.
+- **Node built-ins only, bundled** (`web/server/`, `node:http`,
+  `node:sqlite`): no framework and no `node_modules` in the image. The
+  server imports the profile code of `src/profile` as it is (extensionless
+  imports, JSON imports, parameter properties), which Node's type stripping
+  can't run, so `npm run build:server` bundles it with Vite's SSR build
+  (no new dependency) into one `server-dist/main.js`; the web tests'
+  tsconfig typechecks it.
 - **Cache lifetimes:** everything under `/assets/` (Vite's hashed files,
   the WASM and the levels included) is `public, max-age=31536000,
   immutable`; everything else (the HTML) is `no-cache`, so a deploy shows
@@ -1041,6 +1044,54 @@ Every choice the spec left open, and every simplification, in one place.
   requests, so `credentialless` was not needed.
 - **`deploy/compose.yml` has a fixed project name** (`zombie-td`), so the
   data volume keeps its name whatever folder it is in on the VPS.
+
+## Profile on the server
+
+- **The server runs the profile service as it is**: each request opens a
+  `LocalProfileService` on a `SqliteProfileBackend` for its account
+  (`web/server/db.ts`), so the rules (payouts, crates, caps, tiers,
+  coverage) are not rewritten. Opening per request costs one state read
+  and keeps nothing per account in memory; two requests of one account at
+  once are kept apart by the backend's revision check, as two tabs were.
+- **Stored as the profile already is**: per account, one state document
+  with its revision, match records and coverage cells, each as JSON. No
+  normalisation. `commit` is one `BEGIN IMMEDIATE` transaction that checks
+  and bumps the revision; `node:sqlite` is synchronous, so nothing
+  interleaves with it. The same backend tests run on memory, IndexedDB and
+  SQLite (`profile_backend.test.ts`).
+- **Migrations are an array of SQL strings in `db.ts`**, entry i taking
+  `PRAGMA user_version` from i to i + 1, each in its own transaction; a
+  database newer than the server is refused at start-up. In code rather
+  than in files, so the bundled server needs nothing beside it.
+- **Anonymous accounts:** `POST /api/accounts` returns a random 256-bit
+  token (base64url); only its SHA-256 is stored, so a leaked database
+  holds no usable token. The browser keeps the token in `localStorage`
+  (`ztd.token`). A stored token the server no longer knows (401) gets a new
+  account instead of a profile that never opens.
+- **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
+  array: the methods are a fixed list in `src/profile/remote.ts` (a
+  `Record` over `ProfileService`'s keys, so the compiler checks it is
+  complete), shared by the client and the server. `importProfile` is not in
+  it: it would let a client write its own profile, crate RNG state
+  included. A `ProfileError` answers 400 with its code and the client
+  throws it again, so the UI's messages don't change. JSON turns an
+  omitted argument into null, so the server reads null arguments as
+  undefined.
+- **The server's RNG and UTC day:** a new account's profile gets a random
+  crate seed on the server, and every request runs on a clock whose UTC
+  offset is 0, so crate rolls and daily caps follow the server. The deck
+  rules on the server are the TS mirror of `cards.json` (`mirrorValidateDeck`),
+  the same rules as the WASM validator the local profile uses.
+- **The built game uses the server's profile, the Vite dev server the
+  local one** (`import.meta.env.PROD` in `profileui.ts`): the Node server is
+  the only thing that serves the build, and the existing browser tests run
+  on Vite. A build served elsewhere would need the API.
+- **The server's browser test is its own config**
+  (`playwright.server.config.ts`, `e2e/server.spec.ts`): it builds the site
+  and the server once, then starts the server itself, as it must restart
+  it under the page. Ignored by the main config, like `prod.spec.ts`.
+- **No request size limit yet**: rate and size limits are the operations
+  step of the server plan.
 
 ## Map screen and live levels
 

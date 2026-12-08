@@ -13,6 +13,8 @@
 crates/sim-wasm/pkg*
 web/node_modules
 web/dist
+web/server-dist
+web/*.sqlite*
 web/src/wasm/pkg
 web/test-results
 web/playwright-report

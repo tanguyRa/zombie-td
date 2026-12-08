@@ -13,8 +13,9 @@ const PORT = Number(process.env.PW_PORT ?? 5199);
 
 export default defineConfig({
   testDir: "./e2e",
-  // prod.spec.ts runs against the production image (playwright.prod.config.ts).
-  testIgnore: "prod.spec.ts",
+  // prod.spec.ts runs against the production image (playwright.prod.config.ts),
+  // server.spec.ts against the Node server (playwright.server.config.ts).
+  testIgnore: ["prod.spec.ts", "server.spec.ts"],
   // Default per-test budget; the full-match test sets its own (it plays 8 waves).
   timeout: 180_000,
   expect: { timeout: 15_000 },

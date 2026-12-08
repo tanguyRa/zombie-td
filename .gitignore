@@ -1,6 +1,8 @@
 /target
 web/node_modules
 web/dist
+web/server-dist
+web/*.sqlite*
 web/src/wasm/pkg
 crates/sim-wasm/pkg
 .DS_Store

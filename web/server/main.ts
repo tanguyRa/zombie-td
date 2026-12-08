@@ -1,13 +1,18 @@
 // The production server: serves the built game (web/dist) with the
 // cross-origin isolation headers the simulation worker needs, and the JSON
-// API under /api/ (for now only /api/health). Node built-ins only; Node runs
-// this file as it is (type stripping): `node server/main.ts` from web/.
-// PORT (default 8080) and DIST_DIR (default ../dist) configure it.
+// API under /api/ (/api/health, and the profile API of api.ts on the SQLite
+// database of db.ts). Node built-ins only; it imports the profile code of
+// src/profile, so it is bundled (`npm run build:server`, to
+// server-dist/main.js) and run from web/: `node server-dist/main.js`.
+// PORT (default 8080), DIST_DIR (default ../dist) and DB_PATH (default
+// ../zombie-td.sqlite) configure it.
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { handleApi, json, type ApiOptions } from "./api";
+import { openDb } from "./db";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -27,11 +32,6 @@ const TYPES: Record<string, string> = {
 // (index.html) is revalidated on every load, so a deploy shows at once.
 const LONG_CACHE = "public, max-age=31536000, immutable";
 
-function json(res: http.ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
 function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, size: number, cache: string) {
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Content-Length": size, "Cache-Control": cache });
   if (req.method === "HEAD") res.end();
@@ -45,7 +45,7 @@ function fileSize(file: string): number | null {
   return s?.isFile() ? s.size : null;
 }
 
-export function createServer(dist: string): http.Server {
+export function createServer(dist: string, api: ApiOptions): http.Server {
   const root = resolve(dist);
   const index = join(root, "index.html");
   const assets = join(root, "assets") + sep;
@@ -58,7 +58,17 @@ export function createServer(dist: string): http.Server {
     const path = (req.url ?? "/").split("?")[0];
     const read = req.method === "GET" || req.method === "HEAD";
     if (path === "/api/health" && read) return json(res, 200, { ok: true });
-    if (path.startsWith("/api/")) return json(res, 404, { error: "not found" });
+    if (path.startsWith("/api/")) {
+      handleApi(api, req, res, path).then(
+        (handled) => handled || json(res, 404, { error: "not found" }),
+        (e) => {
+          console.error("api: request failed", e);
+          if (!res.headersSent) json(res, 500, { error: "internal error" });
+          else res.destroy();
+        },
+      );
+      return;
+    }
     if (!read) {
       res.writeHead(405, { Allow: "GET, HEAD" });
       return res.end();
@@ -83,7 +93,8 @@ export function createServer(dist: string): http.Server {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dist = process.env.DIST_DIR ?? fileURLToPath(new URL("../dist", import.meta.url));
   const port = Number(process.env.PORT ?? 8080);
-  createServer(dist).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
+  const db = openDb(process.env.DB_PATH ?? fileURLToPath(new URL("../zombie-td.sqlite", import.meta.url)));
+  createServer(dist, { db }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
   // PID 1 in a container: exit on `docker stop` instead of waiting for SIGKILL.
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
 }

@@ -197,17 +197,28 @@ tests too.
 
 The game online is one container (`Dockerfile.prod`): it builds the WASM
 and the site, then runs a small Node server (`web/server/main.ts`, Node
-built-ins only) on port 8080. The server sends the cross-origin isolation
-headers on every response, caches `/assets/` (hashed by Vite) for a year
-and revalidates the HTML, answers `GET /api/health` with `{"ok":true}`,
-an unknown `/api/...` path with a JSON 404, and any other unknown path
-with the game's page. Profiles stay in the browser.
+built-ins only, bundled with the profile code by `npm run build:server`) on
+port 8080. The server sends the cross-origin isolation headers on every
+response, caches `/assets/` (hashed by Vite) for a year and revalidates the
+HTML, answers `GET /api/health` with `{"ok":true}`, an unknown `/api/...`
+path with a JSON 404, and any other unknown path with the game's page.
+
+Profiles live on the server, in SQLite (`DB_PATH`, `/data/zombie-td.sqlite`
+in the image; migrations run at start-up), behind an anonymous account: the
+first visit creates it (`POST /api/accounts`) and the browser keeps only its
+token. The page calls the profile's methods through `POST /api/rpc/<method>`
+(`web/server/api.ts`, `web/src/profile/remote.ts`). The Vite dev server
+keeps the profile in the browser (IndexedDB), as before.
 
 ```sh
 make image                                   # build it, tagged zombie-td
 docker run --rm -p 8080:8080 zombie-td       # http://localhost:8080
-cd web && npm run build && node server/main.ts   # the same without Docker (Node 22.18+)
+cd web && npm run build && npm run build:server && node server-dist/main.js   # without Docker (Node 22.13+)
 ```
+
+Its profile's browser test runs that server without Docker, restarting it
+under the page: `cd web && PW_PORT=5288 npx playwright test -c
+playwright.server.config.ts`.
 
 Its browser test plays a whole match against the running container (not
 the Vite server) and checks the page is cross-origin isolated:

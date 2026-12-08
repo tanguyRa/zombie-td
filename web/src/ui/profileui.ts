@@ -30,6 +30,7 @@ import {
   type ProfileService,
   type Tier,
 } from "../profile";
+import { remoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { MatchTracker, type ClaimNotice, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
@@ -203,7 +204,7 @@ export interface ProfileUiDeps {
 }
 
 export class ProfileUi {
-  profile: LocalProfileService | null = null;
+  profile: (ProfileService & { readonly persistent: boolean }) | null = null;
   error: string | null = null;
   readonly tracker: MatchTracker;
   readonly ready: Promise<void>;
@@ -255,7 +256,12 @@ export class ProfileUi {
           console.warn("profile: the WASM deck validator did not load, using the TS mirror", e);
         }
       }
-      this.profile = memory ? await memoryProfile({ validateDeck }) : await LocalProfileService.open({ validateDeck });
+      // The built game is served by the Node server (web/server): the
+      // profile is the account's, on the server. The Vite dev server (and
+      // the browser tests on it) keep the local profile.
+      if (memory) this.profile = await memoryProfile({ validateDeck });
+      else if (import.meta.env.PROD) this.profile = await remoteProfile();
+      else this.profile = await LocalProfileService.open({ validateDeck });
       this.error = null;
       if (!this.profile.persistent) console.warn("profile: IndexedDB is not available, the profile is kept in memory only");
     } catch (e) {
