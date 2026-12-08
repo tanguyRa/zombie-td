@@ -1106,6 +1106,23 @@ Every choice the spec left open, and every simplification, in one place.
   `info` under it: no new route), then asks for confirmation, then stores
   it and reopens the profile in place. A wrong or malformed code changes
   nothing; it only travels in the `Authorization` header, never a URL.
+- **Issued matches:** `POST /api/matches` takes the deck as instance ids
+  and the tier; the server refuses an unowned card or an illegal deck (400,
+  `illegal_deck` with `checkDeck`'s problems) and a locked tier, picks the
+  seed (`randomSeed`), and stores the seed, the deck's card ids and the
+  f32 multiplier in `issued_matches`. It answers the id, seed, deck and
+  multiplier, and the browser plays exactly those: the seed input shows
+  the issued seed, and what was typed in it is ignored. The tier is not
+  stored: the claim still trusts the client's summary until the replay
+  (#50).
+- **One claim route pays:** `claimMatch` is off the RPC list (404 there);
+  `POST /api/matches/<id>/claim` pays only a match issued to this account,
+  with the summary's match id replaced by the issued one. The issued
+  match's `claimed_at` is set by a hook of `SqliteProfileBackend` inside
+  the paying commit's transaction (the commit that carries the match
+  record), so the payout and the mark land together or not at all. A
+  second claim is answered as `claimMatch` answers one (paid nothing),
+  not refused.
 
 ## Map screen and live levels
 

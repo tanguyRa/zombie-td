@@ -1,6 +1,7 @@
 // The server's profile API (web/server/api.ts on db.ts): anonymous accounts
 // with a bearer token, the RPC route onto each account's profile, accounts
-// kept apart, the crate RNG and the daily caps on the server's side, and the
+// kept apart, the crate RNG and the daily caps on the server's side, matches
+// issued by the server and paid once through their claim route, and the
 // database migrations.
 import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -36,7 +37,19 @@ async function start(opts: Partial<ApiOptions> = {}) {
       if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status, code: out.code });
       return out;
     };
-    return { token, rpc };
+    // Issue a match with the starter deck (or `deck`), then claim it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const issue = async (deck?: string[], tier = "recruit"): Promise<any> => {
+      const res = await post("/api/matches", { deck: deck ?? (await rpc("listDecks"))[0].instanceIds, tier }, token);
+      return { status: res.status, ...(await res.json()) };
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const claim = async (matchId: string, s = summary(), runRecord: unknown = null): Promise<any> => {
+      const res = await post(`/api/matches/${matchId}/claim`, { summary: s, runRecord }, token);
+      return { status: res.status, ...(await res.json()) };
+    };
+    const play = async (s = summary(), runRecord: unknown = null) => claim((await issue()).matchId, s, runRecord);
+    return { token, rpc, issue, claim, play };
   };
   return { base, post, account };
 }
@@ -80,8 +93,8 @@ describe("accounts", () => {
     const [starter] = await a.rpc("listDecks");
     const saved = await a.rpc("saveDeck", { name: "Mine", instanceIds: starter.instanceIds });
     expect(saved.ok).toBe(true);
-    const s = summary();
-    expect((await a.rpc("claimMatch", s, { log: [1] })).paid).toBe(true);
+    const { matchId } = await a.issue();
+    expect((await a.claim(matchId, summary(), { log: [1] })).paid).toBe(true);
     const box = { south: PARIS.lat - 0.1, west: PARIS.lon - 0.1, north: PARIS.lat + 0.1, east: PARIS.lon + 0.1 };
     expect((await a.rpc("coverageInBox", box)).length).toBeGreaterThan(0);
 
@@ -91,11 +104,9 @@ describe("accounts", () => {
     expect((await a.rpc("listCards")).some((c: { instanceId: string }) => bCards.has(c.instanceId))).toBe(false);
     await expect(b.rpc("checkDeck", starter.instanceIds)).resolves.not.toEqual([]); // not B's cards
     expect(await b.rpc("listMatches")).toEqual([]);
-    expect(await b.rpc("getMatch", s.matchId)).toBeNull();
+    expect(await b.rpc("getMatch", matchId)).toBeNull();
     expect(await b.rpc("listTickets")).toEqual([]);
     expect(await b.rpc("coverageInBox", box)).toEqual([]);
-    // B can claim the same match id for itself: A's claim isn't B's.
-    expect((await b.rpc("claimMatch", s, null)).paid).toBe(true);
   });
 
   it("answers a profile error as 400 with its code, refuses a body that isn't an argument list", async () => {
@@ -121,8 +132,8 @@ describe("rules on the server's side", () => {
     // The same profile kept locally with the server's seed and clock.
     const local = await memoryProfile({ seed: 7n, clock: new FakeClock(T0) });
     const s = summary();
-    await a.rpc("claimMatch", s, null);
-    await local.claimMatch(s, null);
+    const paid = await a.play(s);
+    await local.claimMatch({ ...s, matchId: paid.tickets[0].matchId }, null);
     // Extra arguments (a would-be seed) are ignored.
     const remote = await a.rpc("openCrate", undefined, { seed: "1", rng: { state: "0", inc: "1" } });
     const expected = JSON.parse(JSON.stringify(await local.openCrate()));
@@ -142,6 +153,98 @@ describe("rules on the server's side", () => {
     const next = await a.rpc("recordDailyEvent", fb("z"));
     expect(next.day).toBe("2026-11-23");
     expect(next.granted).toHaveLength(1);
+  });
+});
+
+describe("issued matches", () => {
+  it("the server picks the seed and stores what it issued", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db, now: () => T0 });
+    const a = await account();
+    const [starter] = await a.rpc("listDecks");
+    const m = await a.issue(starter.instanceIds);
+    expect(m.status).toBe(201);
+    expect(m.seed).toMatch(/^\d+$/);
+    expect(BigInt(m.seed)).toBeLessThan(2n ** 64n);
+    expect(m.deck).toEqual(await a.rpc("deckCardIds", starter.id));
+    expect(m.populationMultiplier).toBe(Math.fround(0.3));
+    expect((await a.issue(starter.instanceIds)).seed).not.toBe(m.seed);
+    const row = db.prepare("SELECT seed, deck, multiplier, issued_at, claimed_at FROM issued_matches WHERE id = ?").get(m.matchId);
+    expect(row).toEqual({ seed: m.seed, deck: JSON.stringify(m.deck), multiplier: m.populationMultiplier, issued_at: T0, claimed_at: null });
+  });
+
+  it("an issued match is paid once, under its issued id", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db, now: () => T0 });
+    const a = await account();
+    const { matchId } = await a.issue();
+    const first = await a.claim(matchId, summary({ matchId: "client-picked" }));
+    expect(first).toMatchObject({ status: 200, paid: true });
+    expect(first.tickets.length).toBeGreaterThan(0);
+    expect(first.tickets.every((t: { matchId: string }) => t.matchId === matchId)).toBe(true);
+    expect((await a.rpc("listMatches")).map((m: { summary: { matchId: string } }) => m.summary.matchId)).toEqual([matchId]);
+    expect(db.prepare("SELECT claimed_at FROM issued_matches WHERE id = ?").get(matchId)).toEqual({ claimed_at: T0 });
+    const tickets = (await a.rpc("listTickets")).length;
+    const again = await a.claim(matchId);
+    expect(again).toMatchObject({ status: 200, paid: false, tickets: [] });
+    expect((await a.rpc("listTickets")).length).toBe(tickets);
+  });
+
+  it("two claims of one match at once pay once", async () => {
+    const { account } = await start();
+    const a = await account();
+    const { matchId } = await a.issue();
+    const both = await Promise.all([a.claim(matchId), a.claim(matchId)]);
+    expect(both.map((c) => c.status)).toEqual([200, 200]);
+    expect(both.filter((c) => c.paid)).toHaveLength(1);
+  });
+
+  it("a claim for a match never issued, or issued to another account, is refused", async () => {
+    const { account } = await start();
+    const a = await account();
+    const b = await account();
+    expect(await a.claim("never-issued")).toMatchObject({ status: 404, code: "unknown_match" });
+    const { matchId } = await b.issue();
+    expect(await a.claim(matchId)).toMatchObject({ status: 404, code: "unknown_match" });
+    expect(await a.rpc("listTickets")).toEqual([]);
+    // B's own claim still pays: A's attempt didn't use it up.
+    expect(await b.claim(matchId)).toMatchObject({ status: 200, paid: true });
+  });
+
+  it("the RPC route refuses the payout method", async () => {
+    const { post, account } = await start();
+    const a = await account();
+    const { matchId } = await a.issue();
+    expect((await post("/api/rpc/claimMatch", [summary({ matchId }), null], a.token)).status).toBe(404);
+    expect(await a.rpc("listTickets")).toEqual([]);
+  });
+
+  it("an unowned card or an illegal deck is refused with the deck's problems; a locked tier too", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db });
+    const a = await account();
+    const b = await account();
+    const [starter] = await a.rpc("listDecks");
+    const [other] = await b.rpc("listDecks");
+    const unowned = await a.issue([...starter.instanceIds.slice(1), other.instanceIds[0]]);
+    expect(unowned).toMatchObject({ status: 400, code: "illegal_deck" });
+    expect(unowned.problems).toContainEqual({ error: "not_owned", instanceId: other.instanceIds[0] });
+    const short = await a.issue(starter.instanceIds.slice(1));
+    expect(short).toMatchObject({ status: 400, code: "illegal_deck" });
+    expect(short.problems).toEqual(await a.rpc("checkDeck", starter.instanceIds.slice(1)));
+    expect(short.problems.length).toBeGreaterThan(0);
+    expect(await a.issue(undefined, "elite")).toMatchObject({ status: 400, code: "tier_locked" });
+    expect(await a.issue(undefined, "nope")).toMatchObject({ status: 400, code: "tier_locked" });
+    expect((await a.issue(["x", 1] as never)).status).toBe(400);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM issued_matches").get()).toEqual({ n: 0 });
+  });
+
+  it("needs the account's token", async () => {
+    const { post, account } = await start();
+    const a = await account();
+    const { matchId } = await a.issue();
+    expect((await post("/api/matches", { deck: [], tier: "recruit" })).status).toBe(401);
+    expect((await post(`/api/matches/${matchId}/claim`, { summary: summary() })).status).toBe(401);
   });
 });
 

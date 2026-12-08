@@ -174,9 +174,9 @@ export class MatchTracker {
 
   constructor(private readonly d: TrackerDeps) {}
 
-  /** A new match was sent to the worker. */
-  start(ctx: Omit<MatchContext, "matchId" | "claimed" | "firstBloodSent" | "waveVictories" | "ready" | "live">): MatchContext {
-    this.current = { ...ctx, matchId: newMatchId(), claimed: false, firstBloodSent: false, waveVictories: new Set(), ready: false, live: false };
+  /** A new match was sent to the worker (`matchId`: the server's, when it issued the match). */
+  start(ctx: Omit<MatchContext, "matchId" | "claimed" | "firstBloodSent" | "waveVictories" | "ready" | "live"> & { matchId?: string }): MatchContext {
+    this.current = { ...ctx, matchId: ctx.matchId ?? newMatchId(), claimed: false, firstBloodSent: false, waveVictories: new Set(), ready: false, live: false };
     return this.current;
   }
 

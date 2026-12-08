@@ -19,6 +19,7 @@ import {
   deckErrorMessage,
   memoryProfile,
   placeLabel,
+  populationMultiplier,
   tierName,
   type CardInstance,
   type CrateOpening,
@@ -30,7 +31,7 @@ import {
   type ProfileService,
   type Tier,
 } from "../profile";
-import { recoveryCodeProblem, remoteProfile, TOKEN_KEY } from "../profile/remote";
+import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { MatchTracker, type ClaimNotice, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
@@ -67,9 +68,10 @@ const SCREENS: { id: ScreenName; label: string }[] = [
 
 const TIER_COLORS: Record<Tier, string> = { recruit: "#43a047", veteran: "#1e88e5", elite: "#8e24aa", nightmare: "#e53935" };
 
-/** The match setup from the profile: the active deck's card ids, the tier and its multiplier. */
+/** The match setup from the profile: the active deck's card ids, the tier
+ *  and its multiplier; on the server, the issued match's id and seed too. */
 export type MatchSetupResult =
-  | { ok: true; setup: { deck: string[]; population_multiplier: number }; tier: Tier; deckId: string; hometown: boolean }
+  | { ok: true; setup: { deck: string[]; population_multiplier: number }; tier: Tier; deckId: string; hometown: boolean; issued?: { matchId: string; seed: string } }
   | { ok: false; message: string };
 
 /** What the test hook (`window.__zt.profile`) exposes. */
@@ -204,7 +206,7 @@ export interface ProfileUiDeps {
 }
 
 export class ProfileUi {
-  profile: (ProfileService & { readonly persistent: boolean; readonly recoveryCode?: string }) | null = null;
+  profile: ((ProfileService & { readonly persistent: boolean; readonly recoveryCode?: undefined }) | RemoteProfile) | null = null;
   error: string | null = null;
   readonly tracker: MatchTracker;
   readonly ready: Promise<void>;
@@ -421,15 +423,23 @@ export class ProfileUi {
       const why = problems.length ? problems.map((x) => deckProblemText(x, names)).join("; ") : errMessage(e);
       return { ok: false, message: `The deck "${deckName}" is not legal: ${why}. Fix it in the deck builder.` };
     }
-    const k = Math.fround(BASE_MULTIPLIER * (await p.difficulty(tier)).population_multiplier);
+    const k = populationMultiplier(await p.difficulty(tier));
     if (!(k >= MULTIPLIER_RANGE[0] && k <= MULTIPLIER_RANGE[1])) return { ok: false, message: `The ${tierName(tier)} population multiplier ${k} is outside the accepted range.` };
-    return { ok: true, setup: { deck, population_multiplier: k }, tier, deckId, hometown: this.home.checked };
+    const hometown = this.home.checked;
+    if (!("issueMatch" in p)) return { ok: true, setup: { deck, population_multiplier: k }, tier, deckId, hometown };
+    // On the server: the match is played with what the server issued.
+    try {
+      const m = await p.issueMatch((await p.getDeck(deckId))!.instanceIds, tier);
+      return { ok: true, setup: { deck: m.deck, population_multiplier: m.populationMultiplier }, tier, deckId, hometown, issued: { matchId: m.matchId, seed: m.seed } };
+    } catch (e) {
+      return { ok: false, message: `The server did not start the match: ${errMessage(e)}` };
+    }
   }
 
   /** A match was sent to the worker with `setup`. */
   startMatch(s: Extract<MatchSetupResult, { ok: true }>, place: MatchPlace, seed: string, streamed: boolean): MatchContext {
     this.hidePayout();
-    return this.tracker.start({ place, tier: s.tier, deckId: s.deckId, deck: s.setup.deck, populationMultiplier: s.setup.population_multiplier, hometown: s.hometown, seed, streamed });
+    return this.tracker.start({ matchId: s.issued?.matchId, place, tier: s.tier, deckId: s.deckId, deck: s.setup.deck, populationMultiplier: s.setup.population_multiplier, hometown: s.hometown, seed, streamed });
   }
 
   /** The match result panel changed: the payout belongs to the match-won panel only. */

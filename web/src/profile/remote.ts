@@ -2,15 +2,39 @@
 // each method a POST to /api/rpc/<method> with its arguments as a JSON
 // array, under the account's bearer token. The token (the anonymous
 // account) is kept in localStorage; the first visit creates the account.
+// A match is issued by the server (`issueMatch`: its id, seed, deck and
+// multiplier), and `claimMatch` claims an issued match
+// (POST /api/matches/<id>/claim): the RPC route doesn't pay.
 import type { ProfileService } from "./service";
 import { ProfileError, type ProfileErrorCode } from "./store";
+import type { MatchClaim, Tier } from "./types";
+
+/// A match the server handed out: the match is played with exactly this.
+export interface IssuedMatch {
+  matchId: string;
+  /// u64 as a decimal string.
+  seed: string;
+  /// Card ids, in deck order.
+  deck: string[];
+  populationMultiplier: number;
+}
+
+/// The profile on the server, plus what only the server does.
+export type RemoteProfile = ProfileService & {
+  readonly persistent: boolean;
+  /// The account's token, to carry the account to another browser.
+  readonly recoveryCode: string;
+  /// Issue a match with this deck (instance ids) on this tier.
+  issueMatch(deck: string[], tier: Tier): Promise<IssuedMatch>;
+};
 
 export const TOKEN_KEY = "ztd.token";
 
-/// The methods the server answers: every `ProfileService` method but
+/// The methods the RPC route answers: every `ProfileService` method but
 /// `importProfile` (it would let a client write its own profile, crate RNG
-/// included). A Record, so the compiler checks the list is complete.
-const RPC: Record<Exclude<keyof ProfileService, "importProfile">, true> = {
+/// included) and `claimMatch` (only an issued match is paid, through its
+/// claim route). A Record, so the compiler checks the list is complete.
+const RPC: Record<Exclude<keyof ProfileService, "importProfile" | "claimMatch">, true> = {
   info: true,
   listCards: true,
   getCard: true,
@@ -20,7 +44,6 @@ const RPC: Record<Exclude<keyof ProfileService, "importProfile">, true> = {
   saveDeck: true,
   deleteDeck: true,
   deckCardIds: true,
-  claimMatch: true,
   recordDailyEvent: true,
   dailyStatus: true,
   listTickets: true,
@@ -78,7 +101,7 @@ export async function recoveryCodeProblem(code: string): Promise<string | null> 
 /// The server's profile for this browser's account (created on the first
 /// visit, or again when the server no longer knows the stored token), with
 /// its recovery code: the token, to carry the account to another browser.
-export async function remoteProfile(): Promise<ProfileService & { readonly persistent: boolean; readonly recoveryCode: string }> {
+export async function remoteProfile(): Promise<RemoteProfile> {
   let token = localStorage.getItem(TOKEN_KEY) ?? (await newAccount());
   const call = (method: string, args: unknown[]) => post(`/api/rpc/${method}`, token, args);
   try {
@@ -89,7 +112,9 @@ export async function remoteProfile(): Promise<ProfileService & { readonly persi
   }
   const service = Object.fromEntries([...RPC_METHODS].map((m) => [m, (...args: unknown[]) => call(m, args)]));
   return {
-    ...(service as unknown as Omit<ProfileService, "importProfile">),
+    ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
+    issueMatch: async (deck, tier) => (await post("/api/matches", token, { deck, tier })) as IssuedMatch,
+    claimMatch: async (summary, runRecord) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord })) as MatchClaim,
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

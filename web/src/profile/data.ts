@@ -118,6 +118,12 @@ export function difficultyOf(tables: ProfileTables, tier: Tier): DifficultyParam
   return tables.difficulty[tier];
 }
 
+/// The population multiplier a match on a tier is set up with: the config's
+/// `match.population_multiplier` × the tier's, as an f32 (the sim's type).
+export function populationMultiplier(d: DifficultyParams): number {
+  return Math.fround((config as unknown as { match: { population_multiplier: number } }).match.population_multiplier * d.population_multiplier);
+}
+
 /// The message sim-core's `Display for DeckError` prints, for the UI.
 export function deckErrorMessage(e: DeckError): string {
   switch (e.error) {

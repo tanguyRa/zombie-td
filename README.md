@@ -207,7 +207,9 @@ Profiles live on the server, in SQLite (`DB_PATH`, `/data/zombie-td.sqlite`
 in the image; migrations run at start-up), behind an anonymous account: the
 first visit creates it (`POST /api/accounts`) and the browser keeps only its
 token. The page calls the profile's methods through `POST /api/rpc/<method>`
-(`web/server/api.ts`, `web/src/profile/remote.ts`). The Vite dev server
+(`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
+what the server issues (`POST /api/matches`: seed, deck, multiplier) and
+is paid only through `POST /api/matches/<id>/claim`. The Vite dev server
 keeps the profile in the browser (IndexedDB), as before.
 
 ```sh

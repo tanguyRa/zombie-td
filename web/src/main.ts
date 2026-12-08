@@ -2168,12 +2168,13 @@ function requestNewMatch() {
   void newMatch();
 }
 
-/** A new match on the current level (the seed input's seed; the profile's
- *  active deck and difficulty tier). */
+/** A new match on the current level (the seed input's seed, or the
+ *  server's when it issues the match; the profile's active deck and
+ *  difficulty tier). */
 async function newMatch() {
   // Nothing to play on yet (a streamed map before its first blocks are in).
   if (!currentLevelJson && !session?.ready) return;
-  const seed = parseSeed(($("seed") as HTMLInputElement).value);
+  let seed = parseSeed(($("seed") as HTMLInputElement).value);
   if (seed === null) {
     toast("The seed must be a whole number from 0 to 18446744073709551615");
     return;
@@ -2216,6 +2217,10 @@ async function newMatch() {
   if (!setup.ok) {
     prepError(setup.message);
     return;
+  }
+  if (setup.issued) {
+    seed = matchSeed = setup.issued.seed;
+    ($("seed") as HTMLInputElement).value = seed;
   }
   // A streamed map: the chunks loaded so far, then each later one as it arrives.
   const map: MatchMap = s ? s.matchMap((chunk) => session === s && send({ type: "chunk", chunk })) : { level: currentLevelJson };

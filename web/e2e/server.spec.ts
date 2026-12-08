@@ -3,15 +3,17 @@
 // visit creates an anonymous account with the starter deck, and a deck
 // saved through the deck builder survives a page reload and a restart of
 // the server on the same database; the recovery code carries an account to
-// another browser.
+// another browser; a match is played with what the server issued (seed,
+// deck, multiplier) and its claim pays once.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, hook, isLocal, test } from "./offline";
-import { LOAD_WAIT_MS } from "./ui";
+import { expect, hook, hookWith, isLocal, test } from "./offline";
+import { LOAD_WAIT_MS, OPEN_LEVEL_MS } from "./ui";
 
 const WEB = fileURLToPath(new URL("..", import.meta.url));
 
@@ -147,6 +149,35 @@ test("the recovery code moves the account to another browser; a wrong code or a 
     expect(serverLog).not.toContain(code);
   } finally {
     await other.close();
+    await stopServer(server);
+  }
+});
+
+test("a match is played with the seed, deck and multiplier the server issued, and its claim pays once", async ({ page, baseURL }) => {
+  test.setTimeout(OPEN_LEVEL_MS + 60_000);
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  try {
+    await openApp(page);
+    await page.getByRole("button", { name: "Paris — Le Marais" }).click();
+    await expect.poll(() => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+    const matchId = (await hook(page, (h) => h.profile.match))!.matchId;
+    const issued = new DatabaseSync(db, { readOnly: true }).prepare("SELECT seed, deck, multiplier, claimed_at FROM issued_matches WHERE id = ?").get(matchId) as
+      | { seed: string; deck: string; multiplier: number; claimed_at: number | null }
+      | undefined;
+    expect(issued).toBeDefined();
+    expect(issued!.claimed_at).toBeNull();
+    await expect(page.locator("#seed")).toHaveValue(issued!.seed);
+
+    expect(await hook(page, (h) => h.startWave())).toBeNull();
+    expect(await hook(page, (h) => h.profile.fastForwardClear())).toMatchObject({ paid: true });
+    const record = (await hookWith(page, (h, id) => h.profile.getMatch(id), matchId))!.runRecord as { setup: { seed: string; deck: string[]; population_multiplier: number } };
+    // The record writes the f32 multiplier at its shortest ("0.3"); the server keeps it widened to a double.
+    expect({ ...record.setup, population_multiplier: Math.fround(record.setup.population_multiplier) }).toEqual({ seed: issued!.seed, deck: JSON.parse(issued!.deck), population_multiplier: issued!.multiplier });
+    expect(await hookWith(page, (h, id) => h.profile.claimAgain(id), matchId)).toMatchObject({ paid: false });
+    const claimed = new DatabaseSync(db, { readOnly: true }).prepare("SELECT claimed_at FROM issued_matches WHERE id = ?").get(matchId) as { claimed_at: number | null };
+    expect(claimed.claimed_at).not.toBeNull();
+  } finally {
     await stopServer(server);
   }
 });

@@ -3,6 +3,7 @@
 // document with its revision, match records, coverage cells), as JSON.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { IssuedMatch } from "../src/profile/remote";
 import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/store";
 import type { CoverageCell, MatchRecord, ProfileState } from "../src/profile/types";
 
@@ -30,6 +31,16 @@ export const MIGRATIONS: string[] = [
      cell        INTEGER NOT NULL,
      data        TEXT NOT NULL,
      PRIMARY KEY (account_id, cell)
+   );`,
+  // What the server handed out (POST /api/matches): a payout only follows one.
+  `CREATE TABLE issued_matches (
+     id          TEXT PRIMARY KEY,
+     account_id  TEXT NOT NULL REFERENCES accounts(id),
+     seed        TEXT NOT NULL,
+     deck        TEXT NOT NULL,
+     multiplier  REAL NOT NULL,
+     issued_at   INTEGER NOT NULL,
+     claimed_at  INTEGER
    );`,
 ];
 
@@ -84,6 +95,24 @@ export function accountOf(db: DatabaseSync, token: string): string | null {
   return row?.id ?? null;
 }
 
+/// Store a match issued to `account`, under a new id.
+export function issueMatch(db: DatabaseSync, account: string, m: Omit<IssuedMatch, "matchId">, now: number): IssuedMatch {
+  const matchId = randomUUID();
+  db.prepare("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, issued_at) VALUES (?, ?, ?, ?, ?, ?)").run(matchId, account, m.seed, JSON.stringify(m.deck), m.populationMultiplier, now);
+  return { matchId, ...m };
+}
+
+/// Whether match `id` was issued to `account`.
+export function issuedTo(db: DatabaseSync, id: string, account: string): boolean {
+  return db.prepare("SELECT 1 FROM issued_matches WHERE id = ? AND account_id = ?").get(id, account) !== undefined;
+}
+
+/// Mark an issued match claimed; throws if it already was (the caller's
+/// transaction then rolls back).
+export function markClaimed(db: DatabaseSync, id: string, now: number) {
+  if (Number(db.prepare("UPDATE issued_matches SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL").run(now, id).changes) !== 1) throw new Error(`match ${id} is already claimed`);
+}
+
 /// One account's profile (store.ts `ProfileBackend`). Every call is
 /// synchronous underneath, so a commit's revision check and its writes are
 /// one transaction that no other request can interleave with.
@@ -93,6 +122,8 @@ export class SqliteProfileBackend implements ProfileBackend {
   constructor(
     private readonly db: DatabaseSync,
     private readonly account: string,
+    /// Runs inside each commit's transaction, after its writes (a throw rolls it back).
+    private readonly onCommit?: (c: Commit) => void,
   ) {}
 
   private rows(sql: string, ...args: (string | number)[]): string[] {
@@ -139,6 +170,7 @@ export class SqliteProfileBackend implements ProfileBackend {
       for (const m of c.matches ?? []) putMatch.run(account, m.summary.matchId, JSON.stringify(m));
       const putCell = db.prepare("INSERT INTO coverage (account_id, cell, data) VALUES (?, ?, ?) ON CONFLICT (account_id, cell) DO UPDATE SET data = excluded.data");
       for (const cell of c.cells ?? []) putCell.run(account, cell.cell, JSON.stringify(cell));
+      this.onCommit?.(c);
     });
   }
   close() {}
