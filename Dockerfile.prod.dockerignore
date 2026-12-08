@@ -1,0 +1,20 @@
+# Build context of Dockerfile.prod (the dev image's .dockerignore sends
+# nothing): only the sources the production build reads.
+*
+!.cargo
+!Cargo.toml
+!Cargo.lock
+!crates
+!config.default.json
+!cards.json
+!rewards.json
+!levels
+!web
+crates/sim-wasm/pkg*
+web/node_modules
+web/dist
+web/src/wasm/pkg
+web/test-results
+web/playwright-report
+web/blob-report
+web/playwright

@@ -1,0 +1,46 @@
+# Zombie TD production image: the built game served by web/server/main.ts
+# on port 8080. Build (from the repo root):
+#   docker build -f Dockerfile.prod -t zombie-td .
+# `make deploy` builds it for the VPS (linux/amd64) and pushes it.
+# The build stages run on the build machine's own platform (the WASM and the
+# site are the same on every platform), only the runtime is per platform.
+
+# 1. The simulation as WASM for the browser (same tools and pins as the dev
+#    image, `Dockerfile`).
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS wasm
+ARG WASM_BINDGEN_VERSION=0.2.100
+ARG WASM_PACK_VERSION=0.13.1
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install --locked wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION} \
+    && cargo install --locked wasm-pack --version ${WASM_PACK_VERSION}
+WORKDIR /src
+COPY .cargo .cargo
+COPY Cargo.toml Cargo.lock config.default.json cards.json ./
+COPY crates crates
+# No .git in the build: the commit recorded in run records comes from here.
+ARG ZT_GIT_HASH=
+ENV ZT_GIT_HASH=${ZT_GIT_HASH}
+RUN wasm-pack build crates/sim-wasm --release --target web --out-dir /pkg
+
+# 2. The site (Vite).
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY config.default.json cards.json rewards.json /src/
+COPY levels /src/levels
+COPY web ./
+COPY --from=wasm /pkg src/wasm/pkg
+RUN npx vite build
+
+# 3. Runtime: Node and the server (built-ins only, no node_modules), as the
+#    image's non-root `node` user. /data is for the volume of later tickets.
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production PORT=8080
+WORKDIR /app/web
+COPY --from=web /src/web/dist dist
+COPY web/server server
+RUN mkdir /data && chown node:node /data
+USER node
+EXPOSE 8080
+CMD ["node", "--disable-warning=ExperimentalWarning", "server/main.ts"]

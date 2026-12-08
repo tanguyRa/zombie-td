@@ -193,6 +193,40 @@ tests too.
 - `match-review.spec.ts`: the T5 review fixes (pause toggles, selections,
   phase buttons, the inspect panel).
 
+### Production image
+
+The game online is one container (`Dockerfile.prod`): it builds the WASM
+and the site, then runs a small Node server (`web/server/main.ts`, Node
+built-ins only) on port 8080. The server sends the cross-origin isolation
+headers on every response, caches `/assets/` (hashed by Vite) for a year
+and revalidates the HTML, answers `GET /api/health` with `{"ok":true}`,
+an unknown `/api/...` path with a JSON 404, and any other unknown path
+with the game's page. Profiles stay in the browser.
+
+```sh
+make image                                   # build it, tagged zombie-td
+docker run --rm -p 8080:8080 zombie-td       # http://localhost:8080
+cd web && npm run build && node server/main.ts   # the same without Docker (Node 22.18+)
+```
+
+Its browser test plays a whole match against the running container (not
+the Vite server) and checks the page is cross-origin isolated:
+`cd web && PW_PORT=5288 npx playwright test -c playwright.prod.config.ts`
+builds the image, runs it on `PW_PORT` and removes it afterwards. With
+`ZT_NETWORK=1` it also checks that OpenFreeMap tiles and fonts, a Nominatim
+search and Overpass blocks load under the headers (real network).
+
+**Deploy** to the BigGer VPS, behind its Traefik:
+
+1. `make deploy` builds the image for `linux/amd64`, pushes it to
+   `registry.sizu.fr/sizu/zombie-td` (`:latest` and the commit), and prints
+   the commands to run on the VPS. It runs nothing there (`docker login
+   registry.sizu.fr` once first).
+2. On the VPS, once: copy `deploy/compose.yml` (Traefik router on
+   `zombies.racinet.net`, external network `traefik-public`, a volume on
+   `/data` for later) to the project's folder as `compose.yml`.
+3. There: `docker compose pull && docker compose up -d`.
+
 Opening the app with `?test=1` (for example http://localhost:5173/?test=1)
 installs the test hook `window.__zt` (version 2: match state snapshots, the
 run record, action helpers that send exactly what the UI sends, and

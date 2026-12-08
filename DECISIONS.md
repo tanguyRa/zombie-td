@@ -1003,6 +1003,45 @@ Every choice the spec left open, and every simplification, in one place.
   history. The match has Retry wave / Restart match instead.
 - **Debug heatmaps** are refreshed once per second while enabled.
 
+## Production server
+
+- **One Node file, built-ins only** (`web/server/main.ts`, `node:http`):
+  no framework and no `node_modules` in the image. Node 22.18+ runs the
+  TypeScript as it is (type stripping), so there is no server build step;
+  the web tests' tsconfig typechecks it.
+- **Cache lifetimes:** everything under `/assets/` (Vite's hashed files,
+  the WASM and the levels included) is `public, max-age=31536000,
+  immutable`; everything else (the HTML) is `no-cache`, so a deploy shows
+  on the next load. A missing `/assets/` file is a 404, never the HTML in
+  its place (a page from an older deploy would parse it as JavaScript);
+  any other unknown page path is the game's HTML. `/api/...` answers JSON.
+- **COOP/COEP on every response**, the API's included: simpler than
+  choosing, and harmless on JSON.
+- **The image's build stages run on the build machine's platform**
+  (`--platform=$BUILDPLATFORM`): the WASM and the site don't depend on it,
+  so `make deploy` on an arm64 Mac builds the amd64 image without
+  emulating the Rust build. Only the runtime stage is per platform.
+- **No `.git` in the build context:** `make` passes the commit as
+  `ZT_GIT_HASH`, the variable sim-core's build script already reads.
+- **The image's browser test is its own config** (`playwright.prod.config.ts`,
+  `e2e/prod.spec.ts`, ignored by the main config): it builds and runs the
+  image, which the browser suite should not wait for. It plays the
+  scripted Marais match of `match.spec.ts` (seed 12) without the native
+  verification, which that spec already does.
+- **The outside services under the isolation headers** are checked by an
+  opt-in test (`ZT_NETWORK=1`), since tests never hit the network
+  otherwise. Run on 2026-12-08 against the image: OpenFreeMap tiles and
+  fonts and a Nominatim search loaded in Chromium, Firefox and WebKit under
+  `Cross-Origin-Embedder-Policy: require-corp`, and Firefox loaded a whole
+  place's Overpass blocks. Overpass then went down (overpass-api.de
+  refusing connections, overpass.private.coffee answering its own
+  "runtime error"), so in Chromium and WebKit the check stopped at the
+  blocks; there, a page fetch of overpass.private.coffee still read its
+  answer (`Access-Control-Allow-Origin: *`). Every source answers CORS
+  requests, so `credentialless` was not needed.
+- **`deploy/compose.yml` has a fixed project name** (`zombie-td`), so the
+  data volume keeps its name whatever folder it is in on the VPS.
+
 ## Map screen and live levels
 
 - **Base map:** MapLibre GL 5.24 with the OpenFreeMap "liberty" style (free,
