@@ -15,8 +15,11 @@ let base = "";
 let close = () => {};
 
 beforeAll(async () => {
-  const dist = mkdtempSync(join(tmpdir(), "zt-dist-"));
-  mkdirSync(join(dist, "assets"));
+  // A file next to the site, which no request may read.
+  const site = mkdtempSync(join(tmpdir(), "zt-site-"));
+  writeFileSync(join(site, "secret.txt"), "SECRET");
+  const dist = join(site, "dist");
+  mkdirSync(join(dist, "assets"), { recursive: true });
   writeFileSync(join(dist, "index.html"), "<!doctype html><title>game</title>");
   writeFileSync(join(dist, "assets", "main-abc123.js"), "console.log(1);");
   writeFileSync(join(dist, "assets", "sim_wasm_bg-abc123.wasm"), new Uint8Array([0, 97, 115, 109]));
@@ -27,6 +30,18 @@ beforeAll(async () => {
   close = () => server.close();
 });
 afterAll(() => close());
+
+// Sends a raw request line, for targets fetch() would normalise away.
+function raw(target: string): Promise<string> {
+  const { port } = new URL(base);
+  return new Promise<string>((done, fail) => {
+    const sock = net.connect(Number(port), "127.0.0.1", () => sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+    let data = "";
+    sock.on("data", (d) => (data += d));
+    sock.on("end", () => done(data));
+    sock.on("error", fail);
+  });
+}
 
 function expectIsolated(r: Response) {
   expect(r.headers.get("cross-origin-opener-policy")).toBe("same-origin");
@@ -67,6 +82,13 @@ describe("production server", () => {
     expect(await r.json()).toEqual({ ok: true });
   });
 
+  it("answers HEAD /api/health like GET, without a body", async () => {
+    const r = await fetch(`${base}/api/health`, { method: "HEAD" });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("application/json");
+    expect(await r.text()).toBe("");
+  });
+
   it("answers an unknown /api/ path with a JSON 404", async () => {
     const r = await fetch(`${base}/api/nope`);
     expect(r.status).toBe(404);
@@ -92,6 +114,24 @@ describe("production server", () => {
     expect(await r.text()).toContain("<title>game</title>");
   });
 
+  it("never serves a file outside the site, whatever the request target", async () => {
+    // Raw request lines: fetch() would resolve the ".." before sending.
+    const targets = [
+      "http://x/../secret.txt",
+      `http://x/${"../".repeat(20)}etc/passwd`,
+      "/../secret.txt",
+      "/%2e%2e/secret.txt",
+      "/assets/..%2f..%2fsecret.txt",
+      "..%2fsecret.txt",
+      "*",
+    ];
+    for (const target of targets) {
+      const reply = await raw(target);
+      expect(reply, target).not.toContain("SECRET");
+      expect(reply, target).not.toContain("root:");
+    }
+  });
+
   it("closes the file when a client aborts a download", async () => {
     const openFds = () => readdirSync("/dev/fd").length;
     const before = openFds();
@@ -112,14 +152,7 @@ describe("production server", () => {
 
   it("survives a request path that is not a valid URL", async () => {
     // `new URL` throws on "//[x"; the server must answer, not exit.
-    const { port } = new URL(base);
-    const reply = await new Promise<string>((done, fail) => {
-      const sock = net.connect(Number(port), "127.0.0.1", () => sock.write("GET //[x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
-      let data = "";
-      sock.on("data", (d) => (data += d));
-      sock.on("end", () => done(data));
-      sock.on("error", fail);
-    });
+    const reply = await raw("//[x");
     expect(reply).toMatch(/^HTTP\/1\.1 200/);
     const r = await fetch(`${base}/api/health`);
     expect(r.status).toBe(200);

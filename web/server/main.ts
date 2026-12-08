@@ -5,7 +5,7 @@
 // PORT (default 8080) and DIST_DIR (default ../dist) configure it.
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 
@@ -46,7 +46,9 @@ function fileSize(file: string): number | null {
 }
 
 export function createServer(dist: string): http.Server {
-  const index = join(dist, "index.html");
+  const root = resolve(dist);
+  const index = join(root, "index.html");
+  const assets = join(root, "assets") + sep;
   return http.createServer((req, res) => {
     // Every response: the page must be cross-origin isolated (SharedArrayBuffer).
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
@@ -54,26 +56,26 @@ export function createServer(dist: string): http.Server {
     // Not `new URL`: it throws on a path like "//[x", which would take the
     // whole process down from one request.
     const path = (req.url ?? "/").split("?")[0];
-    if (path === "/api/health" && req.method === "GET") return json(res, 200, { ok: true });
+    const read = req.method === "GET" || req.method === "HEAD";
+    if (path === "/api/health" && read) return json(res, 200, { ok: true });
     if (path.startsWith("/api/")) return json(res, 404, { error: "not found" });
-    if (req.method !== "GET" && req.method !== "HEAD") {
+    if (!read) {
       res.writeHead(405, { Allow: "GET, HEAD" });
       return res.end();
     }
-    let rel: string;
+    // Whatever the request target (absolute-form "http://x/..", encoded
+    // "..", a NUL, bad percent-encoding), the file is resolved and must lie
+    // strictly inside the site; anything else is the game's page.
+    let file = index;
     try {
-      rel = normalize(decodeURIComponent(path));
-    } catch {
-      rel = "/";
-    }
-    // The path is absolute, so normalize() resolves every ".." at the root at
-    // worst: it never climbs out of the site.
-    const file = rel.includes("\0") ? index : join(dist, rel);
+      if (path.startsWith("/")) file = resolve(root, "." + decodeURIComponent(path));
+    } catch {}
+    if (!file.startsWith(root + sep) || file.includes("\0")) file = index;
     const size = fileSize(file);
-    if (size !== null && file !== index) return sendFile(req, res, file, size, rel.startsWith("/assets/") ? LONG_CACHE : "no-cache");
+    if (size !== null && file !== index) return sendFile(req, res, file, size, file.startsWith(assets) ? LONG_CACHE : "no-cache");
     // A missing hashed asset (a page from an older deploy) is a 404, never
     // the HTML in its place; any other unknown path is the game's page.
-    if (rel.startsWith("/assets/")) return json(res, 404, { error: "not found" });
+    if (file.startsWith(assets)) return json(res, 404, { error: "not found" });
     sendFile(req, res, index, fileSize(index) ?? 0, "no-cache");
   });
 }
