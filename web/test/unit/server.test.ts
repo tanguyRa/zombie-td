@@ -1,8 +1,10 @@
 // The production server (web/server/main.ts) on a temporary built site:
 // the cross-origin isolation headers on every response, cache lifetimes,
 // the WASM content type, the health route, JSON 404s under /api/ and the
-// game's HTML for any other unknown path.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+// game's HTML for any other unknown path; and that an aborted download or a
+// failed read neither leaks a file descriptor nor brings the server down.
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +20,7 @@ beforeAll(async () => {
   writeFileSync(join(dist, "index.html"), "<!doctype html><title>game</title>");
   writeFileSync(join(dist, "assets", "main-abc123.js"), "console.log(1);");
   writeFileSync(join(dist, "assets", "sim_wasm_bg-abc123.wasm"), new Uint8Array([0, 97, 115, 109]));
+  writeFileSync(join(dist, "assets", "big-abc123.wasm"), new Uint8Array(16 * 1024 * 1024));
   const server = createServer(dist);
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -87,5 +90,38 @@ describe("production server", () => {
   it("never serves a file outside the site", async () => {
     const r = await fetch(`${base}/..%2f..%2fetc%2fpasswd`);
     expect(await r.text()).toContain("<title>game</title>");
+  });
+
+  it("closes the file when a client aborts a download", async () => {
+    const openFds = () => readdirSync("/dev/fd").length;
+    const before = openFds();
+    for (let i = 0; i < 10; i++) {
+      await new Promise<void>((done) => {
+        const req = http.get(`${base}/assets/big-abc123.wasm`, { agent: false }, (res) => {
+          res.once("data", () => {
+            req.destroy();
+            done();
+          });
+        });
+        req.on("error", () => {});
+      });
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(openFds() - before).toBeLessThan(5);
+  });
+
+  it("survives a file that cannot be read", async () => {
+    // A site without index.html (the server started before a build): the
+    // page request fails, the server keeps answering.
+    const server = createServer(mkdtempSync(join(tmpdir(), "zt-empty-")));
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const empty = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      await fetch(`${empty}/`).then((r) => r.text()).catch(() => {});
+      const r = await fetch(`${empty}/api/health`);
+      expect(r.status).toBe(200);
+    } finally {
+      server.close();
+    }
   });
 });

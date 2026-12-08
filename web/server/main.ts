@@ -6,6 +6,7 @@
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
 import { extname, join, normalize } from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const TYPES: Record<string, string> = {
@@ -34,7 +35,9 @@ function json(res: http.ServerResponse, status: number, body: unknown) {
 function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, size: number, cache: string) {
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Content-Length": size, "Cache-Control": cache });
   if (req.method === "HEAD") res.end();
-  else createReadStream(file).pipe(res);
+  // pipeline, not pipe: a client that aborts or a failed read destroys both
+  // streams, so the file is closed and the error never goes unhandled.
+  else pipeline(createReadStream(file), res, () => {});
 }
 
 function fileSize(file: string): number | null {
