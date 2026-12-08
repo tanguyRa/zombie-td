@@ -5,7 +5,7 @@
 // failed read neither leaks a file descriptor nor brings the server down.
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -108,6 +108,21 @@ describe("production server", () => {
     }
     await new Promise((r) => setTimeout(r, 300));
     expect(openFds() - before).toBeLessThan(5);
+  });
+
+  it("survives a request path that is not a valid URL", async () => {
+    // `new URL` throws on "//[x"; the server must answer, not exit.
+    const { port } = new URL(base);
+    const reply = await new Promise<string>((done, fail) => {
+      const sock = net.connect(Number(port), "127.0.0.1", () => sock.write("GET //[x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+      let data = "";
+      sock.on("data", (d) => (data += d));
+      sock.on("end", () => done(data));
+      sock.on("error", fail);
+    });
+    expect(reply).toMatch(/^HTTP\/1\.1 200/);
+    const r = await fetch(`${base}/api/health`);
+    expect(r.status).toBe(200);
   });
 
   it("survives a file that cannot be read", async () => {

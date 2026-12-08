@@ -51,7 +51,9 @@ export function createServer(dist: string): http.Server {
     // Every response: the page must be cross-origin isolated (SharedArrayBuffer).
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    // Not `new URL`: it throws on a path like "//[x", which would take the
+    // whole process down from one request.
+    const path = (req.url ?? "/").split("?")[0];
     if (path === "/api/health" && req.method === "GET") return json(res, 200, { ok: true });
     if (path.startsWith("/api/")) return json(res, 404, { error: "not found" });
     if (req.method !== "GET" && req.method !== "HEAD") {
