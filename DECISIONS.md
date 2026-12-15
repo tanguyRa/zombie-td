@@ -1102,7 +1102,9 @@ Every choice the spec left open, and every simplification, in one place.
   not stored). "Sign out" (`POST /api/me/sign-out`) ends this session and
   "Sign out everywhere" (`POST /api/me/sign-out-everywhere`) all of the
   user's; the browser then forgets the token and starts a fresh guest
-  through `POST /api/accounts`, under its usual limit. A guest's recovery
+  through `POST /api/accounts`, under its usual limit. A 401 from either
+  route (the session already ended, from another browser or by expiry)
+  counts as signed out: the token is forgotten all the same. A guest's recovery
   code is its session's token, so signing out makes it stop working: both
   buttons warn that the guest's progress is lost.
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON

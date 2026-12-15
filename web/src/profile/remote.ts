@@ -34,7 +34,8 @@ export type RemoteProfile = ProfileService & {
   /// Issue a match with this deck (instance ids) on this tier, at this place.
   issueMatch(deck: string[], tier: Tier, place: IssuedPlace): Promise<IssuedMatch>;
   /// End this browser's session (or every session of the user) and forget
-  /// its token: the next `remoteProfile` starts a fresh guest.
+  /// its token: the next `remoteProfile` starts a fresh guest. A session
+  /// that already ended (401) counts as signed out.
   signOut(everywhere: boolean): Promise<void>;
 };
 
@@ -127,7 +128,11 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
     claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
     signOut: async (everywhere) => {
-      await post(everywhere ? "/api/me/sign-out-everywhere" : "/api/me/sign-out", token);
+      // A refused token (401): the session already ended (expired, or
+      // signed out everywhere from another browser), so this is signed out.
+      await post(everywhere ? "/api/me/sign-out-everywhere" : "/api/me/sign-out", token).catch((e) => {
+        if (!(e instanceof Unauthorized)) throw e;
+      });
       localStorage.removeItem(TOKEN_KEY);
     },
     importProfile: async () => {

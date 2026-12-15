@@ -226,6 +226,19 @@ test("sign out and sign out everywhere end the session after a warning, and the 
       await openApp(page);
       await saveDeck(page, "Night Shift");
     }
+
+    // The session already ended elsewhere ("Sign out everywhere" on another
+    // browser): signing out here still forgets the token and starts a fresh guest.
+    const ended = await token();
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    expect((await fetch(`${baseURL}/api/me/sign-out-everywhere`, { method: "POST", headers: { Authorization: `Bearer ${ended}` } })).status).toBe(200);
+    await page.locator("#pa-sign-out").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect.poll(token).not.toBe(ended);
+    expect(await status(await token())).toBe(200);
+    await expect(page.locator("#pa-code")).toHaveValue(await token());
+    await expect(page.locator("#account")).not.toContainText("Could not sign out");
+    expect(await decks(page)).toEqual(["Civil Defence Issue"]);
   } finally {
     await stopServer(server);
   }
