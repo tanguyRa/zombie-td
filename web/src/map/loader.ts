@@ -22,8 +22,8 @@
 //
 // With a `server` (the shared map cache, web/server), each load first asks
 // it for its blocks, sending the hash of each fresh block of the local
-// cache: the server's copy replaces a different local one (it is what the
-// verifier replays), and only the blocks neither has are fetched from
+// cache: the server's copy replaces a different local one (players of a
+// place share one version), and only the blocks neither has are fetched from
 // Overpass, then uploaded. Blocks only the local cache has are uploaded
 // too. A lookup that fails falls back to the local cache, then Overpass.
 

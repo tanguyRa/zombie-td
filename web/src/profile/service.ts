@@ -10,6 +10,7 @@
 // timezone, not the client clock) and the crate RNG.
 
 import { isLanguage, type Language } from "../i18n";
+import type { BlockVersion } from "../map/cache";
 import { cellIdsForBox, cellsInBox, cellsInDisc, cityFractions, cityKeyOf, mergeCoverage } from "./coverage";
 import { crateLore, isTier, rebuildLore, rollCrate } from "./crates";
 import { DEFAULT_TABLES, STARTER_DECK_ID, checkTables, difficultyOf, mirrorValidateDeck, starterCardIds, tierIndex, type DifficultyParams, type ProfileTables } from "./data";
@@ -85,9 +86,10 @@ export interface ProfileService {
   /// from the place search's admin fields (`placeFromGeocoder`), never from
   /// `road`, `house_number`, `postcode`, `display_name` or free text;
   /// `summary.cityId` is `osm:relation:<digits>` or it is ignored.
-  /// `mapChunks`: the record's map chunks (a streamed match), for the
-  /// server's replay; the local profile doesn't replay and ignores them.
-  claimMatch(summary: MatchSummary, runRecord: unknown, mapChunks?: unknown[]): Promise<MatchClaim>;
+  /// `mapBlocks`: the version of each block of the record (a streamed
+  /// match), which the server replays the run on; the local profile
+  /// doesn't replay and ignores them.
+  claimMatch(summary: MatchSummary, runRecord: unknown, mapBlocks?: BlockVersion[]): Promise<MatchClaim>;
   /// First blood / wave victory, capped per local day. Same input contract
   /// as `claimMatch` for `event.city` and `event.district`.
   recordDailyEvent(event: DailyEvent): Promise<DailyResult>;

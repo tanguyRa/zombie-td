@@ -5,8 +5,9 @@
 // session, and signing out ends the session.
 // A match is issued by the server (`issueMatch`: its id, seed, deck and
 // multiplier, for the place it is played at), and `claimMatch` claims an issued match
-// (POST /api/matches/<id>/claim, with the record's map chunks): the server
-// replays the run and pays from its replay; the RPC route doesn't pay.
+// (POST /api/matches/<id>/claim, naming the version of each of the record's
+// blocks): the server replays the run on its own copies of those versions
+// and pays from its replay; the RPC route doesn't pay.
 // The shared map cache's routes are here too (`lookupBlocks`, `uploadBlocks`).
 // A guest registers with a passkey (`createAccount`), and a passkey signs
 // another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
@@ -116,10 +117,10 @@ async function post(path: string, token: string | null, body?: unknown, method =
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: method === "GET" ? undefined : JSON.stringify(body ?? null),
   });
-  const out = (await r.json().catch(() => null)) as { error?: string; code?: ProfileErrorCode } | null;
+  const out = (await r.json().catch(() => null)) as { error?: string; code?: ProfileErrorCode; blocks?: number[] } | null;
   if (r.status === 401) throw new Unauthorized(out?.error ?? "unauthorized");
   if (!r.ok) {
-    if (out?.code) throw new ProfileError(out.code, out.error ?? out.code);
+    if (out?.code) throw new ProfileError(out.code, out.error ?? out.code, out.blocks);
     throw new ProfileError("storage", `the server answered ${r.status} to ${path}: ${out?.error ?? r.statusText}`);
   }
   return out;
@@ -176,7 +177,7 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
     lookupBlocks: async (blocks, signal) => (await post("/api/blocks/lookup", token, { schema: SCHEMA_VERSION, blocks }, "POST", signal)) as { blocks: CachedBlock[]; missing: BlockId[] },
     uploadBlocks: async (blocks) => void (await post("/api/blocks", token, { blocks })),
-    claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
+    claimMatch: async (summary, runRecord, blocks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, blocks: blocks ?? [] })) as MatchClaim,
     signOut: async (everywhere) => {
       // A refused token (401): the session already ended (expired, or
       // signed out everywhere from another browser), so this is signed out.

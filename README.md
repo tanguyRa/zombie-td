@@ -215,10 +215,11 @@ keeping its progress, and signs in with that passkey on any other browser
 what the server issues (`POST /api/matches`: seed, deck, multiplier, for
 the match's centre or built-in level) and
 is paid only through `POST /api/matches/<id>/claim`, which carries the run
-record and its map chunks: the server replays the run against what it
-issued (the WASM verifier in a worker thread, `web/server/verifier.ts`) and
-pays from its replay, or refuses it; either way the record and the verdict
-are kept (`runs`, chunks once each in `map_chunks`). Account creation
+record and the version of each of its map blocks: the server replays the
+run against what it issued, on its own copies of those blocks (the WASM
+verifier in a worker thread, `web/server/verifier.ts`), and pays from its
+replay, or refuses it; either way the record, its block versions and the
+verdict are kept (`runs`). Account creation
 (per client IP), issued matches and claims (per account) are rate-limited
 (429 with `Retry-After`), request bodies are size-limited (413), and every
 request writes one JSON line to stdout (time, route, status, duration,

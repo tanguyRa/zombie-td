@@ -3,6 +3,7 @@
 // and one claim per match.
 import { describe, expect, it } from "vitest";
 import { memoryProfile } from "../../src/profile/service";
+import type { BlockVersion } from "../../src/map/cache";
 import { ProfileError } from "../../src/profile/store";
 import { looksLikeAddress } from "../../src/profile/sanitize";
 import type { MatchStatus, Structure, WaveResult } from "../../src/protocol";
@@ -155,7 +156,7 @@ describe("tracker", () => {
       profile: () => p,
       snapshot: () => snap,
       record: async () => JSON.stringify({ format: 1, setup: { seed: "2" } }),
-      mapChunks: async () => [],
+      mapBlocks: async () => null,
       maxRadiusM: 1950,
       onClaimStart: () => {},
       onClaimFailed: () => {},
@@ -204,25 +205,33 @@ describe("tracker", () => {
     expect((await p.listMatches()).length).toBe(2);
   });
 
-  it("a server claim carries the record's chunks, shows the server's summary, and a refused run is reported once, as refused", async () => {
+  it("a server claim names the record's block versions, uploads the ones the server lacks and claims again, shows the server's summary, and a refused run is reported once, as refused", async () => {
     const p = await memoryProfile({ seed: 1n });
-    const sent: unknown[][] = [];
+    const sent: unknown[] = [];
     const events: string[] = [];
-    let refuse = false;
-    // The server's side: it pays from its own summary, or refuses the run.
-    const server = Object.assign(Object.create(p), {
-      claimMatch: async (s: Parameters<typeof p.claimMatch>[0], r: unknown, chunks?: unknown[]) => {
-        sent.push(chunks ?? []);
-        if (refuse) throw new ProfileError("run_refused", "map_hash");
+    let server: "pays" | "lacks" | "refuses" = "pays";
+    // The server's side: it pays from its own summary, lacks block 2 until
+    // it is uploaded, or refuses the run.
+    const remote = Object.assign(Object.create(p), {
+      claimMatch: async (s: Parameters<typeof p.claimMatch>[0], r: unknown, blocks?: BlockVersion[]) => {
+        sent.push(blocks);
+        if (server === "lacks") throw new ProfileError("unknown_block", "block 2", [2]);
+        if (server === "refuses") throw new ProfileError("run_refused", "map_hash");
         return { ...(await p.claimMatch(s, r)), summary: { ...s, wavesWon: 0, furthestWave: 1 } };
       },
     });
     const snap: MatchSnapshot = { status: status({ wave: 2, phase: "prep" }), results: [result(1, true, 8000)], towers: [], structures: [], rings: RINGS };
     const t = new MatchTracker({
-      profile: () => server,
+      profile: () => remote,
       snapshot: () => snap,
       record: async () => "{}",
-      mapChunks: async (r) => [await r, "chunk"],
+      mapBlocks: async (r) => ({
+        versions: [{ id: 1, hash: `of ${await r}` }],
+        upload: async (ids) => {
+          events.push(`upload:${ids.join(",")}`);
+          server = "pays";
+        },
+      }),
       maxRadiusM: 1950,
       onClaimStart: (_c, reason) => events.push(`start:${reason}`),
       onClaimFailed: (_c, _r, e) => events.push(`failed:${(e as ProfileError).code}`),
@@ -231,19 +240,17 @@ describe("tracker", () => {
       onError: (m) => events.push(`error:${m}`),
     });
     const base = { place: ctx().place, tier: "recruit" as const, deckId: "d", deck: [], populationMultiplier: 0.3, hometown: false, seed: "2", streamed: true };
-    for (const r of [false, true]) {
-      refuse = r;
+    for (const answer of ["pays", "lacks", "refuses"] as const) {
+      server = answer;
       t.start(base);
       t.onReady();
       t.onStatus(status());
       await t.abandon();
     }
     await t.settle();
-    expect(sent).toEqual([
-      ["{}", "chunk"],
-      ["{}", "chunk"],
-    ]);
-    expect(events).toEqual(["start:abandoned", "paid:1", "start:abandoned", "failed:run_refused"]);
+    const versions = [{ id: 1, hash: "of {}" }];
+    expect(sent).toEqual([versions, versions, versions, versions]);
+    expect(events).toEqual(["start:abandoned", "paid:1", "start:abandoned", "upload:2", "paid:1", "start:abandoned", "failed:run_refused"]);
   });
 
   it("a match never reported live (no status after its ready) is never claimed, nor reported", async () => {
@@ -257,7 +264,7 @@ describe("tracker", () => {
       profile: () => p,
       snapshot: () => snap,
       record: async () => "{}",
-      mapChunks: async () => [],
+      mapBlocks: async () => null,
       maxRadiusM: 1950,
       onClaimStart: () => {},
       onClaimFailed: () => {},

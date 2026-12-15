@@ -426,9 +426,9 @@ const profileUi = new ProfileUi({
   snapshot: () => (status && level ? { status, results, towers, structures, rings: level.rings } : null),
   record: fetchRecord,
   // The session of the match being claimed, taken now: leaving the match drops it.
-  mapChunks: (record) => {
+  mapBlocks: (record) => {
     const s = session;
-    return s ? record.then((r) => s.recordChunks(r)) : Promise.resolve([]);
+    return s ? record.then((r) => ({ versions: s.recordBlocks(r), upload: (ids) => s.uploadLoaded(ids) })) : Promise.resolve(null);
   },
   resultShowsMatchWon: () => !$("result").hidden && $("result").dataset.kind === "match_won",
   openReplay: (json, name) => void replayUi.openRecord(json, name),

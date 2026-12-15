@@ -40,6 +40,8 @@ export class ProfileError extends Error {
   constructor(
     readonly code: ProfileErrorCode,
     message: string,
+    /// The block ids of an `unknown_block`.
+    readonly blocks?: number[],
   ) {
     super(message);
     this.name = "ProfileError";
@@ -71,6 +73,10 @@ export type ProfileErrorCode =
   | "run_refused"
   /// The server's verifier has too many runs waiting.
   | "busy"
+  /// A claim doesn't name one version of each block of its run record.
+  | "bad_blocks"
+  /// A claim names block versions the server doesn't have (`ProfileError.blocks`).
+  | "unknown_block"
   | "storage";
 
 export interface Commit {

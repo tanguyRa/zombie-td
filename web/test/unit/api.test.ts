@@ -23,7 +23,7 @@ import { DEFAULT_TABLES, populationMultiplier } from "../../src/profile/data";
 import { computePayout } from "../../src/profile/rewards";
 import { Verifier } from "../../server/verifier";
 import { REPO } from "./fixtures";
-import { CHUNKS, GOLDEN, MARAIS, maraisRun, streamedRun } from "./runs";
+import { blocksRun, GOLDEN, MARAIS, maraisBlocks, maraisRun, streamedRun } from "./runs";
 import { blockAt, blockLatLonBounds } from "../../src/map/blocks";
 import { makeCachedBlock, SCHEMA_VERSION, type BlockExtras, type CachedBlock } from "../../src/map/cache";
 import type { RawBuilding } from "../../src/map/overpass";
@@ -69,8 +69,9 @@ async function start(opts: Partial<ApiOptions> = {}) {
       return { status: res.status, ...(await res.json()) };
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const claim = async (matchId: string, runRecord: unknown, s = summary(), chunks?: unknown[]): Promise<any> => {
-      const res = await post(`/api/matches/${matchId}/claim`, { summary: s, runRecord, chunks }, token);
+    // `blocks`: the block versions a streamed run was played on.
+    const claim = async (matchId: string, runRecord: unknown, s = summary(), blocks?: unknown[]): Promise<any> => {
+      const res = await post(`/api/matches/${matchId}/claim`, { summary: s, runRecord, blocks }, token);
       return { status: res.status, ...(await res.json()) };
     };
     return { token, rpc, issue, claim };
@@ -395,7 +396,7 @@ describe("issued matches", () => {
     const a = await account();
     // Streamed at the Marais's centre, issued a little further east.
     const m1 = await a.issue(undefined, "recruit", { center: { lat: 48.858, lon: 2.36 } });
-    expect(await a.claim(m1.matchId, streamedRun(m1), summary(), CHUNKS)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "wrong_centre" } });
+    expect(await a.claim(m1.matchId, streamedRun(m1), summary(), [])).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "wrong_centre" } });
     // Played on the Marais, issued on the suburb.
     const m2 = await a.issue(undefined, "recruit", { level: "suburb" });
     expect(await a.claim(m2.matchId, maraisRun(m2))).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "wrong_centre" } });
@@ -442,32 +443,81 @@ describe("verified claims", () => {
     });
   }
 
-  it("a streamed run replays on the server's shell and its chunks, each stored once; chunks that don't hash to the record's map are refused", async () => {
-    const db = openDb(":memory:");
-    const { account } = await start({ db });
-    const a = await account();
-    const chunks = () => db.prepare("SELECT hash FROM map_chunks ORDER BY hash").all();
-    const m1 = await a.issue(undefined, "recruit", STREAMED);
-    const r1 = streamedRun(m1);
-    expect(r1.map.source).toBe("chunks");
-    expect(await a.claim(m1.matchId, r1, summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
-    const stored = chunks();
-    expect(stored).toHaveLength(CHUNKS.length);
-    const m2 = await a.issue(undefined, "recruit", STREAMED);
-    expect(await a.claim(m2.matchId, streamedRun(m2), summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
-    expect(chunks()).toEqual(stored);
-    const runChunks = db.prepare("SELECT chunks FROM runs ORDER BY verified_at, rowid").all() as { chunks: string }[];
-    expect(new Set(runChunks.map((r) => r.chunks)).size).toBe(1);
+  describe("a streamed run replays on the server's blocks", () => {
+    const BLOCKS = maraisBlocks();
+    const versionsOf = (blocks: CachedBlock[]) => blocks.map((b) => ({ id: b.id, hash: b.hash }));
+    /// Another version of `b`: its first building dropped.
+    const forge = (b: CachedBlock) => makeCachedBlock(b.id, b.buildings.slice(1), new Date(T0), b.schema, b);
 
-    // One building fewer in a chunk: not the map the record was played on.
-    const m3 = await a.issue(undefined, "recruit", STREAMED);
-    const forged = structuredClone(CHUNKS) as { buildings: unknown[] }[];
-    forged.find((c) => c.buildings.length)!.buildings.pop();
-    expect(await a.claim(m3.matchId, streamedRun(m3), summary(), forged)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "map_hash" } });
-    const m4 = await a.issue(undefined, "recruit", STREAMED);
-    expect(await a.claim(m4.matchId, streamedRun(m4), summary(), [])).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "missing_block" } });
-    expect(await a.rpc("listTickets")).toEqual([]);
-    expect(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE verdict != 'ok'").get()).toEqual({ n: 2 });
+    async function setup() {
+      const db = openDb(":memory:");
+      const { post, account } = await start({ db });
+      const a = await account();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const upload = async (blocks: CachedBlock[], token = a.token): Promise<any> => ({ status: (await post("/api/blocks", { blocks }, token)).status });
+      const runs = () => db.prepare("SELECT COUNT(*) AS n FROM runs").get();
+      return { db, account, a, upload, runs, blocks: await BLOCKS };
+    }
+
+    it("pays on the versions its claim names, even after another upload made another version current, and keeps them with the run", async () => {
+      const { db, account, a, upload, blocks } = await setup();
+      const m1 = await a.issue(undefined, "recruit", STREAMED);
+      expect(await upload(blocks)).toEqual({ status: 200 });
+      const r1 = blocksRun(m1, blocks);
+      expect(r1.map.source).toBe("chunks");
+      expect(r1.map.blocks).toEqual(blocks.map((b) => b.id));
+      expect(await a.claim(m1.matchId, r1, summary(), versionsOf(blocks))).toMatchObject({ status: 200, paid: true });
+      expect(db.prepare("SELECT blocks, map_schema FROM runs WHERE match_id = ?").get(m1.matchId)).toEqual({ blocks: JSON.stringify(versionsOf(blocks)), map_schema: SCHEMA_VERSION });
+
+      // Another player uploads another version of a block: it is current now.
+      const b = await account();
+      await b.issue(undefined, "recruit", STREAMED);
+      const other = forge(blocks.find((x) => x.buildings.length)!);
+      expect(await upload([other], b.token)).toEqual({ status: 200 });
+      expect(db.prepare("SELECT hash FROM current_blocks WHERE block_id = ?").get(other.id)).toEqual({ hash: other.hash });
+      const m2 = await a.issue(undefined, "recruit", STREAMED);
+      expect(await a.claim(m2.matchId, blocksRun(m2, blocks), summary(), versionsOf(blocks))).toMatchObject({ status: 200, paid: true });
+    });
+
+    it("a claim names one version per block of the record; another set of ids is refused and judges nothing", async () => {
+      const { a, upload, runs, blocks } = await setup();
+      const m = await a.issue(undefined, "recruit", STREAMED);
+      await upload(blocks);
+      const run = blocksRun(m, blocks);
+      const v = versionsOf(blocks);
+      for (const wrong of [v.slice(1), [...v, { id: blocks.at(-1)!.id + 1, hash: "0" }], [...v.slice(1), v[1]], undefined, [{ id: "x" }]]) {
+        expect(await a.claim(m.matchId, run, summary(), wrong), JSON.stringify(wrong)?.slice(0, 80)).toMatchObject({ status: 400, code: "bad_blocks" });
+      }
+      expect(runs()).toEqual({ n: 0 });
+      expect(await a.claim(m.matchId, run, summary(), v)).toMatchObject({ status: 200, paid: true });
+    });
+
+    it("a version the server doesn't have answers unknown_block with its ids; once uploaded, the claim pays", async () => {
+      const { a, upload, runs, blocks } = await setup();
+      const m = await a.issue(undefined, "recruit", STREAMED);
+      const [lacking, rest] = [blocks.slice(0, 2), blocks.slice(2)];
+      await upload(rest);
+      const run = blocksRun(m, blocks);
+      const out = await a.claim(m.matchId, run, summary(), versionsOf(blocks));
+      expect(out).toMatchObject({ status: 400, code: "unknown_block", blocks: lacking.map((b) => b.id) });
+      expect(runs()).toEqual({ n: 0 });
+      // A stored block named under a version the server lacks: unknown too.
+      const forged = forge(rest.find((x) => x.buildings.length)!);
+      const named = versionsOf(blocks).map((x) => (x.id === forged.id ? { id: x.id, hash: forged.hash } : x));
+      expect(await a.claim(m.matchId, run, summary(), named)).toMatchObject({ status: 400, code: "unknown_block", blocks: [...lacking.map((b) => b.id), forged.id] });
+      expect(await upload(lacking)).toEqual({ status: 200 });
+      expect(await a.claim(m.matchId, run, summary(), versionsOf(blocks))).toMatchObject({ status: 200, paid: true });
+    });
+
+    it("a version whose content doesn't make the record's map hash is refused", async () => {
+      const { a, upload, blocks } = await setup();
+      const m = await a.issue(undefined, "recruit", STREAMED);
+      const forged = forge(blocks.find((x) => x.buildings.length)!);
+      await upload([...blocks, forged]);
+      const named = versionsOf(blocks).map((x) => (x.id === forged.id ? { id: x.id, hash: forged.hash } : x));
+      expect(await a.claim(m.matchId, blocksRun(m, blocks), summary(), named)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "map_hash" } });
+      expect(await a.rpc("listTickets")).toEqual([]);
+    });
   });
 
   it("a replay past the time limit is refused without blocking other requests; a full queue answers busy", async () => {
@@ -634,7 +684,7 @@ describe("shared map cache", () => {
     expect(await upload([block(4, FAR), v])).toMatchObject(notInMatch);
     expect((await lookup([{ id: FAR }])).blocks.map((x: CachedBlock) => x.buildings[0].floors)).toEqual([3]);
     // Once the far match is claimed, its play area is closed.
-    expect((await a.claim(far.matchId, streamedRun(far), summary(), CHUNKS)).status).toBe(400); // refused (played elsewhere): judged all the same
+    expect((await a.claim(far.matchId, streamedRun(far), summary(), [])).status).toBe(400); // refused (played elsewhere): judged all the same
     expect(await upload([block(4, FAR)])).toMatchObject({ status: 403, code: "not_in_match", blocks: [FAR] });
     // A match at the centre: the centre's block, and a block at the edge of the wave-8 disc.
     await a.issue(undefined, "recruit", STREAMED);
@@ -1052,7 +1102,7 @@ describe("migrations", () => {
   it("a new database has exactly Better Auth's tables and indexes beside the game's, which reference \"user\"", () => {
     const db = openDb(":memory:");
     const names = (type: string) => (db.prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' ORDER BY name").all(type) as { name: string }[]).map((r) => r.name);
-    expect(names("table")).toEqual(["account", "coverage", "current_blocks", "issued_matches", "map_blocks", "map_chunks", "matches", "passkey", "profile_state", "runs", "session", "twoFactor", "user", "verification"]);
+    expect(names("table")).toEqual(["account", "coverage", "current_blocks", "issued_matches", "map_blocks", "matches", "passkey", "profile_state", "runs", "session", "twoFactor", "user", "verification"]);
     expect(names("index")).toEqual([
       "account_userId_idx",
       "passkey_credentialID_idx",
@@ -1141,6 +1191,21 @@ describe("migrations", () => {
     expect(((await info.json()) as { profileId: string }).profileId).toBe(profileId);
     const claim = await post(`/api/matches/${issued.matchId}/claim`, { summary: summary(), runRecord: maraisRun(issued, true) }, token);
     expect(await claim.json()).toMatchObject({ paid: true });
+  });
+
+  it("drop the claimed chunks: a stored run keeps its record and verdict, and names no block versions", () => {
+    const db = new DatabaseSync(":memory:");
+    const before = MIGRATIONS.findIndex((m) => typeof m === "string" && m.includes("DROP TABLE map_chunks"));
+    expect(before).toBeGreaterThan(0);
+    for (const m of MIGRATIONS.slice(0, before)) db.exec(typeof m === "string" ? m : m.sql);
+    db.exec(`PRAGMA user_version = ${before}`);
+    db.exec(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES ('a', 'Guest', 'a@guest.invalid', 0, '', '')`);
+    db.exec("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, issued_at) VALUES ('m', 'a', '1', '[]', 1, 'recruit', 1)");
+    db.exec(`INSERT INTO runs (match_id, record, map_hash, chunks, verdict, summary, verified_at) VALUES ('m', '{}', 'h', '["c1"]', 'ok', '{}', 1)`);
+    db.exec(`INSERT INTO map_chunks (hash, chunk) VALUES ('c1', '{}')`);
+    expect(migrate(db)).toBe(MIGRATIONS.length - before);
+    expect(db.prepare("SELECT match_id, record, map_hash, blocks, map_schema, verdict FROM runs").all()).toEqual([{ match_id: "m", record: "{}", map_hash: "h", blocks: "[]", map_schema: null, verdict: "ok" }]);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'map_chunks'").all()).toEqual([]);
   });
 
   it("refuses a database newer than the server", () => {

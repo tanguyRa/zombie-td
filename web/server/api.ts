@@ -32,10 +32,16 @@
 //                             server's seed), or 400 { code: "illegal_deck",
 //                             problems }, or 400 for an unknown level or an
 //                             invalid centre
-//   POST /api/matches/<id>/claim  body { summary, runRecord, chunks } ->
-//                             MatchClaim & { summary }: paid from the replay
-//                             of the record (claimRun); 404 unless <id> was
-//                             issued to this account, 400 { code: "run_refused",
+//   POST /api/matches/<id>/claim  body { summary, runRecord, blocks: the
+//                             version ({ id, hash }) of each block the record
+//                             lists, for a streamed run } -> MatchClaim &
+//                             { summary }: paid from the replay of the record
+//                             on those versions (claimRun); 404 unless <id> was
+//                             issued to this account, 400 { code: "bad_blocks" }
+//                             when the ids aren't the record's, 400 { code:
+//                             "unknown_block", blocks: ids } for versions the
+//                             server doesn't have (nothing judged: upload them
+//                             and claim again), 400 { code: "run_refused",
 //                             verdict } when the replay refuses the run, 503
 //                             { code: "busy" } when the verifier's queue is full
 //   POST /api/blocks/lookup   body { schema, blocks: [{ id, hash? }] } (at most
@@ -73,15 +79,16 @@ import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
 import type { LatLon, MatchSummary, Tier } from "../src/profile/types";
-import { blocksForDisc } from "../src/map/blocks";
-import { SCHEMA_VERSION, type CachedBlock } from "../src/map/cache";
-import { BLOCK_MARGIN_M } from "../src/map/chunks";
+import { blockRowCol, blocksForDisc } from "../src/map/blocks";
+import { makeCachedBlock, SCHEMA_VERSION, type BlockVersion, type CachedBlock } from "../src/map/cache";
+import { BLOCK_MARGIN_M, projectBlock } from "../src/map/chunks";
 import { DEFAULT_COVERAGE_SLACK_M, LOOKUP_BLOCKS } from "../src/map/loader";
 import { buildShell, shellRingRadii, type ShellJson } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
 import { BadBlock, checkBlock, type BlockLimits } from "./blocks";
 import {
   addPasskey,
+  blockVersions,
   createGuest,
   createSession,
   currentBlocks,
@@ -99,7 +106,6 @@ import {
   setDisplayName,
   SqliteProfileBackend,
   storeBlocks,
-  storeChunks,
   storedRun,
   storeRun,
   takeChallenge,
@@ -126,7 +132,7 @@ export const LIMITS = {
   windowMs: 3_600_000,
   /// Largest body of any request but a claim.
   bodyBytes: 64 * 1024,
-  /// Largest claim body: the run record and its map chunks.
+  /// Largest claim body: the run record and its block versions.
   claimBodyBytes: 16 * 1024 * 1024,
   /// Largest block upload: a dense block alone passes 64 KiB, so the client
   /// batches its uploads under this.
@@ -520,7 +526,7 @@ async function issue(o: ApiOptions, res: http.ServerResponse, service: LocalProf
 }
 
 /// What the claim route reads of a run record (the verifier checks the rest).
-type Rec = { map?: { source?: string; snapshot_hash?: string; shell?: { name?: string; center_lat?: number; center_lon?: number } } };
+type Rec = { map?: { source?: string; snapshot_hash?: string; blocks?: unknown; shell?: { name?: string; center_lat?: number; center_lon?: number } } };
 
 /// Claim match `id`: its run is replayed against what was issued (once:
 /// the first verdict is kept with the record), then paid from the replay's
@@ -536,8 +542,7 @@ async function claimRun(o: ApiOptions, res: http.ServerResponse, open: () => Pro
     const record = JSON.stringify(rec ?? null);
     const expected = JSON.stringify({ seed: issued.seed, deck: issued.deck, population_multiplier: issued.populationMultiplier });
     const streamed = rec?.map?.source !== "level";
-    const chunks = streamed && Array.isArray(body.chunks) ? body.chunks.map((c) => JSON.stringify(c)) : [];
-    const chunkHashes = storeChunks(o.db, chunks);
+    let blocks: BlockVersion[] = [];
     let job: VerifyJob | null = null;
     let verdict: Verdict = { ok: false, error: { error: "unknown_level", message: `no built-in level ${JSON.stringify(shell?.name)}` } };
     if (shell?.center_lat !== issued.center.lat || shell?.center_lon !== issued.center.lon) {
@@ -546,9 +551,20 @@ async function claimRun(o: ApiOptions, res: http.ServerResponse, open: () => Pro
       const level = LEVELS.get(shell.name ?? "");
       if (level) job = { record, level: level.json, expected };
     } else {
-      // The shell is the server's, for the issued centre; the chunks are
-      // the client's (DECISIONS.md, "Verified claims").
-      job = { record, shell: JSON.stringify(buildShell(issued.center.lat, issued.center.lon)), chunks: `[${chunks.join(",")}]`, expected };
+      // The shell is the server's, for the issued centre; the map is the
+      // block versions the claim names, from the server's store, projected
+      // on that centre: the replay's map hash refuses wrong versions.
+      const named = body.blocks as BlockVersion[] | undefined;
+      const ids = (l: unknown[]) => JSON.stringify([...l].sort());
+      const wellFormed = Array.isArray(named) && named.every((b) => Number.isSafeInteger(b?.id) && typeof b.hash === "string");
+      if (!wellFormed || !Array.isArray(rec?.map?.blocks) || ids(named.map((b) => b.id)) !== ids(rec.map.blocks)) {
+        return json(res, 400, { error: "the claim must name one version { id, hash } of each block of the run record", code: "bad_blocks" });
+      }
+      const found = blockVersions(o.db, SCHEMA_VERSION, named);
+      if ("missing" in found) return json(res, 400, { error: `the server doesn't have these blocks as the run was played on them: ${found.missing.join(", ")}`, code: "unknown_block", blocks: found.missing });
+      blocks = named.map((b) => ({ id: b.id, hash: b.hash }));
+      const chunks = found.blocks.map((b) => projectBlock(JSON.parse(b) as CachedBlock, issued.center));
+      job = { record, shell: JSON.stringify(buildShell(issued.center.lat, issued.center.lon)), chunks: JSON.stringify(chunks), expected };
     }
     if (job) {
       const pending = o.verifier!.verify(job);
@@ -556,7 +572,7 @@ async function claimRun(o: ApiOptions, res: http.ServerResponse, open: () => Pro
       verdict = await pending;
     }
     if (verdict.ok && !verdict.summary.setup_checked) verdict = { ok: false, error: { error: "unchecked", message: "the setup was not checked against the issued match" } };
-    storeRun(o.db, id, { record, mapHash: String(rec?.map?.snapshot_hash ?? ""), chunks: chunkHashes }, verdict, (o.now ?? Date.now)());
+    storeRun(o.db, id, { record, mapHash: String(rec?.map?.snapshot_hash ?? ""), blocks, mapSchema: SCHEMA_VERSION }, verdict, (o.now ?? Date.now)());
     run = storedRun(o.db, id)!; // the first run, when two claims raced
   }
   const v = run.verdict;

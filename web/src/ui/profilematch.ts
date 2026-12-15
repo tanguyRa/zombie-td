@@ -8,11 +8,12 @@
 // Local verification: the record is NOT replayed before the claim. The
 // profile is the player's own data on their own machine (they can edit
 // IndexedDB anyway), and a local replay costs what playing cost (seconds on
-// the Marais, minutes at 1.3 km). The server re-runs every record (with its
-// map chunks) before it pays, and pays from its replay's summary
-// (DECISIONS "Profile UI (T7b)", "Verified claims").
+// the Marais, minutes at 1.3 km). The server re-runs every record (on its
+// own copies of the block versions the claim names) before it pays, and pays
+// from its replay's summary (DECISIONS "Profile UI (T7b)", "Verified claims").
 import { TOWER_STRIDE, type MatchStatus, type Structure, type WaveResult } from "../protocol";
 import { placeFromGeocoder } from "../profile/place";
+import type { BlockVersion } from "../map/cache";
 import type { ProfileService } from "../profile/service";
 import { ProfileError } from "../profile/store";
 import type { LatLon, MatchClaim, MatchSummary, Tier } from "../profile/types";
@@ -156,10 +157,10 @@ export interface TrackerDeps {
    *  its request synchronously, so it is answered before a following
    *  `stop` or `init`. */
   record: () => Promise<string>;
-  /** The map chunks of a record from `record()` ([] for a built-in
+  /** The block versions of a record from `record()` (null for a built-in
    *  level), taken from the map of the match on screen: called at once,
    *  before the match is left. */
-  mapChunks: (record: Promise<string>) => Promise<unknown[]>;
+  mapBlocks: (record: Promise<string>) => Promise<RunBlocks | null>;
   maxRadiusM: number;
   /** A claim was sent (the server verifies the run before it answers). */
   onClaimStart: (ctx: MatchContext, reason: ClaimReason) => void;
@@ -170,6 +171,14 @@ export interface TrackerDeps {
   onClaim: (n: ClaimNotice) => void;
   onDaily: () => void;
   onError: (message: string) => void;
+}
+
+/** The block versions a streamed run was played on, and how to upload
+ *  some of them from this browser's block cache (a claim the server
+ *  answers `unknown_block`). */
+export interface RunBlocks {
+  versions: BlockVersion[];
+  upload(ids: number[]): Promise<void>;
 }
 
 export function newMatchId(): string {
@@ -274,7 +283,7 @@ export class MatchTracker {
     ctx.claimed = true;
     const summary = buildSummary(ctx, snap, this.d.maxRadiusM);
     const record = this.d.record();
-    const chunks = this.d.mapChunks(record);
+    const blocks = this.d.mapBlocks(record).catch(() => null);
     this.d.onClaimStart(ctx, reason);
     return this.track(
       (async () => {
@@ -285,8 +294,18 @@ export class MatchTracker {
           console.error("profile: no run record for the claim", e);
         }
         let claim: MatchClaim;
+        const map = await blocks;
+        const send = () => p.claimMatch(summary, runRecord, map?.versions);
         try {
-          claim = await p.claimMatch(summary, runRecord, await chunks.catch(() => []));
+          try {
+            claim = await send();
+          } catch (e) {
+            // Blocks the server doesn't have (an upload that failed or
+            // hasn't landed): upload them from the cache, then claim again.
+            if (!(e instanceof ProfileError && e.code === "unknown_block" && map)) throw e;
+            await map.upload(e.blocks ?? []);
+            claim = await send();
+          }
         } catch (e) {
           this.d.onClaimFailed(ctx, reason, e);
           if (e instanceof ProfileError && e.code === "run_refused") return undefined;

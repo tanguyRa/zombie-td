@@ -10,7 +10,8 @@
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
-// Overpass serve the next player's map.
+// Overpass serve the next player's map; a streamed run replays on the
+// server's blocks, the ones it lacks uploaded at the claim.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -472,6 +473,45 @@ test("a place one player downloaded is played by another account, with an empty 
     expect(second.waveBlocks).toEqual(first.waveBlocks);
   } finally {
     await other.close();
+    await stopServer(server);
+  }
+});
+
+test("a streamed run is replayed on the server's blocks: the ones it lacks at the claim are uploaded from the local cache, and the claim pays", async ({ page, baseURL, routeExternal }) => {
+  test.setTimeout(OPEN_LEVEL_MS + 60_000);
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const place = { lat: 48.858, lon: 2.358, name: "Marais (fixture)" };
+  // Every claim's answer, and the uploads: refused until a claim was answered.
+  const claims: { status: number; code?: string }[] = [];
+  let refusedUploads = 0;
+  await page.route("**/api/matches/*/claim", async (route) => {
+    const res = await route.fetch();
+    claims.push({ status: res.status(), code: ((await res.json()) as { code?: string }).code });
+    await route.fulfill({ response: res });
+  });
+  await page.route("**/api/blocks", (route) => (claims.length ? route.continue() : (refusedUploads++, route.fulfill({ status: 500, json: { error: "down" } }))));
+  try {
+    await fixtureOverpass().install(routeExternal);
+    await openApp(page);
+    await page.evaluate((pl) => localStorage.setItem("ztd.lastPlace", JSON.stringify(pl)), place);
+    await openApp(page);
+    await page.locator("#go").click();
+    await expect.poll(() => hook(page, (h) => (h.phase === "prep" && h.profile.match?.live ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+    await expect.poll(() => refusedUploads, { timeout: 30_000 }).toBeGreaterThan(0);
+    const matchId = (await hook(page, (h) => h.profile.match))!.matchId;
+    expect(await hook(page, (h) => h.act({ type: "start_wave" }))).toBeNull();
+    // Leave mid-wave: the run is claimed with the server lacking its blocks.
+    await openMenu(page);
+    await page.locator("#back").click();
+    await expect.poll(() => claims.length, { timeout: 60_000 }).toBe(2);
+    expect(claims).toEqual([{ status: 400, code: "unknown_block" }, { status: 200 }]);
+    const [claim] = await hook(page, async (h) => (await h.profile.settle(), h.profile.claims()));
+    expect(claim).toMatchObject({ matchId, paid: true });
+    const run = new DatabaseSync(db, { readOnly: true }).prepare("SELECT verdict, blocks, record FROM runs WHERE match_id = ?").get(matchId) as { verdict: string; blocks: string; record: string };
+    expect(run.verdict).toBe("ok");
+    expect((JSON.parse(run.blocks) as { id: number }[]).map((b) => b.id)).toEqual(JSON.parse(run.record).map.blocks);
+  } finally {
     await stopServer(server);
   }
 });

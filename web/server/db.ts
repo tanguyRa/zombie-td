@@ -5,6 +5,7 @@
 // `account_id`.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { BlockVersion } from "../src/map/cache";
 import type { IssuedMatch } from "../src/profile/remote";
 import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/store";
 import type { CoverageCell, LatLon, MatchRecord, ProfileState, Tier } from "../src/profile/types";
@@ -144,6 +145,13 @@ export const MIGRATIONS: Migration[] = [
      hash        TEXT NOT NULL,
      PRIMARY KEY (schema, block_id)
    );`,
+  // Claims name block versions (map_blocks) instead of carrying chunks: a
+  // run keeps the versions it was replayed on, and the claimed chunks go.
+  // The runs stored before keep their record and verdict, with no blocks.
+  `ALTER TABLE runs RENAME COLUMN chunks TO blocks;
+   ALTER TABLE runs ADD COLUMN map_schema INTEGER;
+   UPDATE runs SET blocks = '[]';
+   DROP TABLE map_chunks;`,
 ];
 
 /// Apply the migrations the database hasn't had yet, each in its own
@@ -397,29 +405,34 @@ export function storedRun(db: DatabaseSync, id: string): { record: unknown; verd
   return { record: JSON.parse(r.record), verdict };
 }
 
-/// Keep match `id`'s run (record JSON, its map hash, the content hashes of
-/// the chunks it was replayed on) with its verdict. The first one stays:
-/// a run is judged once.
-export function storeRun(db: DatabaseSync, id: string, run: { record: string; mapHash: string; chunks: string[] }, v: Verdict, now: number) {
-  db.prepare("INSERT INTO runs (match_id, record, map_hash, chunks, verdict, summary, verified_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (match_id) DO NOTHING").run(
+/// Keep match `id`'s run (record JSON, its map hash, the block versions it
+/// was replayed on, under `mapSchema`) with its verdict. The first one
+/// stays: a run is judged once.
+export function storeRun(db: DatabaseSync, id: string, run: { record: string; mapHash: string; blocks: BlockVersion[]; mapSchema: number }, v: Verdict, now: number) {
+  db.prepare("INSERT INTO runs (match_id, record, map_hash, blocks, map_schema, verdict, summary, verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (match_id) DO NOTHING").run(
     id,
     run.record,
     run.mapHash,
-    JSON.stringify(run.chunks),
+    JSON.stringify(run.blocks),
+    run.mapSchema,
     v.ok ? "ok" : JSON.stringify(v.error),
     v.ok ? JSON.stringify(v.summary) : null,
     now,
   );
 }
 
-/// Store map chunks (JSON texts) once per content: returns their SHA-256s, in order.
-export function storeChunks(db: DatabaseSync, chunks: string[]): string[] {
-  const put = db.prepare("INSERT INTO map_chunks (hash, chunk) VALUES (?, ?) ON CONFLICT (hash) DO NOTHING");
-  return chunks.map((c) => {
-    const hash = createHash("sha256").update(c).digest("hex");
-    put.run(hash, c);
-    return hash;
-  });
+/// The stored blocks (JSON) of `versions` under `schema`, current or not,
+/// in order; or the ids of the versions the server doesn't have.
+export function blockVersions(db: DatabaseSync, schema: number, versions: BlockVersion[]): { blocks: string[] } | { missing: number[] } {
+  const get = db.prepare("SELECT block FROM map_blocks WHERE schema = ? AND block_id = ? AND hash = ?");
+  const blocks: string[] = [];
+  const missing: number[] = [];
+  for (const v of versions) {
+    const r = get.get(schema, v.id, v.hash) as { block: string } | undefined;
+    if (r) blocks.push(r.block);
+    else missing.push(v.id);
+  }
+  return missing.length ? { missing } : { blocks };
 }
 
 /// The current version (hash and block JSON) of each of `ids` the server has, under `schema`.

@@ -5,7 +5,7 @@
 // player leaves.
 
 import type { BuildingChunk } from "./map/chunks";
-import { openBlockCache, type BlockStore, type CachedBlock } from "./map/cache";
+import { openBlockCache, type BlockStore, type BlockVersion, type CachedBlock } from "./map/cache";
 import { MapLoader, type BlockServer, type MapLoaderStats } from "./map/loader";
 import type { RemoteProfile } from "./profile/remote";
 import type { MatchMap } from "./protocol";
@@ -28,14 +28,16 @@ const LOOKUP_TIMEOUT_MS = 30_000;
 /** The shared map cache through the server's profile. Uploads wait for this
  *  map's first issued match (the server takes only blocks of a match issued
  *  to the uploader), then go in requests under `UPLOAD_BYTES`; a refused
- *  one is only logged. */
-function blockServer(p: RemoteProfile): BlockServer & { matchIssued(): void } {
+ *  one is only logged. `send` uploads at once and says when it is done (a
+ *  claim's missing blocks). */
+function blockServer(p: RemoteProfile): BlockServer & { matchIssued(): void; send(blocks: CachedBlock[]): Promise<void> } {
   let held: CachedBlock[] | null = [];
-  const send = (blocks: CachedBlock[]) => {
+  const send = async (blocks: CachedBlock[]) => {
+    const sent: Promise<void>[] = [];
     let batch: CachedBlock[] = [];
     let bytes = 0;
     const flush = () => {
-      if (batch.length) p.uploadBlocks(batch).catch((e) => console.warn("map cache: an upload failed", e));
+      if (batch.length) sent.push(p.uploadBlocks(batch));
       batch = [];
       bytes = 0;
     };
@@ -46,14 +48,17 @@ function blockServer(p: RemoteProfile): BlockServer & { matchIssued(): void } {
       bytes += n;
     }
     flush();
+    await Promise.all(sent);
   };
+  const sendLogged = (blocks: CachedBlock[]) => void send(blocks).catch((e) => console.warn("map cache: an upload failed", e));
   return {
     lookup: (blocks, signal) => p.lookupBlocks(blocks, AbortSignal.any([signal, AbortSignal.timeout(LOOKUP_TIMEOUT_MS)])),
-    upload: (blocks) => (held ? held.push(...blocks) : send(blocks)),
+    upload: (blocks) => (held ? held.push(...blocks) : sendLogged(blocks)),
     matchIssued() {
-      if (held) send(held);
+      if (held) sendLogged(held);
       held = null;
     },
+    send,
   };
 }
 
@@ -112,7 +117,11 @@ export class MapSession {
   private server: ReturnType<typeof blockServer> | undefined;
   private aborted = false;
 
-  private constructor(shell: ShellJson, cache: BlockStore, opts: MapSessionOptions) {
+  private constructor(
+    shell: ShellJson,
+    private readonly cache: BlockStore,
+    opts: MapSessionOptions,
+  ) {
     this.shell = shell;
     this.shellJson = JSON.stringify(shell);
     this.server = opts.profile && blockServer(opts.profile);
@@ -195,6 +204,28 @@ export class MapSession {
     const rec = JSON.parse(recordJson) as { map: { source: string; blocks: number[] } };
     if (rec.map.source !== "chunks") throw new Error("not a streamed match");
     return mapBundle(this.shell, this.loader.chunks(), rec.map.blocks).chunks;
+  }
+
+  /** The version of each block of this run record, as it was loaded: what
+   *  the claim names for the server's replay. */
+  recordBlocks(recordJson: string): BlockVersion[] {
+    const rec = JSON.parse(recordJson) as { map: { source: string; blocks: number[] } };
+    if (rec.map.source !== "chunks") throw new Error("not a streamed match");
+    const hashes = this.loader.blockHashes();
+    return rec.map.blocks.map((id) => {
+      const hash = hashes.get(id);
+      if (!hash) throw new Error(`block ${id} of the record is not loaded`);
+      return { id, hash };
+    });
+  }
+
+  /** Upload blocks `ids` from the block cache to the server, as this map
+   *  loaded them (a claim the server answered `unknown_block`). */
+  async uploadLoaded(ids: number[]): Promise<void> {
+    if (!this.server) return;
+    const hashes = this.loader.blockHashes();
+    const got = await this.cache.getMany(ids);
+    await this.server.send([...got.values()].filter((b) => b.hash === hashes.get(b.id)));
   }
 
   /** For the test hook and the HUD. */

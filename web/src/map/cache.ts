@@ -54,6 +54,10 @@ export function makeCachedBlock(id: BlockId, buildings: RawBuilding[], fetchedAt
   return { id, schema, fetchedAt: fetchedAt.toISOString(), hash: blockContentHash(id, sorted, extras), buildings: sorted, water, bridges, barriers, gates };
 }
 
+/// One version of a block: its id and content hash. A claim names the
+/// version of each block its run was played on.
+export type BlockVersion = Pick<CachedBlock, "id" | "hash">;
+
 export interface BlockStore {
   get(id: BlockId): Promise<CachedBlock | undefined>;
   /// The cached blocks among `ids` (missing ones are absent from the map).

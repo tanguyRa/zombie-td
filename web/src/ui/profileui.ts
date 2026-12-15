@@ -38,7 +38,7 @@ import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
 import { followLanguage, formatNumber, language, setLanguage, translate, type Key, type Language } from "../i18n";
-import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
+import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot, type TrackerDeps } from "./profilematch";
 import "./profile.css";
 
 const DECK_KEY = "ztd.activeDeck";
@@ -225,8 +225,8 @@ export interface ProfileUiDeps {
   toast: (msg: string) => void;
   snapshot: () => MatchSnapshot | null;
   record: () => Promise<string>;
-  /** The map chunks of the match on screen's record (`MatchTracker`'s `mapChunks`). */
-  mapChunks: (record: Promise<string>) => Promise<unknown[]>;
+  /** The block versions of the match on screen's record (`MatchTracker`'s `mapBlocks`). */
+  mapBlocks: TrackerDeps["mapBlocks"];
   /** The result panel is showing the match won (the payout goes into it). */
   resultShowsMatchWon: () => boolean;
   /** Open the replay viewer on a stored run record (the history's Replay). */
@@ -264,7 +264,7 @@ export class ProfileUi {
       profile: () => this.profile,
       snapshot: d.snapshot,
       record: d.record,
-      mapChunks: d.mapChunks,
+      mapBlocks: d.mapBlocks,
       maxRadiusM: DEFAULT_TABLES.maxDefendedRadiusM,
       onClaimStart: (ctx, reason) => this.onClaimStart(ctx, reason),
       onClaimFailed: (ctx, reason, e) => this.onClaimFailed(ctx, reason, e),

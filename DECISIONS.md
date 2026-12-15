@@ -1181,8 +1181,8 @@ Every choice the spec left open, and every simplification, in one place.
   reach twice the limit). The client IP is the last `X-Forwarded-For`
   entry, the one Traefik adds; a claim is counted per account, after the
   token is checked, so one account's limit never touches another's. Bodies
-  are capped at 64 KiB, a claim's (record and chunks, about 250 KB for
-  the Marais) at 16 MiB: a larger `Content-Length` answers 413
+  are capped at 64 KiB, a claim's (the run record and its block versions)
+  at 16 MiB: a larger `Content-Length` answers 413
   `too_large` before any of it is read, a streamed body as soon as it
   passes the cap, and the connection is closed instead of drained.
 - **The request log is one JSON line per request** on stdout (`time` at
@@ -1232,12 +1232,24 @@ Every choice the spec left open, and every simplification, in one place.
   `prod.spec.ts` keeps its scenario scripted for seed 12 instead of a
   seed-independent one. A real deployment never sets it.
 - **Verified claims:** the claim body is the client's summary, the run
-  record and the record's map chunks (`[]` for a built-in level). The
-  server replays the record with the issued seed, deck and multiplier as
-  the `ExpectedRun` (and refuses a summary whose `setup_checked` is
-  false): a built-in level on the server's own copy (by the shell's name,
-  bundled into the server), a streamed match on the shell the server
-  builds for the issued centre (`buildShell`) and the client's chunks.
+  record and, for a streamed match, the version (`{ id, hash }`, the
+  content hash of the raw block) of each block the record lists: the
+  record itself holds only the block ids and one snapshot hash over all
+  of them, and the map cache keeps every version, so a run names the ones
+  it was played on. The server replays the record with the issued seed,
+  deck and multiplier as the `ExpectedRun` (and refuses a summary whose
+  `setup_checked` is false): a built-in level on the server's own copy
+  (by the shell's name, bundled into the server), a streamed match on the
+  shell the server builds for the issued centre (`buildShell`) and the
+  named versions from its own `map_blocks`, current or not (a later
+  upload doesn't break a run played before it), projected on that centre
+  with the browser's `projectBlock`. The replay's map-hash check refuses
+  versions that aren't the record's map. A claim whose ids aren't the
+  record's answers 400 `bad_blocks`; one naming versions the server
+  doesn't have answers 400 `unknown_block` with their ids. Neither judges
+  the run, so the client uploads those blocks from its local cache (an
+  upload like any other: inside the match, which is still unclaimed) and
+  claims again; the tracker does this once per claim.
   It pays from the replay: waves won, furthest wave, civilians saved per
   wave and retries come from the `ReplaySummary` through the browser's own
   `buildSummary`, the tier from the issue, the centre from the verified
@@ -1246,13 +1258,14 @@ Every choice the spec left open, and every simplification, in one place.
   of the issued deck (null otherwise: the replay keeps no per-card kills).
   The answer carries that summary, which the payout panel shows.
 - **A run is judged once:** its first claim stores the record, its map
-  hash, the content hashes of its chunks and the verdict (`ok` with the
-  replay's summary, or the verifier's error JSON) in `runs`; a later claim
-  reads that verdict instead of replaying, so a refused run stays refused
-  even with a genuine record, and two claims at once keep the first
-  verdict. Chunks are stored once per content (SHA-256 of their JSON) in
-  `map_chunks`, shared across accounts, so a stored run can be replayed
-  later from its record and its chunk hashes. A refusal answers 400
+  hash, the block versions it was replayed on (with the map schema) and
+  the verdict (`ok` with the replay's summary, or the verifier's error
+  JSON) in `runs`; a later claim reads that verdict instead of replaying,
+  so a refused run stays refused even with a genuine record, and two
+  claims at once keep the first verdict. A stored run can be replayed
+  later from its record and the versions in `map_blocks`. The runs stored
+  before block versions keep their record and verdict with no blocks: the
+  claimed chunks (`map_chunks`) were dropped with that migration. A refusal answers 400
   `run_refused` with the verdict; the UI shows "Verifying the run on the
   server…" in the payout panel while the claim is out, then the payout or
   "Run not verified" with the reason.
@@ -1309,19 +1322,22 @@ Every choice the spec left open, and every simplification, in one place.
 - **The map loader asks the server before Overpass** (`MapLoader`'s
   `server`): one lookup per load, so waves 1–2 still wait only on their
   own blocks. **The server's copy wins** over a different local one and
-  replaces it in the local cache, so the player plays what the verifier
-  will replay; blocks only the local cache has are uploaded from it, and
+  replaces it in the local cache, so players of a place share one
+  version (the verifier replays whichever version the claim names); blocks only the local cache has are uploaded from it, and
   only the blocks neither has are downloaded, then uploaded. A lookup that
   fails or takes over 30 s falls back to today's flow (local cache, then
   Overpass); the local profile (the Vite dev server) has no server. The
   page holds its uploads until the server issued a match on that map (the
   map loads before the match is issued), then sends them in requests under
   the cap; a refused upload is only logged.
-- **Known gap (v1): the chunks come from the client**, so a modified
-  client could replay a run on a made-up map (it must also make the map
-  hash match). The fix is the server's own map cache from Overpass,
-  checking submitted chunks against it (SERVER_PLAN, GAMEPLAY "Map cache
-  shared per city grid block"). Built-in levels are not affected.
+- **Still open: made-up blocks uploaded within a match.** The server
+  never queries Overpass, so a modified client can upload a made-up
+  version of the blocks in its own match's play area (while that match is
+  unclaimed), play and claim on it, and later players are served it as
+  the current version. Each version records its uploader and upload time
+  in `map_blocks`, so an abuser's versions can be purged, making the
+  previous version current again (no tooling for it yet). Built-in levels
+  are not affected.
 
 ## Map screen and live levels
 
@@ -2144,8 +2160,9 @@ yet: that comes after T5).
   - **Map:** the level file, or for streamed runs the shell and the chunks
     from the server's own map source (never the client's, see "Map
     snapshot" above), the shell for the record's centre as the server
-    computes it (v1 takes the client's chunks: "Known gap
-    (v1)" under "Production server").
+    computes it (the block versions the claim names, from the server's
+    map cache: "Verified claims" and "Still open" under "Production
+    server").
   - **Rewards:** paid from the `ReplaySummary`, never from the record's
     own `end`.
   `ExpectedRun` fields left `None` are not checked (`replay` passes no
