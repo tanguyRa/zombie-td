@@ -32,7 +32,9 @@
 //                             schema other than the server's
 //   POST /api/blocks          body { blocks: CachedBlock[] } -> { stored: ids },
 //                             each now its block's current copy; 400 bad_schema
-//                             or bad_block (not hashing to its hash), 403
+//                             or { code: "bad_block", block, error } (not the
+//                             shape of a block from Overpass, or not hashing
+//                             to its hash: server/blocks.ts), 403
 //                             { code: "not_in_match", blocks } for blocks outside
 //                             the play area of every unclaimed match issued to
 //                             this account (nothing is stored then)
@@ -41,9 +43,9 @@
 // unknown or expired session answers 401.
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
-// a rate limit (account creation per client IP, issues and claims per
-// account) 429 { code: "rate_limited", retryAfter } with a Retry-After
-// header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
+// a rate limit (account creation per client IP; issues, claims, block
+// lookups and block uploads per account) 429 { code: "rate_limited",
+// retryAfter } with a Retry-After header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import marais from "../../levels/paris-marais.json";
@@ -55,12 +57,13 @@ import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
 import type { LatLon, MatchSummary, Tier } from "../src/profile/types";
-import { blockRowCol, blocksForDisc } from "../src/map/blocks";
-import { makeCachedBlock, SCHEMA_VERSION, type CachedBlock } from "../src/map/cache";
+import { blocksForDisc } from "../src/map/blocks";
+import { SCHEMA_VERSION, type CachedBlock } from "../src/map/cache";
 import { BLOCK_MARGIN_M } from "../src/map/chunks";
 import { DEFAULT_COVERAGE_SLACK_M, LOOKUP_BLOCKS } from "../src/map/loader";
 import { buildShell, shellRingRadii, type ShellJson } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
+import { BadBlock, checkBlock, type BlockLimits } from "./blocks";
 import { createGuest, currentBlocks, endSessions, issueMatch, issuedTo, sessionOf, sessionsOf, SqliteProfileBackend, storeBlocks, storeChunks, storedRun, storeRun, unclaimedCentres } from "./db";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
 
@@ -72,6 +75,11 @@ export const LIMITS = {
   issuesPerAccount: 60,
   /// Claims one account may send per window.
   claimsPerAccount: 60,
+  /// Block lookups one account may send per window (one per map load).
+  lookupsPerAccount: 600,
+  /// Block uploads one account may send per window (one per Overpass
+  /// batch of 6 blocks: about 25 for a whole map nobody cached yet).
+  uploadsPerAccount: 1500,
   /// The rate limits' window: fixed, aligned on the clock.
   windowMs: 3_600_000,
   /// Largest body of any request but a claim.
@@ -84,6 +92,14 @@ export const LIMITS = {
   /// Block ids one lookup may ask for (a whole streamed match is about 130;
   /// the map loader splits its lookups by it).
   lookupBlocks: LOOKUP_BLOCKS,
+  /// Buildings one uploaded block may hold (the densest Marais block holds
+  /// 116).
+  blockBuildings: 5000,
+  /// Vertices of one building ring, bridge or barrier line in an uploaded
+  /// block: one OSM way, which OpenStreetMap caps at 2000 nodes.
+  wayVertices: 2000,
+  /// Largest floor count of a building in an uploaded block.
+  maxFloors: 1000,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -206,7 +222,11 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     json(res, 200, { ok: true });
     return true;
   }
-  if (method === null && !blocks && limited(o, res, `${claimId === undefined ? "issue" : "claim"} ${account}`, claimId === undefined ? limits.issuesPerAccount : limits.claimsPerAccount)) return true;
+  if (method === null) {
+    const [kind, max] =
+      path === "/api/blocks/lookup" ? ["lookup", limits.lookupsPerAccount] : path === "/api/blocks" ? ["upload", limits.uploadsPerAccount] : claimId === undefined ? ["issue", limits.issuesPerAccount] : ["claim", limits.claimsPerAccount];
+    if (limited(o, res, `${kind} ${account}`, max)) return true;
+  }
   let args: unknown;
   try {
     args = await readJson(req, maxBody);
@@ -221,7 +241,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     if (method === null) {
       const body = (args ?? {}) as Record<string, unknown>;
       if (path === "/api/blocks/lookup") lookupBlocks(o, res, body, limits.lookupBlocks);
-      else if (path === "/api/blocks") uploadBlocks(o, res, account, body);
+      else if (path === "/api/blocks") uploadBlocks(o, res, account, body, limits);
       else if (claimId === undefined) await issue(o, res, await open(account), account, body);
       else await claimRun(o, res, () => open(account), account, claimId, body);
       return true;
@@ -351,22 +371,24 @@ function playArea(c: LatLon): number[] {
   return blocksForDisc(c.lat, c.lon, shellRingRadii(buildShell(c.lat, c.lon)).at(-1)! + BLOCK_MARGIN_M + DEFAULT_COVERAGE_SLACK_M);
 }
 
-/// Store uploaded blocks, each as its block's current copy: only well-formed
-/// blocks of the server's schema, inside the play area of a match issued to
-/// this account and not claimed yet.
-function uploadBlocks(o: ApiOptions, res: http.ServerResponse, account: string, body: Record<string, unknown>) {
-  const blocks = body.blocks as CachedBlock[] | undefined;
+/// Store uploaded blocks, each as its block's current copy: only blocks of
+/// the server's schema passing `checkBlock`, inside the play area of a match
+/// issued to this account and not claimed yet. One refused block refuses
+/// the whole upload.
+function uploadBlocks(o: ApiOptions, res: http.ServerResponse, account: string, body: Record<string, unknown>, limits: BlockLimits) {
+  const blocks = body.blocks as Partial<Record<keyof CachedBlock, unknown>>[] | undefined;
   if (!Array.isArray(blocks) || !blocks.length) return json(res, 400, { error: "blocks must be a list of blocks" });
   const rows: { schema: number; id: number; hash: string; json: string }[] = [];
   for (const b of blocks) {
     if (b?.schema !== SCHEMA_VERSION) return json(res, 400, { error: `unknown map schema ${JSON.stringify(b?.schema)} (the server's is ${SCHEMA_VERSION})`, code: "bad_schema" });
-    // Kept as the browser's cache makes it: known fields only, the hash recomputed.
-    let block: CachedBlock | null = null;
+    let block: CachedBlock;
     try {
-      blockRowCol(b.id);
-      block = makeCachedBlock(b.id, b.buildings, new Date(b.fetchedAt), b.schema, b);
-    } catch {}
-    if (!block || block.hash !== b.hash) return json(res, 400, { error: `block ${JSON.stringify(b.id)} is malformed or does not hash to ${JSON.stringify(b.hash)}`, code: "bad_block" });
+      // Kept as the browser's cache makes it: known fields only, the hash recomputed.
+      block = checkBlock(b, limits);
+    } catch (e) {
+      if (!(e instanceof BadBlock)) throw e;
+      return json(res, 400, { error: `block ${JSON.stringify(b.id)}: ${e.message}`, code: "bad_block", block: b.id });
+    }
     rows.push({ schema: block.schema, id: block.id, hash: block.hash, json: JSON.stringify(block) });
   }
   const centres = new Map(unclaimedCentres(o.db, account).map((c) => [`${c.lat},${c.lon}`, c]));

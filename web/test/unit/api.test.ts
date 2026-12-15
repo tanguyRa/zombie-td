@@ -23,8 +23,9 @@ import { computePayout } from "../../src/profile/rewards";
 import { Verifier } from "../../server/verifier";
 import { REPO } from "./fixtures";
 import { CHUNKS, GOLDEN, MARAIS, maraisRun, streamedRun } from "./runs";
-import { blockAt } from "../../src/map/blocks";
-import { makeCachedBlock, SCHEMA_VERSION, type CachedBlock } from "../../src/map/cache";
+import { blockAt, blockLatLonBounds } from "../../src/map/blocks";
+import { makeCachedBlock, SCHEMA_VERSION, type BlockExtras, type CachedBlock } from "../../src/map/cache";
+import type { RawBuilding } from "../../src/map/overpass";
 
 /// Where a match is issued: the Marais level, or streamed at its centre (streamedRun's).
 const ON_MARAIS = { level: "paris-marais" };
@@ -559,9 +560,13 @@ describe("language", () => {
 
 describe("shared map cache", () => {
   const AT = STREAMED.center;
-  /// A block of the Marais's centre (or `id`) with one building of `floors` floors.
-  const block = (floors: number, id = blockAt(AT.lat, AT.lon)) =>
-    makeCachedBlock(id, [{ id: 7, kind: "residential", floors, ring: [AT.lat, AT.lon, AT.lat + 1e-4, AT.lon, AT.lat, AT.lon + 1e-4] }], new Date(T0));
+  /// A small square ring at (lat, lon), its smallest vertex there.
+  const square = (lat: number, lon: number) => [lat, lon, lat + 1e-4, lon, lat, lon + 1e-4];
+  /// A block of the Marais's centre (or `id`) with one building of `floors` floors, in that block.
+  const block = (floors: number, id = blockAt(AT.lat, AT.lon)) => {
+    const g = blockLatLonBounds(id);
+    return makeCachedBlock(id, [{ id: 7, kind: "residential", floors, ring: square(g.south + 1e-5, g.west + 1e-5) }], new Date(T0));
+  };
   /// A block about 5 km north of the centre: outside any match there.
   const FAR = blockAt(AT.lat + 0.045, AT.lon);
 
@@ -647,6 +652,77 @@ describe("shared map cache", () => {
     // Unknown fields are not kept.
     expect(await upload([{ ...v, extra: "x".repeat(100) }])).toMatchObject({ status: 200 });
     expect((db.prepare("SELECT block FROM map_blocks").get() as { block: string }).block).not.toContain("extra");
+  });
+
+  it("refuses a block that hashes right but has not the shape of a block from Overpass, says which and why, and stores nothing of that upload", async () => {
+    const { db, a, upload } = await setup({ limits: { blockBuildings: 2, wayVertices: 5, maxFloors: 100 } });
+    await a.issue(undefined, "recruit", STREAMED);
+    const id = blockAt(AT.lat, AT.lon);
+    const g = blockLatLonBounds(id);
+    const [lat, lon] = [g.south + 1e-5, g.west + 1e-5];
+    const house = (o: Partial<RawBuilding> = {}): RawBuilding => ({ id: 7, kind: "residential", floors: 3, ring: square(lat, lon), ...o });
+    /// A block whose hash is the content hash of what it holds, however malformed.
+    const hashed = (buildings: unknown[], extras: Record<string, unknown> = {}) => makeCachedBlock(id, buildings as RawBuilding[], new Date(T0), SCHEMA_VERSION, extras as Partial<BlockExtras>);
+    const refused = async (b: CachedBlock, why: string) => {
+      const out = await upload([block(3, id + 1), b]);
+      expect(out).toMatchObject({ status: 400, code: "bad_block", block: id });
+      expect(out.error).toContain(why);
+    };
+    // Malformed: projectBlock would throw on it, or it would carry what the hash does not cover.
+    await refused(hashed([house()], { water: [5] }), "water 0 is not a list");
+    await refused(hashed([house()], { water: [[[lat, lon, lat + 1e-4]]] }), "water 0 ring 0 must hold");
+    await refused(hashed([house()], { water: [[]] }), "a water area has no ring");
+    await refused(hashed([house()], { bridges: [[lat, "x", lat, lon]] }), "bridge 0 has a point");
+    await refused(hashed([house()], { barriers: [{ kind: "moat", line: square(lat, lon) }] }), "barrier 0 has an unknown kind");
+    await refused(hashed([house()], { barriers: [{ kind: "wall" }] }), "barrier 0 is not a list");
+    await refused(hashed([house()], { gates: [[lat]] }), "gate 0 must hold");
+    await refused(hashed([house({ kind: "castle" as never })]), "building 0 has an unknown kind");
+    await refused(hashed([house({ ring: [lat, lon, Infinity, lon, lat, lon] })]), "building 0's ring has a point");
+    await refused(hashed([house(), house()]), "building 1 has no id of its own");
+    // Out of range: floors, ring sizes, buildings per block (the limits).
+    await refused(hashed([house({ floors: 0 })]), "floors outside 1 to 100");
+    await refused(hashed([house({ floors: 101 })]), "floors outside 1 to 100");
+    await refused(hashed([house({ ring: [lat, lon, lat + 1e-4, lon] })]), "building 0's ring must hold 3 to 5");
+    await refused(hashed([house({ ring: [...square(lat, lon), lat + 2e-4, lon, lat + 2e-4, lon + 1e-4, lat + 3e-4, lon] })]), "building 0's ring must hold 3 to 5");
+    await refused(hashed([1, 2, 3].map((n) => house({ id: n }))), "more than 2 buildings");
+    // Not this block's: a building anchored in the next block, water past the margin, a line not touching it, a gate outside it.
+    await refused(hashed([house({ ring: square(g.north + 1e-5, lon) })]), "building 0 belongs to another block");
+    await refused(hashed([house()], { water: [[square(g.north + 0.001, lon)]] }), "water 0 ring 0 lies outside the block");
+    await refused(hashed([house()], { barriers: [{ kind: "wall", line: [g.north + 0.001, lon, g.north + 0.002, lon] }] }), "barrier 0 does not touch the block");
+    await refused(hashed([house()], { gates: [[g.north + 1e-5, lon]] }), "gate 0 lies outside the block");
+    expect(db.prepare("SELECT COUNT(*) AS n FROM map_blocks").get()).toEqual({ n: 0 });
+    // Within the limits, inside the block plus its margin (50 m), lines crossing it whole: stored, field by field.
+    const ok = hashed([house({ floors: 100 }), house({ id: 8, ring: [lat, lon + 2e-4, lat + 1e-4, lon + 3e-4, lat + 2e-4, lon + 2e-4, lat + 1e-4, lon + 1e-4, lat + 5e-5, lon + 2e-4] })], {
+      water: [[square(g.south - 3e-4, lon)]],
+      bridges: [[g.south - 0.01, lon, g.north + 0.01, lon]],
+      barriers: [{ kind: "tree_row", line: [lat, lon, lat, lon + 1e-4] }],
+      gates: [[lat, lon]],
+    });
+    (ok.buildings[0] as unknown as Record<string, unknown>).note = "x".repeat(50);
+    (ok.barriers[0] as unknown as Record<string, unknown>).note = "y".repeat(50);
+    expect(await upload([ok])).toEqual({ status: 200, stored: [id] });
+    const stored = (db.prepare("SELECT block FROM map_blocks").get() as { block: string }).block;
+    expect(stored).not.toContain("x".repeat(50));
+    expect(stored).not.toContain("y".repeat(50));
+  });
+
+  it("limits lookups and uploads per account per window", async () => {
+    let now = T0;
+    const { a, account, lookup, upload } = await setup({ now: () => now, limits: { lookupsPerAccount: 2, uploadsPerAccount: 1 } });
+    await a.issue(undefined, "recruit", STREAMED);
+    const id = blockAt(AT.lat, AT.lon);
+    expect((await lookup([{ id }])).status).toBe(200);
+    expect((await lookup([{ id }])).status).toBe(200);
+    const over = await lookup([{ id }]);
+    expect(over).toMatchObject({ status: 429, code: "rate_limited" });
+    expect(over.retryAfter).toBeGreaterThan(0);
+    expect((await upload([block(3)])).status).toBe(200);
+    expect(await upload([block(4)])).toMatchObject({ status: 429, code: "rate_limited" });
+    // Per account: another one may still; the next window, this one too.
+    expect((await lookup([{ id }], (await account()).token)).status).toBe(200);
+    now += 3_600_000;
+    expect((await lookup([{ id }])).status).toBe(200);
+    expect((await upload([block(4)])).status).toBe(200);
   });
 
   it("an upload may be larger than other requests, up to its own cap", async () => {

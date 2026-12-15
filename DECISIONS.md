@@ -1131,7 +1131,9 @@ Every choice the spec left open, and every simplification, in one place.
   it under the page. Ignored by the main config, like `prod.spec.ts`.
 - **Rate and size limits** (`LIMITS` in `web/server/api.ts`, overridden
   through `ApiOptions.limits`, not environment variables): per hour, 20
-  accounts per client IP, 60 issued matches and 60 claims per account;
+  accounts per client IP, 60 issued matches, 60 claims, 600 block lookups
+  and 1500 block uploads per account (a load looks up once, and uploads
+  once per Overpass batch of 6 blocks: about 25 for a map nobody cached);
   past one, 429 `rate_limited` with `Retry-After` (seconds) and
   `retryAfter` in the body. The windows are fixed and aligned on the
   clock, the counts in memory and cleared when the window turns, so they
@@ -1238,12 +1240,32 @@ Every choice the spec left open, and every simplification, in one place.
   latest upload wins**, so uploading an older version again makes it
   current again. The server checks each uploaded block's schema (400
   `bad_schema`; a lookup on another schema too) and recomputes its hash
-  with the browser's `makeCachedBlock`, keeping only its known fields (400
-  `bad_block`); every block must touch the play area (the blocks the map
+  with the browser's `makeCachedBlock` (400 `bad_block`, below); every block must touch the play area (the blocks the map
   loader loads: wave-8 radius + block margin + one cell diagonal) of a
   match issued to the uploader whose run is not stored yet, else the whole
   upload is refused (403 `not_in_match`). Uploads have their own body cap
   (4 MiB, `LIMITS.blockBodyBytes`): a dense block alone passes 64 KiB.
+- **An uploaded block must have the shape of a block from Overpass**
+  (`checkBlock`, `web/server/blocks.ts`): the server can't tell a real
+  block from a made-up one without Overpass, and the hash alone would let
+  through a block that breaks every client's `projectBlock` (`water: [5]`)
+  or carries fields the hash doesn't cover. So it checks the structure
+  (flat lat/lon arrays of even length and valid points, each water area a
+  non-empty list of rings, known building and barrier kinds, a unique
+  positive id per building) and the client's own rules: the id is a block
+  of the grid, each building's smallest (lat, lon) vertex lies in it, each
+  gate too (`blockAt`), every water vertex lies in the block plus its
+  margin (`block_margin_m`, 50 m: clipped water stays within 0.1 m of it),
+  and every bridge and barrier line touches that box (they are kept whole,
+  so a long city wall may run far past it). Floors lie in 1 to 1000, a
+  ring has at least 3 vertices and a building ring, bridge or barrier at
+  most 2000 (one OSM way's cap; stitched water rings are bounded by the
+  body cap only), and a block holds at most 5000 buildings (the densest
+  Marais block holds 116); these are `LIMITS` too. The block is then
+  rebuilt field by field, so nothing unchecked is stored. The first failing
+  block refuses the whole upload with 400 `{ code: "bad_block", block,
+  error }`, the error naming the block and the reason, and nothing of
+  that request is stored.
 - **The map loader asks the server before Overpass** (`MapLoader`'s
   `server`): one lookup per load, so waves 1–2 still wait only on their
   own blocks. **The server's copy wins** over a different local one and

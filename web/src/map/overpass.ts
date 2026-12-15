@@ -162,7 +162,7 @@ export function stitchRings(parts: LatLonPt[][]): LatLonPt[][] {
 
 /// Whether segment p–q meets the closed box [s, w, n, e] (Liang–Barsky:
 /// the segment's parameter range inside each edge's half-plane stays non-empty).
-function segmentMeetsBox(p: Pt, q: Pt, [s, w, n, e]: number[]): boolean {
+export function segmentMeetsBox(p: Pt, q: Pt, [s, w, n, e]: number[]): boolean {
   let t0 = 0;
   let t1 = 1;
   const d = [q[0] - p[0], q[1] - p[1]];
