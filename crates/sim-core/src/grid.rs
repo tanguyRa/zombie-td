@@ -46,6 +46,20 @@ pub struct BuildingInfo {
     pub cell_count: u32,
 }
 
+/// A garrison's reach mask (DECISIONS.md, "Garrison reach"): the cells
+/// of a box around its building (`w` × `h` cells from column `cx`, row
+/// `cy`), each holding the distance from its centre to the building's
+/// polygon (0 inside), row by row. Empty: the tower reaches in a circle
+/// around its (x, y).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reach {
+    pub cx: usize,
+    pub cy: usize,
+    pub w: usize,
+    pub h: usize,
+    pub dist: Vec<f32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Grid {
     pub w: usize,
@@ -480,6 +494,28 @@ impl Grid {
                 self.enclosed_cells_removed += 1;
             }
         }
+    }
+
+    /// The reach mask of a garrison in `building` with range `range_m`: the
+    /// building's bounding box grown by the range, clipped to the grid.
+    pub fn reach(&self, building: u32, range_m: f32) -> Reach {
+        let poly = &self.buildings[building as usize].polygon;
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &[x, y] in poly {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        let cx = ((x0 - range_m) / self.cell).max(0.0) as usize;
+        let cy = ((y0 - range_m) / self.cell).max(0.0) as usize;
+        let w = (((x1 + range_m) / self.cell) as usize).min(self.w - 1) + 1 - cx;
+        let h = (((y1 + range_m) / self.cell) as usize).min(self.h - 1) + 1 - cy;
+        let mut dist = Vec::with_capacity(w * h);
+        for y in cy..cy + h {
+            for x in cx..cx + w {
+                let [px, py] = self.cell_center(y * self.w + x);
+                dist.push(if level::point_in_polygon(px, py, poly) { 0.0 } else { level::dist2_to_polygon_edge(px, py, poly).sqrt() });
+            }
+        }
+        Reach { cx, cy, w, h, dist }
     }
 
     #[inline]

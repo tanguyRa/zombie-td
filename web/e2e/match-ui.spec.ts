@@ -8,6 +8,27 @@ import { centreOn, clickCard, clickKeep, clickSim, CORNERS, dragSim, expectApart
 
 const MARAIS = "Paris — Le Marais";
 
+/** A garrison's reach is drawn around its building, not as a circle: every
+ *  point of `outline` is `r` from the building's walls (drawn around its
+ *  convex hull, so up to a metre more beside a notch). */
+function expectAround(outline: number[][], polygon: number[][], r: number) {
+  const dist = ([x, y]: number[]) => {
+    let best = Infinity;
+    for (let i = 0; i < polygon.length; i++) {
+      const [[ax, ay], [bx, by]] = [polygon[i], polygon[(i + 1) % polygon.length]];
+      const [dx, dy] = [bx - ax, by - ay];
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+    }
+    return best;
+  };
+  expect(outline.length).toBeGreaterThan(8);
+  for (const pt of outline) {
+    expect(dist(pt)).toBeGreaterThan(r - 0.01);
+    expect(dist(pt)).toBeLessThan(r + 1);
+  }
+}
+
 /** The first value of an SVG arc's stroke-dasharray (its length, out of a pathLength of 100). */
 const arcLength = (page: Page, id: string) => page.locator(`#${id}`).evaluate((e) => parseFloat(e.getAttribute("stroke-dasharray")!));
 
@@ -543,11 +564,23 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   // Hunting rifles over a building: its 55 m × that building's band scale
   // (the range the garrison will have), gone once the card is placed.
   const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50 && x.scale !== 1)?.index))!;
-  const scale = (await hookWith(page, (h, i) => h.buildings[i].scale, b))!;
-  await clickCard(page, 0);
+  const { scale, polygon } = (await hookWith(page, (h, i) => h.buildings[i], b))!;
   const p = (await hookWith(page, (h, i) => h.buildingPoint(i), b))!;
+  const outlines = () => hook(page, (h) => h.drawn.reach?.outlines ?? []);
+  // A mortar over it: its reach and its dead zone drawn around the walls.
+  await clickCard(page, 4);
+  await clickSim(page, p[0], p[1]);
+  await expect.poll(reach).toEqual({ on: true, reach: { radius: 90 * scale, deadZone: 20 } });
+  const [outer, inner] = await outlines();
+  expectAround(outer, polygon, 90 * scale);
+  expectAround(inner, polygon, 20);
+  await page.keyboard.press("Escape");
+  await clickCard(page, 0);
   await clickSim(page, p[0], p[1]);
   await expect.poll(reach).toEqual({ on: true, reach: { radius: 55 * scale, deadZone: 0 } });
+  const rifles = await outlines();
+  expect(rifles.length).toBe(1);
+  expectAround(rifles[0], polygon, 55 * scale);
   expect(await uiAction(page, () => page.locator("#sel-place").click())).toBeNull();
   await expect.poll(reach).toEqual({ on: false, reach: null });
 });
@@ -856,7 +889,7 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
       const s = await centreOn(page, p[0], p[1]);
       await page.mouse.move(s.x + 1, s.y);
       await page.mouse.move(s.x, s.y);
-      await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[b.band]} building · range ${(40 * b.scale).toFixed(0)} m`);
+      await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[b.band]} building · range ${(40 * b.scale).toFixed(0)} m around the building`);
       // The targeting ring around the pointer: that same range.
       await expect.poll(() => hook(page, (h) => h.drawn.reach?.radius)).toBeCloseTo(40 * b.scale, 4);
       await clickSim(page, p[0], p[1]);
@@ -871,6 +904,14 @@ test("invalid plays are refused with the core's reason", async ({ page }) => {
   const scales = await hookWith(page, (h, k) => k.map((i) => h.buildings[i].scale), inner.slice(0, 3));
   expect(new Set(scales).size).toBeGreaterThan(1);
   for (const [i, k] of inner.slice(0, 3).entries()) expect(await hookWith(page, (h, b) => h.towers.find((t) => t.building === b)!.range, k)).toBeCloseTo(40 * scales[i], 4);
+  // Each one's reach is drawn around its building's walls, not as a circle.
+  await expect.poll(() => hook(page, (h) => h.drawn.ranges.map((r) => r.building).sort((x, y) => x - y))).toEqual([...inner.slice(0, 3)].sort((x, y) => x - y));
+  const ranges = await hook(page, (h) => h.drawn.ranges);
+  for (const [i, k] of inner.slice(0, 3).entries()) {
+    const rings = ranges.find((r) => r.building === k)!.rings;
+    expect(rings.length).toBe(1);
+    expectAround(rings[0], (await hookWith(page, (h, b) => h.buildings[b].polygon, k))!, 40 * scales[i]);
+  }
   await expect(page.locator("#h-supply")).toHaveText("11");
   const e3 = await hookWith(page, (h, k) => h.playCard(2, { buildings: [k] }), inner[0]);
   expect(e3).toMatchObject({ error: "building_has_card", message: "that building already holds a card" });

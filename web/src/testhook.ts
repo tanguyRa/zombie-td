@@ -37,12 +37,16 @@ import { TOWER_STRIDE } from "./protocol";
 
 /** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
  *  disc, next ring), the number of agents drawn, and the targeting ring (its
- *  centre in sim meters, radius and dead zone) or null. */
+ *  centre in sim meters, radius and dead zone, and a garrison card's reach
+ *  outlines around the hovered building: empty for a circle) or null. */
 export interface Drawn {
   layers: string[];
   fogRadius: { revealed: number; next: number };
   agents: number;
-  reach: { at: number[]; radius: number; deadZone: number } | null;
+  reach: { at: number[]; radius: number; deadZone: number; outlines: number[][][] } | null;
+  /** Placed garrisons' reach as drawn (the "ranges" layer): their building
+   *  grown by the range, then by the dead zone (a hole) if any. */
+  ranges: { building: number; rings: number[][][] }[];
   /** Fuel ditch cells drawn burning (in flame colour). */
   ditchesBurning: number;
   /** The occupancy labels drawn on safe zones ("12/40"), by building. */
@@ -93,6 +97,8 @@ export interface HookBuilding {
   band: number;
   /** What a building card here scales its stat by (a garrison: its range). */
   scale: number;
+  /** Its outline, sim meters. */
+  polygon: number[][];
 }
 
 /** What main.ts hands to the hook: live views of its state and its own UI entry points. */
@@ -115,7 +121,7 @@ export interface TestHookDeps {
   lures(): Float32Array<ArrayBufferLike>;
   level(): StaticLevel | null;
   placeName(): string | null;
-  buildings(): (HookBuilding & { polygon: number[][] })[];
+  buildings(): HookBuilding[];
   /** The result panel's kind (wave_won, wave_lost, match_won) or null when hidden. */
   result(): string | null;
   toast(): string;
@@ -303,7 +309,7 @@ export function installTestHook(d: TestHookDeps): (m: FromWorker) => boolean {
       return out;
     },
     get buildings() {
-      return d.buildings().map(({ index, x, y, area, floors, cells, wave, band, scale }) => ({ index, x, y, area, floors, cells, wave, band, scale }));
+      return d.buildings().map(({ index, x, y, area, floors, cells, wave, band, scale, polygon }) => ({ index, x, y, area, floors, cells, wave, band, scale, polygon }));
     },
     get level() {
       const l = d.level();

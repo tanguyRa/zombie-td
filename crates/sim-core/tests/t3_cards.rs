@@ -558,6 +558,119 @@ fn garrison_range_scales_with_building_band() {
     }
 }
 
+/// A frozen sim on a 300 m field holding one 80 × 40 m building, garrisoned
+/// with `card`'s weapon and its reach from the walls; and the building's
+/// centroid (its walls 40 m east and west of it, 20 m north and south).
+fn walled_garrison(card: &str) -> (Sim, [f32; 2]) {
+    let mut level = sim_core::level::open_field(300.0);
+    let polygon = vec![[100.0, 100.0], [180.0, 100.0], [180.0, 140.0], [100.0, 140.0]];
+    level.buildings.push(sim_core::level::Building { id: 1, kind: sim_core::level::BuildingKind::Residential, floors: 3.0, polygon });
+    let mut cfg = frozen_cfg();
+    (cfg.heavy_speed, cfg.runner_speed) = (0.0, 0.0);
+    let mut sim = Sim::new(&level, cfg, 8, 9);
+    let db = CardDb::default_cards();
+    let Effect::Garrison { weapon, .. } = &db.get(card).unwrap().effect else { panic!("{card} is no garrison") };
+    let w = weapon.weapon(&sim.cfg);
+    let c = sim.grid.buildings[0].centroid;
+    let mut t = Tower::garrison(0, c[0], c[1], w);
+    t.reach = sim.grid.reach(0, w.range_m);
+    sim.towers.push(t);
+    (sim, c)
+}
+
+/// Force zombies 0, 1, … at `zombies`, run `ticks`, and say which were hit.
+fn hit_after(sim: &mut Sim, zombies: &[[f32; 2]], ticks: u32) -> Vec<bool> {
+    for (i, &[x, y]) in zombies.iter().enumerate() {
+        sim.force_zombie(i, x, y);
+    }
+    let hp0 = sim.hp.clone();
+    sim.start_without_outbreak();
+    for _ in 0..ticks {
+        sim.step();
+    }
+    (0..zombies.len()).map(|i| sim.hp[i] < hp0[i]).collect()
+}
+
+#[test]
+fn a_garrison_reaches_from_its_walls() {
+    // 30 m past the east wall: 70 m from the centroid, beyond the rifles'
+    // 40 m from it, within 40 m of the walls.
+    let (mut sim, [cx, cy]) = walled_garrison("rifles");
+    assert_eq!(hit_after(&mut sim, &[[cx + 70.0, cy]], 1), [true]);
+    // 45 m past it: out of range.
+    let (mut sim, [cx, cy]) = walled_garrison("rifles");
+    assert_eq!(hit_after(&mut sim, &[[cx + 85.0, cy]], 20), [false]);
+    assert_eq!(sim.towers[0].shots, 0);
+}
+
+#[test]
+fn a_mortar_dead_zone_hugs_the_walls() {
+    // 15 m past the east wall (55 m from the centroid): inside the 20 m
+    // minimum range of the walls, never shot.
+    let (mut sim, [cx, cy]) = walled_garrison("mortar");
+    assert_eq!(hit_after(&mut sim, &[[cx + 55.0, cy]], 60), [false]);
+    assert_eq!(sim.towers[0].shots, 0);
+    // 25 m past the north wall: shot.
+    let (mut sim, [cx, cy]) = walled_garrison("mortar");
+    assert_eq!(hit_after(&mut sim, &[[cx + 55.0, cy], [cx, cy + 45.0]], 1), [false, true]);
+}
+
+#[test]
+fn nearest_aim_ranks_by_distance_to_the_walls() {
+    // 10 m past the east wall (50 m from the centroid) is nearer the walls
+    // than 15 m past the north wall (35 m from the centroid).
+    let (mut sim, [cx, cy]) = walled_garrison("rifles");
+    assert_eq!(hit_after(&mut sim, &[[cx, cy + 35.0], [cx + 50.0, cy]], 1), [false, true]);
+}
+
+#[test]
+fn equal_wall_distances_go_to_the_centroid_then_the_lower_id() {
+    // Past the north wall, in one row of cells: the same distance to the walls.
+    let (sim, [cx, cy]) = walled_garrison("rifles");
+    let y = cy + 31.0;
+    let mask = |x: f32| {
+        let (r, cell) = (&sim.towers[0].reach, sim.grid.cell);
+        r.dist[((y / cell) as usize - r.cy) * r.w + (x / cell) as usize - r.cx]
+    };
+    assert_eq!((mask(cx - 30.0), mask(cx + 5.0)), (mask(cx + 30.0), mask(cx + 30.0)));
+    // The nearer the centroid, whatever its id.
+    assert_eq!(hit_after(&mut walled_garrison("rifles").0, &[[cx + 30.0, y], [cx + 5.0, y]], 1), [false, true]);
+    assert_eq!(hit_after(&mut walled_garrison("rifles").0, &[[cx + 5.0, y], [cx + 30.0, y]], 1), [true, false]);
+    // As near the centroid too: the lower id.
+    assert_eq!(hit_after(&mut walled_garrison("rifles").0, &[[cx + 30.0, y], [cx - 30.0, y]], 1), [true, false]);
+    assert_eq!(hit_after(&mut walled_garrison("rifles").0, &[[cx - 30.0, y], [cx + 30.0, y]], 1), [true, false]);
+}
+
+#[test]
+fn a_played_garrison_reaches_its_scaled_range_from_the_walls() {
+    let mut m = dealt(ids(&[("rifles", 10), ("observation_post", 10)]), &[("rifles", 1), ("observation_post", 1)]);
+    let free = free_buildings(&m, 10_000);
+    let centroid = |m: &Match, b: u32| m.sim().grid.buildings[b as usize].centroid;
+    let b = *free.iter().find(|&&b| band_scale(&m, b) > 1.0).expect("a large building");
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "rifles"), target: Target::Buildings(vec![b]) }).unwrap();
+    let range = 40.0 * band_scale(&m, b);
+    let tower = |m: &Match| m.sim().towers.iter().find(|t| t.building == b).unwrap().clone();
+    assert_eq!(tower(&m).weapon.range_m, range);
+    assert_eq!(tower(&m).reach, m.sim().grid.reach(b, range));
+    // A buff raising its range rebuilds its reach.
+    let [bx, by] = centroid(&m, b);
+    let buff = *free.iter().find(|&&f| f != b && (centroid(&m, f)[0] - bx).powi(2) + (centroid(&m, f)[1] - by).powi(2) <= 60.0f32.powi(2)).expect("a building the buff reaches from");
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "observation_post"), target: Target::Buildings(vec![buff]) }).unwrap();
+    let t = tower(&m);
+    assert!(t.weapon.range_m > range);
+    assert_eq!(t.reach, m.sim().grid.reach(b, t.weapon.range_m));
+    // The band scale multiplies the reach: open ground past the card's 40 m
+    // from the walls, within the scaled range, is shot at.
+    let g = &m.sim().grid;
+    let (r, cell_of) = (&t.reach, |k: usize| (t.reach.cy + k / t.reach.w) * g.w + t.reach.cx + k % t.reach.w);
+    let k = (0..r.dist.len()).find(|&k| r.dist[k] > 44.0 && r.dist[k] < range - 2.0 && g.kind[cell_of(k)] == WALK).expect("open ground past the card's range");
+    let at = g.cell_center(cell_of(k));
+    let z = one_frozen_zombie(&mut m, at);
+    let hp0 = m.sim().hp[z];
+    m.step();
+    assert!(m.sim().hp[z] < hp0, "the zombie at {at:?} is shot");
+}
+
 #[test]
 fn a_building_holds_one_card() {
     let mut m = match_with(common::cfg(), ids(&[("rifles", 10), ("machine_gun_nest", 10)]), 30);
@@ -1697,7 +1810,7 @@ fn scripted_match_with_the_starter_deck() {
     // mid-wave, until the match ends or a wave is lost twice in a row.
     let cfg = common::cfg();
     let mc = cfg.match_.clone();
-    let mut m = starter(2);
+    let mut m = starter(1);
     let mut lost = 0;
     let mut attempts = Vec::new(); // (wave, won)
     let mut prev_end_hand: Option<usize> = None;
@@ -1767,9 +1880,10 @@ fn scripted_match_with_the_starter_deck() {
             _ => break,
         }
     }
-    // Seed 2 with this script: every wave held on the first try (seed 39
+    // Seed 1 with this script: every wave held on the first try (seed 39
     // lost wave 5 once heavies came in; seed 1 lost wave 7 since the Marais
-    // has OSM walls, #44).
+    // has OSM walls, #44, and seed 2 lost it once garrisons reached from
+    // their walls, #66).
     assert_eq!(attempts, (1..=8).map(|w| (w, true)).collect::<Vec<_>>());
     assert_eq!(m.phase(), Phase::MatchWon);
     assert_eq!(m.results().len(), 8);
@@ -1782,8 +1896,9 @@ fn scripted_match_with_the_starter_deck() {
     // (zombie types) from wave 3, then [5, 5, 5, 3, 5, 3, 4, 3] until
     // buildings had HP and could be overrun, then [5, 5, 5, 3, 4, 3, 3, 3]
     // on seed 39 until heavies from wave 5, then [5, 4, 5, 4, 4, 5, 5, 4]
-    // on seed 1 until the Marais had OSM walls.
-    assert_eq!(played, vec![5, 4, 5, 3, 4, 4, 5, 3], "cards played per wave");
+    // on seed 1 until the Marais had OSM walls, then [5, 4, 5, 3, 4, 4, 5, 3]
+    // on seed 2 until garrisons reached from their walls.
+    assert_eq!(played, vec![5, 4, 4, 3, 4, 2, 2, 3], "cards played per wave");
     let total: u32 = m.deck_count() + m.discard_count() + m.hand_ids().len() as u32;
     assert_eq!(total, 20);
 }

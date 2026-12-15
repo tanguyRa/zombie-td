@@ -173,6 +173,8 @@ building's band:
 
 ### Kill: garrisons (P, building; range scales)
 
+Range is measured from the building's walls, not its centre (a mortar's dead zone too).
+
 | Card | Rarity | Cost | Buildings | Range | Damage | Shots/s | Notes |
 |---|---|---|---|---|---|---|---|
 | Militia *(existing)* | common | 2 | 4 | 25 m | 34 | 1 | |

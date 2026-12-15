@@ -4,7 +4,7 @@
 use crate::cards::{Aim, Behaviour};
 use crate::config::Config;
 use crate::field::{self, Dial, FieldGrid, Mode, DIR_UNIT, INF};
-use crate::grid::{Grid, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WATER};
+use crate::grid::{Grid, Reach, BUILDING, FENCE, GATE, NO_BUILDING, WALK, WATER};
 use crate::level::{self, BuildingKind, LevelPack};
 use crate::rng::Pcg32;
 
@@ -180,6 +180,10 @@ pub struct Tower {
     /// Cells next to the building (any kind): the open ones are where
     /// zombies attack it and where its people come out.
     pub doors: Vec<u32>,
+    /// A match garrison's reach from its building's walls (`Grid::reach`,
+    /// rebuilt when its range changes). Empty: it reaches in a circle around
+    /// (x, y), like a unit.
+    pub reach: Reach,
 }
 
 /// A timed area attack (airstrike, napalm): `pulses_left` pulses of
@@ -267,11 +271,11 @@ impl Lure {
 impl Tower {
     /// A static garrison in `building`, at (x, y), active at once.
     pub fn garrison(building: u32, x: f32, y: f32, weapon: Weapon) -> Tower {
-        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from: 0, path: Vec::new(), speed_m_tick: 0.0, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0, reach: Reach::default() }
     }
     /// A unit (no building) that starts acting at sim tick `active_from`.
     pub fn unit(x: f32, y: f32, weapon: Weapon, active_from: u32, path: Vec<[f32; 2]>, speed_m_tick: f32) -> Tower {
-        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0 }
+        Tower { building: NO_BUILDING, x, y, cooldown: 0, shots: 0, kills: 0, weapon, active_from, path, speed_m_tick, hp: 0.0, max_hp: 0.0, crew: 0, capacity: 0, train_ticks: 0, doors: Vec::new(), agent: NONE, behaviour: Behaviour::Hunt, home: [0.0, 0.0], radius_m: 0.0, reach: Reach::default() }
     }
     /// A safe zone in `building`, at (x, y), for `capacity` civilians,
     /// empty. It has no weapon.
@@ -1375,14 +1379,45 @@ impl Sim {
     /// `nearest_slot_beyond`, picking the agent `aim` says instead of the
     /// nearest.
     fn aimed_slot_beyond(&self, x: f32, y: f32, r: f32, min_r: f32, state: u8, skip: usize, aim: Aim) -> Option<(usize, f32, usize)> {
-        let min2 = min_r * min_r;
+        let (min2, r2) = (min_r * min_r, r * r);
+        self.aimed_slot_in([x - r, y - r, x + r, y + r], state, skip, aim, |k| {
+            let (dx, dy) = (self.hx[k] - x, self.hy[k] - y);
+            let d2 = dx * dx + dy * dy;
+            (d2 <= r2 && d2 >= min2).then_some((d2, d2))
+        })
+        .map(|(j, (d2, _), k)| (j, d2, k))
+    }
+
+    /// The zombie a garrison with a reach mask shoots (DECISIONS.md,
+    /// "Garrison reach"): its mask at the zombie's hash-time cell within
+    /// [min range, range], ranked by the mask distance, then the distance to
+    /// the tower's centroid, then the agent id. Its slot, as the hash holds it.
+    fn reach_slot(&self, t: &Tower) -> Option<(usize, usize)> {
+        let (re, w, cell) = (&t.reach, t.weapon, self.grid.cell);
+        let bounds = [re.cx as f32 * cell, re.cy as f32 * cell, (re.cx + re.w) as f32 * cell, (re.cy + re.h) as f32 * cell];
+        self.aimed_slot_in(bounds, ZOMBIE, usize::MAX, w.aim, |k| {
+            let (cx, cy) = ((self.hx[k] / cell) as usize, (self.hy[k] / cell) as usize);
+            if cx < re.cx || cy < re.cy || cx >= re.cx + re.w || cy >= re.cy + re.h {
+                return None;
+            }
+            let d = re.dist[(cy - re.cy) * re.w + cx - re.cx];
+            let (dx, dy) = (self.hx[k] - t.x, self.hy[k] - t.y);
+            (d <= w.range_m && d >= w.min_range_m).then_some((d, dx * dx + dy * dy))
+        })
+        .map(|(j, _, k)| (j, k))
+    }
+
+    /// The agent in `state` (or any prey for `PREY`) in the hash buckets
+    /// over `[x0, y0, x1, y1]`, excluding `skip`, that `aim` picks by the
+    /// distance `key` gives its slot (None: out of reach) and its tie-break,
+    /// then the lowest agent index.
+    fn aimed_slot_in(&self, [x0, y0, x1, y1]: [f32; 4], state: u8, skip: usize, aim: Aim, key: impl Fn(usize) -> Option<(f32, f32)>) -> Option<(usize, (f32, f32), usize)> {
         let bm = self.bucket_m;
-        let bx0 = (((x - r) / bm).max(0.0)) as usize;
-        let by0 = (((y - r) / bm).max(0.0)) as usize;
-        let bx1 = (((x + r) / bm) as usize).min(self.hash_w - 1);
-        let by1 = (((y + r) / bm) as usize).min(self.hash_h - 1);
-        let mut best: Option<(usize, f32, usize)> = None;
-        let r2 = r * r;
+        let bx0 = ((x0 / bm).max(0.0)) as usize;
+        let by0 = ((y0 / bm).max(0.0)) as usize;
+        let bx1 = ((x1 / bm) as usize).min(self.hash_w - 1);
+        let by1 = ((y1 / bm) as usize).min(self.hash_h - 1);
+        let mut best: Option<(usize, (f32, f32), usize)> = None;
         for by in by0..=by1 {
             for bx in bx0..=bx1 {
                 let b = by * self.hash_w + bx;
@@ -1393,26 +1428,22 @@ impl Sim {
                 };
                 for k in range {
                     let k = k as usize;
-                    let (dx, dy) = (self.hx[k] - x, self.hy[k] - y);
                     let j = self.agent_ids[k] as usize;
                     let want = if state == PREY { is_prey(self.state[j]) } else { self.state[j] == state };
                     if j == skip || !want {
                         continue;
                     }
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > r2 || d2 < min2 {
-                        continue;
-                    }
+                    let Some(d) = key(k) else { continue };
                     let better = best.map_or(true, |(bj, bd, _)| {
-                        let nearer = d2 < bd || (d2 == bd && j < bj);
+                        let nearer = d < bd || (d == bd && j < bj);
                         match aim {
                             Aim::Nearest => nearer,
-                            Aim::Farthest => d2 > bd || (d2 == bd && j < bj),
+                            Aim::Farthest => d > bd || (d == bd && j < bj),
                             Aim::Toughest => self.hp[j] > self.hp[bj] || (self.hp[j] == self.hp[bj] && nearer),
                         }
                     });
                     if better {
-                        best = Some((j, d2, k));
+                        best = Some((j, d, k));
                     }
                 }
             }
@@ -2759,9 +2790,14 @@ impl Sim {
                     continue;
                 }
             }
-            let (tx, ty) = (self.towers[t].x, self.towers[t].y);
-            let w = self.towers[t].weapon;
-            if let Some((j, _, slot)) = self.aimed_slot_beyond(tx, ty, w.range_m, w.min_range_m, ZOMBIE, usize::MAX, w.aim) {
+            let tw = &self.towers[t];
+            let w = tw.weapon;
+            let target = if tw.reach.dist.is_empty() {
+                self.aimed_slot_beyond(tw.x, tw.y, w.range_m, w.min_range_m, ZOMBIE, usize::MAX, w.aim).map(|(j, _, slot)| (j, slot))
+            } else {
+                self.reach_slot(tw)
+            };
+            if let Some((j, slot)) = target {
                 self.towers[t].shots += 1;
                 self.towers[t].cooldown = w.period_ticks;
                 if w.splash_m > 0.0 {

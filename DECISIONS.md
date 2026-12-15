@@ -850,8 +850,8 @@ Every choice the spec left open, and every simplification, in one place.
 - **Scale by band** (`match.building_band_scale`, ×0.75 / ×1 / ×1.25 /
   ×1.5). Garrisons scale their weapon's `range_m` only: a mortar's
   minimum range, damage, fire rate and splash stay the card's. The scaled
-  range is the tower's own, so the range circles the browser draws show
-  it with no extra code.
+  range is the tower's own, so the reach outlines the browser draws show
+  it with no extra code (circles until "Garrison reach").
 - **One card per building.** A building card on a building that already
   holds one is refused with `building_has_card {building}`, "that
   building already holds a card", checked against the card structures
@@ -956,8 +956,9 @@ Every choice the spec left open, and every simplification, in one place.
   reused.
 - **Undo** is a placement history in the core (towers and fences in one
   stack). Clear undoes everything.
-- **Garrison targeting** uses the building's polygon centroid. There is no
-  line-of-sight check (spec: known simplification, listed in the report).
+- **Garrison targeting** reaches from the building's walls (was its
+  polygon centroid; see "Garrison reach"). There is no line-of-sight check
+  (spec: known simplification, listed in the report).
 
 ## Headless harness
 
@@ -4393,3 +4394,74 @@ never see a language.
   unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale
   for the French cases and checks the Progress screen holds none of the
   English catalogue's texts that French does not share.
+
+## Garrison reach
+
+- **A garrison reaches from its building's walls**, not its centroid
+  (#66): its soldiers fight from the roof, and a range taken from the
+  centroid of a big building barely cleared its own walls. Each match
+  garrison carries a reach mask (`Tower::reach`, `Grid::reach`): over the
+  building's bounding box grown by the range, one f32 per 2 m cell, the
+  distance from the cell centre to the building's polygon (0 inside). A
+  zombie is a target when `min range ≤ mask[its cell at hash time] ≤
+  range`; the edge is accurate to a cell, accepted.
+- **The band scale and buffs stay**: the range is still card range × band
+  scale × (1 + range bonuses). Larger buildings are taken as taller, with
+  more angles of fire, so they get both the footprint and the band bonus.
+- **A mortar's dead zone is measured from the walls too**: a dead ring
+  hugging the building, 20 m wide.
+- **Aim ranks by mask distance** (`Sim::reach_slot`): nearest the
+  smallest, farthest the largest, toughest the most HP then the nearest.
+  Equal mask distances go to the exact distance to the centroid (nearest:
+  the nearer, farthest: the farther), then to the lower agent id. The
+  circle scan (`aimed_slot_beyond`, units and everything else) and the
+  mask scan share one bucket loop (`aimed_slot_in`), keyed by
+  (distance², distance²) for a circle, so units shoot as before bit for
+  bit.
+- **Masks are rebuilt only when the range changes**:
+  `update_garrison_weapons` builds a new garrison's mask and rebuilds one
+  whose buffed range moved; a garrison whose range stays keeps its mask.
+  The mask is derived from the building and the range, so it is not in
+  the state hash. A landmark under a buffed mortar holds about 15,000
+  cells, each checked against every polygon edge once.
+- **Unchanged:** the tower's x, y (the centroid: icon, stats, buff reach),
+  unit weapons, a training center's militia, newcomer rings, which wave a
+  building belongs to, the bot's building picks, and the sandbox
+  `Sim::place_tower` (headless S2, the old single-wave mode), which has no
+  mask and still reaches in a circle.
+- **Browser:** `offsetOutline` (`web/src/ui/outline.ts`) grows a building
+  by r with rounded corners, around its convex hull: that matches the
+  core's mask except beside a notch wider than twice the range, where the
+  drawn line is at most a few centimetres out for the ranges in play. It
+  replaces the range circle of placed garrisons (`ranges` layer, the dead
+  zone as a hole) and the targeting ring of a garrison card over a
+  building (`reach`, the dead zone darkened); off a building, and for
+  other cards, the ring stays a circle. The hover tooltip reads "large
+  building · range 50 m around the building", and garrison card faces
+  say "Fires at zombies up to 40 m around the building." and "Can't fire
+  at zombies closer than 20 m to the building." (`cards.json` text is
+  unchanged). The test hook's buildings carry their polygon, and `drawn`
+  the outlines.
+- **Balance (no re-tune):** `sim-headless match --retries 2`, seeds 1–8,
+  before (3eacc9a) and after. Marais: 2/8 cleared all 8 waves before, 4/8
+  after (seeds 1, 4, 5, 7; before 3 and 7); wave 1 held on the first try
+  6/8 → 7/8; retries 23 → 16; civilians alive at the match's end, summed
+  over the 8 seeds, 10,021 → 21,046; zombies killed 59,576 → 51,138 and
+  bites 98,042 → 76,713 (outbreaks stopped sooner, fewer turned). Suburb:
+  8/8 cleared with no retry before and after; civilians alive 7,863 →
+  7,998, kills 825 → 682, bites 342 → 214. Garrisons on big buildings
+  cover more ground; the Marais, made of medium and large buildings, gains
+  most.
+- **Rules version 27** (`GOLDEN_HASHES`: final `c55eaffeb77507e7`; config,
+  cards and map hashes as in 26). Records of version 26 no longer verify,
+  accepted pre-launch. Moved: the golden record's abandoned wave-1 attempt
+  is cut 100 ticks in (200 won the wave by then), the streamed-record
+  test's wave 2 runs 80 ticks (300 won it), the starter-deck script runs
+  on seed 1 (seed 2 lost wave 7; plays [5, 4, 4, 3, 4, 2, 2, 3] cards per
+  wave), `sim-headless match` clears without a retry on seed 4 (33 needed
+  some), wave 1 of the golden record ends with 754 civilians (744), and
+  the not-enough-supply tamper test inserts a mulligan and the fixture
+  plays first (the script now empties every hand it can afford). The
+  browser match scenario still clears on seed 12, in 18,822 ticks (27,623)
+  with a pull-down and a repair. The fixture hashes (`native_hash.json`,
+  `match_hash.json`, `bot_prep_hash.json`) did not move.

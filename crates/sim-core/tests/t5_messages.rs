@@ -194,8 +194,9 @@ fn tampered_golden_diverges_in_words(check: &dyn Fn(String) -> String) {
     // 627 before garrison ranges scaled with the building's size band, 616
     // before buildings had HP, 597 on seed 1 before heavies (the golden
     // record is on seed 8 since), 751 on seed 8 before the Marais had OSM
-    // walls (on seed 12 since, #44).
-    assert_eq!(n, 744);
+    // walls (on seed 12 since, #44), 744 before garrisons reached from
+    // their walls (#66).
+    assert_eq!(n, 754);
     let mut rec = golden.clone();
     rec.end.waves[2].won = false;
     assert_eq!(outcome(&rec), "outcome wave 3 result: record says lost, replay gives won");

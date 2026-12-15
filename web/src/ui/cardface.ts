@@ -332,7 +332,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     long: (c) =>
       c.effect.type === "garrison_buff"
         ? `Garrisons in the area reach ${pct(c.effect.range_bonus)} farther.`
-        : `Fires at zombies up to ${fmt(weaponOf(c)?.range_m ?? 0)} m away.`,
+        : `Fires at zombies up to ${fmt(weaponOf(c)?.range_m ?? 0)} m ${c.effect.type === "garrison" ? "around the building" : "away"}.`,
   },
   damage: {
     name: "Damage",
@@ -363,7 +363,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
     name: "Dead zone",
     icon: "dead_zone",
     short: "Can't hit anything too close.",
-    long: (c) => `Can't fire at zombies closer than ${fmt(weaponOf(c)?.min_range_m ?? 0)} m. Cover it with another weapon or a fence.`,
+    long: (c) => `Can't fire at zombies closer than ${fmt(weaponOf(c)?.min_range_m ?? 0)} m${c.effect.type === "garrison" ? " to the building" : ""}. Cover it with another weapon or a fence.`,
   },
   splash: {
     name: "Splash",

@@ -9,8 +9,9 @@
 // tactical card mid-wave with a click on the map; a test bot (bot.ts, the
 // `sim-headless match` strategy) plays the rest through the test hook. Waves
 // run at the hook's test-only "as fast as possible" speed. Seed 12 clears it
-// in about 27,600 ticks (`node e2e/bot-check.mts 12` replays it under Node;
-// seed 14 no longer damaged a fence once the Marais had OSM walls).
+// in about 18,800 ticks (27,600 until garrisons reached from their walls;
+// `node e2e/bot-check.mts 12` replays it under Node; seed 14 no longer
+// damaged a fence once the Marais had OSM walls).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

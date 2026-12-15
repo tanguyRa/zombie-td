@@ -224,13 +224,13 @@ test("a played match is verified by the server and paid from its replay; a tampe
     expect(claim).toMatchObject({ matchId, paid: true, total: 1 });
     // Paid from the replay: wave 1 won, its civilians, by the payout rules.
     const stored = (await hookWith(page, (h, id) => h.profile.getMatch(id), matchId))!;
-    expect(stored.summary).toMatchObject({ wavesWon: 1, furthestWave: 2, savedPerWave: [744], retries: 0 });
+    expect(stored.summary).toMatchObject({ wavesWon: 1, furthestWave: 2, savedPerWave: [754], retries: 0 });
     const t = rewards.payout;
-    const civilians = Math.min(t.max_civilian_tickets, Math.floor(744 / t.civilians_per_ticket));
+    const civilians = Math.min(t.max_civilian_tickets, Math.floor(754 / t.civilians_per_ticket));
     expect(stored.payout).toEqual({ waveTickets: t.furthest_wave_tickets[1], clearedTickets: 0, civilianTickets: civilians, noRetryBonus: 0, total: t.furthest_wave_tickets[1] + civilians });
     const run = new DatabaseSync(db, { readOnly: true }).prepare("SELECT verdict, summary FROM runs WHERE match_id = ?").get(matchId) as { verdict: string; summary: string };
     expect(run.verdict).toBe("ok");
-    expect(JSON.parse(run.summary)).toMatchObject({ waves_won: 1, waves: [{ wave: 1, won: true, end_civilians: 744 }] });
+    expect(JSON.parse(run.summary)).toMatchObject({ waves_won: 1, waves: [{ wave: 1, won: true, end_civilians: 754 }] });
 
     // A record whose seed is not the issued one: refused, nothing paid.
     await page.locator("#payout-close").click();

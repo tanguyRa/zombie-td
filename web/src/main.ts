@@ -17,6 +17,7 @@ import { HandUi } from "./ui/hand";
 import { cardFace, gameNumbers, type CardDef } from "./ui/cardface";
 import { SPRITE } from "./ui/icons";
 import { installTooltip } from "./ui/tooltip";
+import { offsetOutline } from "./ui/outline";
 import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
 import type { Drawn } from "./testhook";
@@ -200,7 +201,7 @@ const BANDS = ["small", "medium", "large", "landmark"];
  *  there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
-  const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m`
+  const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m around the building`
     : e?.type === "garrison_buff" || e?.type === "broadcast" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
     : e?.type === "shelter" || e?.type === "training" ? `shelters ${Math.round(e.capacity * b.scale)}`
     : e?.type === "income" ? `+${Math.floor(e.supply * b.scale)} supply a wave`
@@ -1343,7 +1344,9 @@ let pdCache: {
   hp: Map<number, [number, number]>;
   /** Safe zones' [people inside, capacity]. */
   occupancy: Map<number, [number, number]>;
-  towerData: (Pt & { r: number })[];
+  /** Firing garrisons' reach: their building grown by the range, and by
+   *  the dead zone (a hole) when the weapon has one. */
+  towerData: { building: number; rings: number[][][] }[];
   unitData: Pt[];
   fenceData: FenceCell[];
   gateData: FenceCell[];
@@ -1370,14 +1373,20 @@ function placementData() {
   if (pdCache.t !== towers || pdCache.s !== structures) {
     const hp = new Map<number, [number, number]>();
     const occupancy = new Map<number, [number, number]>();
-    const towerData: (Pt & { r: number })[] = [];
+    const towerData: { building: number; rings: number[][][] }[] = [];
     const unitData: Pt[] = [];
+    // A garrison's dead zone is its card's (the band scales the range only).
+    const deadZone = new Map<number, number>();
+    for (const s of structures) {
+      const e = CARDS.get(s.card)?.effect;
+      if (s.kind.type === "garrison" && e?.type === "garrison") for (const b of s.kind.buildings) deadZone.set(b, e.weapon.min_range_m ?? 0);
+    }
     for (let i = 0; i < towers.length; i += TOWER_STRIDE) {
       if (towers[i] >= 0) {
         hp.set(towers[i], [towers[i + 5], towers[i + 6]]);
         if (towers[i + 8] > 0) occupancy.set(towers[i], [towers[i + 7], towers[i + 8]]);
-        // An overrun garrison no longer fires: no range circle. Safe zones and broadcast stations never fire.
-        else if (towers[i + 5] > 0 && towers[i + 3] > 0) towerData.push({ x: towers[i + 1], y: towers[i + 2], r: towers[i + 3] });
+        // An overrun garrison no longer fires: no reach drawn. Safe zones and broadcast stations never fire.
+        else if (towers[i + 5] > 0 && towers[i + 3] > 0) towerData.push({ building: towers[i], rings: reachRings(buildings[towers[i]].polygon, towers[i + 3], deadZone.get(towers[i]) ?? 0) });
       } else if (towers[i] === -1) unitData.push({ x: towers[i + 1], y: towers[i + 2] }); // soldiers on the map (-2) are agents
     }
     pdCache.t = towers;
@@ -1621,13 +1630,11 @@ function renderLayers(pos: F32, col: U8) {
         getLineColor: [120, 60, 180, 170],
         lineWidthMinPixels: 1.2,
       }),
-    new ScatterplotLayer({
+    new PolygonLayer({
       ...g,
       id: "ranges",
       data: towerData,
-      getPosition: (d: Pt) => [d.x, d.y],
-      getRadius: (d: { r: number }) => d.r,
-      radiusUnits: "meters",
+      getPolygon: (d: { rings: number[][][] }) => d.rings,
       stroked: true,
       getFillColor: [30, 170, 90, 22],
       getLineColor: [20, 140, 70, 150],
@@ -1863,7 +1870,20 @@ function renderLayers(pos: F32, col: U8) {
         getLineColor: draftOver() || sel.draftInfo?.error ? [230, 40, 40, 255] : [40, 40, 48, 255],
         lineWidthMinPixels: 2,
       }),
+    reach?.outlines.length &&
+      new PolygonLayer({
+        ...g,
+        id: "reach",
+        // A garrison card over a building: its reach from the walls, then the dead zone (darkened).
+        data: reach.outlines,
+        getPolygon: (d: number[][]) => d,
+        stroked: true,
+        getFillColor: (d: number[][]) => (d === reach.outlines[0] ? [...reach.rgb, 40] : [16, 18, 22, 110]),
+        getLineColor: [...reach.rgb, 230],
+        lineWidthMinPixels: 1.5,
+      }),
     reach &&
+      !reach.outlines.length &&
       new ScatterplotLayer({
         ...g,
         id: "reach",
@@ -1883,7 +1903,8 @@ function renderLayers(pos: F32, col: U8) {
     layers: (layers as { id: string }[]).map((l) => l.id),
     fogRadius: fogRadii(),
     agents: n,
-    reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone },
+    reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone, outlines: reach.outlines },
+    ranges: towerData,
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
@@ -1895,7 +1916,7 @@ function renderLayers(pos: F32, col: U8) {
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1911,14 +1932,23 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
 /** The selected card's reach around the pointer (a preview: nothing is sent),
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
  *  or a replay (read-only: nothing is targeted). A building card over a
- *  building: the range that building's band gives it (the core's rule). */
-function targetingRing(): { at: number[]; radius: number; deadZone: number; rgb: [number, number, number] } | null {
+ *  building: the range that building's band gives it (the core's rule),
+ *  and for a garrison its reach from the walls (`outlines`, else a circle). */
+function targetingRing(): { at: number[]; radius: number; deadZone: number; outlines: number[][][]; rgb: [number, number, number] } | null {
   if (!sel?.hover || isFence(sel) || !inGame() || replay) return null;
   const def = CARDS.get(sel.card.card);
   const r = def && cardFace(def).reach;
   if (!r) return null;
-  const scale = sel.card.target === "buildings" ? (buildings[sel.hoverBuilding]?.scale ?? 1) : 1;
-  return { at: sel.hover, radius: r.radius * scale, deadZone: r.deadZone, rgb: KIND_RGB[def.kind] };
+  const b = sel.card.target === "buildings" ? buildings[sel.hoverBuilding] : undefined;
+  const radius = r.radius * (b?.scale ?? 1);
+  const outlines = b && def.effect.type === "garrison" ? reachRings(b.polygon, radius, r.deadZone) : [];
+  return { at: sel.hover, radius, deadZone: r.deadZone, outlines, rgb: KIND_RGB[def.kind] };
+}
+
+/** A garrison's reach on the map: its building grown by the range, then
+ *  by the dead zone if it has one. */
+function reachRings(polygon: number[][], range: number, deadZone: number): number[][][] {
+  return deadZone > 0 ? [offsetOutline(polygon, range), offsetOutline(polygon, deadZone)] : [offsetOutline(polygon, range)];
 }
 
 function draftOver(): boolean {

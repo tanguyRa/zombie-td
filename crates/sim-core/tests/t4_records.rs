@@ -55,6 +55,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (24, "ba0b10722caf18fb", "cb6425e4cff8d40f", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (25, "ba0b10722caf18fb", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "e9b1fbac85820411"),
     (26, "c708883a8cf12683", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
+    (27, "c55eaffeb77507e7", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {
@@ -79,7 +80,8 @@ fn marais() -> &'static LevelPack {
 /// the Marais had OSM walls, #44, when it no longer damaged a fence):
 /// - wave 1: 30 idle prep ticks, plays, then a restart; an attempt with no
 ///   defence (lost); a retry; an attempt with plays abandoned by a retry
-///   200 ticks into the wave; then the real attempt;
+///   100 ticks into the wave (200 until garrisons reached from their
+///   walls, which won wave 1 by then); then the real attempt;
 /// - wave 2: a forced mulligan;
 /// - wave 3: the newest structure pulled down in its own prep (undo);
 /// - wave 4: an older garrison pulled down (refund);
@@ -106,7 +108,7 @@ fn scripted_match() -> Match {
     arc = 0;
     play_prep(&mut m, &mut arc, false);
     m.apply(Action::StartWave).unwrap();
-    run_wave(&mut m, true, 200);
+    run_wave(&mut m, true, 100);
     assert_eq!(m.phase(), Phase::Running);
     m.apply(Action::RetryWave).unwrap();
     let mut retried5 = false;
@@ -462,37 +464,54 @@ fn tamper_wrong_phase() {
     }
 }
 
-/// A prep card that costs more than the supply left: inserted before the
-/// first prep play where the hand holds one.
+/// A prep card that costs more than the supply left. The script plays every
+/// card it can afford, so its hands never outrun the supply: before the
+/// first prep play where it works, a mulligan (1 supply) and the fixture
+/// script's plays of the new hand are inserted, then a play of a card left
+/// over the supply.
 #[test]
 fn tamper_not_enough_supply() {
-    let r0 = prefix();
+    let r0 = scripted();
     let cfg = common::cfg();
-    let mut m = Match::new(marais(), cfg, r0.setup.to_setup()).unwrap();
+    let replay_to = |n: usize| {
+        let mut m = Match::new(marais(), cfg.clone(), r0.setup.to_setup()).unwrap();
+        for a in &r0.actions[..n] {
+            while m.tick() < a.tick {
+                m.step();
+            }
+            m.apply(a.action.clone()).unwrap();
+        }
+        m
+    };
     for (i, a) in r0.actions.iter().enumerate() {
+        if !matches!(a.action, Action::PlayCard { .. }) {
+            continue;
+        }
+        let mut m = replay_to(i);
         while m.tick() < a.tick {
             m.step();
         }
-        if m.phase() == Phase::Prep {
-            if let Some(h) = m.hand().into_iter().find(|h| h.kind != CardKind::Tactical && h.cost > m.supply()) {
-                let target = match h.kind {
-                    CardKind::Armament => Target::Buildings(vec![0]),
-                    _ => Target::Polyline(vec![m.center(), [m.center()[0] + 10.0, m.center()[1]]]),
-                };
-                let mut r = r0.clone();
-                r.actions.insert(i, sim_core::match_::LoggedAction { tick: a.tick, action: Action::PlayCard { hand_index: h.hand_index, target } });
-                match rejected(&r, level_map()) {
-                    VerifyError::IllegalAction { index, reason: ActionError::NotEnoughSupply { need, have }, .. } => {
-                        assert_eq!((index, need, have), (i, h.cost, m.supply()));
-                        return;
-                    }
-                    e => panic!("{e:?}"),
-                }
-            }
+        if m.phase() != Phase::Prep || !m.mulligan_available() {
+            continue;
         }
-        m.apply(a.action.clone()).unwrap();
+        let n = m.log().len();
+        m.apply(Action::Mulligan).unwrap();
+        sim_core::fixture::fixture_prep_plays(&mut m);
+        let Some(h) = m.hand().into_iter().find(|h| h.kind != CardKind::Tactical && h.cost > m.supply()) else { continue };
+        let mut inserted: Vec<_> = m.log()[n..].to_vec();
+        inserted.push(sim_core::match_::LoggedAction { tick: a.tick, action: Action::PlayCard { hand_index: h.hand_index, target: Target::Buildings(vec![0]) } });
+        let mut r = r0.clone();
+        let at = i + inserted.len() - 1;
+        r.actions.splice(i..i, inserted);
+        match rejected(&r, level_map()) {
+            VerifyError::IllegalAction { index, reason: ActionError::NotEnoughSupply { need, have }, .. } => {
+                assert_eq!((index, need, have), (at, h.cost, m.supply()));
+                return;
+            }
+            e => panic!("{e:?}"),
+        }
     }
-    panic!("no prep with a card over the supply left");
+    panic!("no prep where a mulligan leaves a card over the supply");
 }
 
 #[test]
@@ -659,7 +678,8 @@ fn chunks_fixture() -> (LevelPack, Vec<u64>, Vec<BuildingChunk>) {
     (shell, meta.initial_block_ids, chunks)
 }
 
-/// Wave 1 played (retried once if lost), wave 2 for 300 ticks.
+/// Wave 1 played (retried once if lost), wave 2 for 80 ticks (300 until
+/// garrisons reached from their walls, #66, which won it by then).
 fn play_streamed(m: &mut Match) {
     let mut arc = 0;
     play_prep(m, &mut arc, false);
@@ -675,7 +695,7 @@ fn play_streamed(m: &mut Match) {
     m.apply(Action::NextWave).unwrap();
     play_prep(m, &mut arc, false);
     m.apply(Action::StartWave).unwrap();
-    for _ in 0..300 {
+    for _ in 0..80 {
         if m.wave_tick() % 40 == 39 {
             play_tactical(m);
         }

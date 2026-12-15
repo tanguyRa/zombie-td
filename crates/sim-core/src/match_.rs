@@ -1787,7 +1787,8 @@ impl Match {
     /// Every garrison's weapon from its card: the range scaled by its
     /// building's band, then range and fire rate raised by the buffs whose
     /// radius (scaled by their own building's band) reaches its building,
-    /// bonuses adding up. Run whenever a garrison or a buff comes or goes.
+    /// bonuses adding up; its reach mask is rebuilt when its range changed.
+    /// Run whenever a garrison or a buff comes or goes.
     fn update_garrison_weapons(&mut self) {
         let mc = &self.cfg.match_;
         let sim = &mut self.state.sim;
@@ -1816,7 +1817,11 @@ impl Match {
                 }
             }
             let w = WeaponDef { fire_rate: def.fire_rate * (1.0 + rate_bonus), ..def }.weapon(&self.cfg);
-            t.weapon = Weapon { range_m: w.range_m * scale(b) * (1.0 + range_bonus), ..w };
+            let range_m = w.range_m * scale(b) * (1.0 + range_bonus);
+            if t.reach.dist.is_empty() || range_m != t.weapon.range_m {
+                t.reach = grid.reach(b, range_m);
+            }
+            t.weapon = Weapon { range_m, ..w };
         }
     }
 

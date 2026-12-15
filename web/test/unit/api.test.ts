@@ -192,7 +192,7 @@ describe("issued matches", () => {
     // The client claims a cleared elite match elsewhere; the replay says wave 1 won on the Marais.
     const first = await a.claim(m.matchId, run, summary({ matchId: "client-picked", tier: "elite", center: { lat: 1, lon: 1 }, mvpCard: "not-in-the-deck" }));
     expect(first).toMatchObject({ status: 200, paid: true });
-    expect(first.summary).toMatchObject({ matchId: m.matchId, tier: "recruit", wavesWon: 1, furthestWave: 2, savedPerWave: [744], retries: 0, center: { lat: 48.858, lon: 2.358 }, defendedRadiusM: 150, mvpCard: null });
+    expect(first.summary).toMatchObject({ matchId: m.matchId, tier: "recruit", wavesWon: 1, furthestWave: 2, savedPerWave: [754], retries: 0, center: { lat: 48.858, lon: 2.358 }, defendedRadiusM: 150, mvpCard: null });
     expect(first.payout).toEqual(computePayout(DEFAULT_TABLES.rewards.payout, first.summary));
     expect(first.tickets).toHaveLength(1);
     expect(first.tickets.every((t: { matchId: string }) => t.matchId === m.matchId)).toBe(true);
