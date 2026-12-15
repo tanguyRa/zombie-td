@@ -8,6 +8,9 @@
 // (POST /api/matches/<id>/claim, with the record's map chunks): the server
 // replays the run and pays from its replay; the RPC route doesn't pay.
 // The shared map cache's routes are here too (`lookupBlocks`, `uploadBlocks`).
+// A guest registers with a passkey (`createAccount`), and a passkey signs
+// another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { translate } from "../i18n";
 import type { BlockId } from "../map/blocks";
 import type { CachedBlock } from "../map/cache";
@@ -30,6 +33,14 @@ export interface IssuedMatch {
 /// knows its centre), or a streamed match's centre.
 export type IssuedPlace = { level: string } | { center: LatLon };
 
+/// GET /api/me: the user, its sign-in methods and its sessions.
+export interface Me {
+  registered: boolean;
+  displayName: string | null;
+  methods: { passkeys: { id: string; name: string | null; createdAt: string; synced: boolean }[]; password: boolean; google: boolean; twoFactor: boolean };
+  sessions: { id: string; userAgent: string | null; createdAt: string; current: boolean }[];
+}
+
 /// The profile on the server, plus what only the server does.
 export type RemoteProfile = ProfileService & {
   readonly persistent: boolean;
@@ -47,9 +58,21 @@ export type RemoteProfile = ProfileService & {
   /// Upload blocks downloaded from Overpass (each must touch the play area
   /// of an unclaimed match issued to this account).
   uploadBlocks(blocks: CachedBlock[]): Promise<void>;
+  me(): Promise<Me>;
+  /// Register this guest as `displayName` with a new passkey (the browser
+  /// asks for it); once registered, `addPasskey` adds another.
+  createAccount(displayName: string): Promise<void>;
+  addPasskey(): Promise<void>;
+  rename(displayName: string): Promise<void>;
+  renamePasskey(id: string, name: string): Promise<void>;
+  removePasskey(id: string): Promise<void>;
 };
 
 export const TOKEN_KEY = "ztd.token";
+
+/// A display name: 3 to 20 letters, digits, _ and -, unique ignoring case
+/// (the server checks that).
+export const DISPLAY_NAME = /^[A-Za-z0-9_-]{3,20}$/;
 
 /// The methods the RPC route answers: every `ProfileService` method but
 /// `importProfile` (it would let a client write its own profile, crate RNG
@@ -86,12 +109,12 @@ export const RPC_METHODS = new Set<string>(Object.keys(RPC));
 /// A refused token (401), as distinct from any other failure.
 class Unauthorized extends Error {}
 
-async function post(path: string, token: string | null, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+async function post(path: string, token: string | null, body?: unknown, method = "POST", signal?: AbortSignal): Promise<unknown> {
   const r = await fetch(path, {
-    method: "POST",
+    method,
     signal,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body ?? null),
+    body: method === "GET" ? undefined : JSON.stringify(body ?? null),
   });
   const out = (await r.json().catch(() => null)) as { error?: string; code?: ProfileErrorCode } | null;
   if (r.status === 401) throw new Unauthorized(out?.error ?? "unauthorized");
@@ -121,6 +144,20 @@ export async function recoveryCodeProblem(code: string): Promise<string | null> 
   return null;
 }
 
+/// Sign in with a passkey (the browser lists the site's, or offers them in
+/// the sign-in field's autofill with `autofill`): the token of the new
+/// session, not yet this browser's.
+export async function signInWithPasskey(autofill = false): Promise<string> {
+  const { challengeId, options } = (await post("/api/auth/passkey/login/options", null)) as { challengeId: string; options: never };
+  const response = await startAuthentication({ optionsJSON: options, useBrowserAutofill: autofill });
+  return ((await post("/api/auth/passkey/login/verify", null, { challengeId, response })) as { token: string }).token;
+}
+
+/// End the session of `token` (a sign-in the player turned down).
+export async function endSession(token: string): Promise<void> {
+  await post("/api/me/sign-out", token);
+}
+
 /// The server's profile for this browser's account (created on the first
 /// visit, or again when the server no longer knows the stored token), with
 /// its recovery code: the token, to carry the account to another browser.
@@ -137,7 +174,7 @@ export async function remoteProfile(): Promise<RemoteProfile> {
   return {
     ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
     issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
-    lookupBlocks: async (blocks, signal) => (await post("/api/blocks/lookup", token, { schema: SCHEMA_VERSION, blocks }, signal)) as { blocks: CachedBlock[]; missing: BlockId[] },
+    lookupBlocks: async (blocks, signal) => (await post("/api/blocks/lookup", token, { schema: SCHEMA_VERSION, blocks }, "POST", signal)) as { blocks: CachedBlock[]; missing: BlockId[] },
     uploadBlocks: async (blocks) => void (await post("/api/blocks", token, { blocks })),
     claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
     signOut: async (everywhere) => {
@@ -148,10 +185,22 @@ export async function remoteProfile(): Promise<RemoteProfile> {
       });
       localStorage.removeItem(TOKEN_KEY);
     },
+    me: async () => (await post("/api/me", token, undefined, "GET")) as Me,
+    createAccount: (displayName) => registerPasskey(token, displayName),
+    addPasskey: () => registerPasskey(token),
+    rename: async (displayName) => void (await post("/api/me", token, { displayName })),
+    renamePasskey: async (id, name) => void (await post(`/api/me/passkeys/${encodeURIComponent(id)}/rename`, token, { name })),
+    removePasskey: async (id) => void (await post(`/api/me/passkeys/${encodeURIComponent(id)}/remove`, token)),
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },
     persistent: true,
     recoveryCode: token,
   };
+}
+
+async function registerPasskey(token: string, displayName?: string): Promise<void> {
+  const { challengeId, options } = (await post("/api/auth/passkey/register/options", token, { displayName })) as { challengeId: string; options: never };
+  const response = await startRegistration({ optionsJSON: options });
+  await post("/api/auth/passkey/register/verify", token, { challengeId, response });
 }

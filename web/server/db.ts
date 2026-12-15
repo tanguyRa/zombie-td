@@ -196,29 +196,150 @@ export const SESSION_MS = 365 * DAY_MS;
 const iso = (ms: number) => new Date(ms).toISOString();
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
-/// A new guest user and its first session: a random 256-bit token, of
-/// which only the SHA-256 is kept.
+/// A new guest user and its first session.
 export function createGuest(db: DatabaseSync, now = Date.now(), userAgent: string | null = null): { id: string; token: string } {
   const id = randomUUID();
-  const token = randomBytes(32).toString("base64url");
-  transaction(db, () => {
+  const token = transaction(db, () => {
     db.prepare(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt, isAnonymous, twoFactorEnabled) VALUES (?, 'Guest', ?, 0, ?, ?, 1, 0)`).run(
       id,
       `${id}@guest.invalid`,
       iso(now),
       iso(now),
     );
-    db.prepare(`INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userAgent, userId) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-      randomUUID(),
-      iso(now + SESSION_MS),
-      tokenHash(token),
-      iso(now),
-      iso(now),
-      userAgent,
-      id,
-    );
+    return createSession(db, id, now, userAgent);
   });
   return { id, token };
+}
+
+/// A new session of user `userId`: its random 256-bit token, of which only
+/// the SHA-256 is kept.
+export function createSession(db: DatabaseSync, userId: string, now: number, userAgent: string | null): string {
+  const token = randomBytes(32).toString("base64url");
+  db.prepare(`INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userAgent, userId) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    randomUUID(),
+    iso(now + SESSION_MS),
+    tokenHash(token),
+    iso(now),
+    iso(now),
+    userAgent,
+    userId,
+  );
+  return token;
+}
+
+/// What the auth routes read of a user.
+export interface User {
+  id: string;
+  /// 1 for a guest, 0 once registered.
+  isAnonymous: number;
+  displayUsername: string | null;
+}
+
+export function userOf(db: DatabaseSync, id: string): User {
+  return db.prepare(`SELECT id, isAnonymous, displayUsername FROM "user" WHERE id = ?`).get(id) as unknown as User;
+}
+
+/// Name user `userId` (`displayUsername` as typed, `username` lowercased:
+/// unique ignoring case). False when another user has the name.
+export function setDisplayName(db: DatabaseSync, userId: string, displayName: string, now: number): boolean {
+  try {
+    db.prepare(`UPDATE "user" SET name = ?, displayUsername = ?, username = ?, updatedAt = ? WHERE id = ?`).run(displayName, displayName, displayName.toLowerCase(), iso(now), userId);
+    return true;
+  } catch (e) {
+    if (String(e).includes("UNIQUE")) return false;
+    throw e;
+  }
+}
+
+/// A row of "passkey" (Better Auth's layout: the public key and the
+/// credential id in base64url, the transports comma-separated).
+export interface Passkey {
+  id: string;
+  name: string | null;
+  publicKey: string;
+  userId: string;
+  credentialID: string;
+  counter: number;
+  deviceType: string;
+  backedUp: number;
+  transports: string | null;
+  createdAt: string;
+  aaguid: string | null;
+}
+
+/// A user's passkeys, oldest first.
+export function passkeysOf(db: DatabaseSync, userId: string): Passkey[] {
+  return db.prepare(`SELECT * FROM "passkey" WHERE userId = ? ORDER BY createdAt, id`).all(userId) as unknown as Passkey[];
+}
+
+export function passkeyByCredential(db: DatabaseSync, credentialID: string): Passkey | undefined {
+  return db.prepare(`SELECT * FROM "passkey" WHERE credentialID = ?`).get(credentialID) as unknown as Passkey | undefined;
+}
+
+/// Store a new passkey of user `userId`. With a display name (a guest
+/// registering), the user takes it and is a guest no more, in the same
+/// transaction: false, and nothing stored, when the name is taken.
+export function addPasskey(db: DatabaseSync, userId: string, pk: Omit<Passkey, "id" | "name" | "userId" | "createdAt">, displayName: string | null, now: number): boolean {
+  return transaction(db, () => {
+    if (displayName !== null) {
+      if (!setDisplayName(db, userId, displayName, now)) return false;
+      db.prepare(`UPDATE "user" SET isAnonymous = 0 WHERE id = ?`).run(userId);
+    }
+    db.prepare(`INSERT INTO "passkey" (id, name, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt, aaguid) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      randomUUID(),
+      pk.publicKey,
+      userId,
+      pk.credentialID,
+      pk.counter,
+      pk.deviceType,
+      pk.backedUp,
+      pk.transports,
+      iso(now),
+      pk.aaguid,
+    );
+    return true;
+  });
+}
+
+/// A passkey used to sign in: its new signature counter and backup state.
+export function passkeyUsed(db: DatabaseSync, id: string, counter: number, backedUp: boolean) {
+  db.prepare(`UPDATE "passkey" SET counter = ?, backedUp = ? WHERE id = ?`).run(counter, backedUp ? 1 : 0, id);
+}
+
+/// Rename passkey `id` of user `userId`; false when the user has no such passkey.
+export function renamePasskey(db: DatabaseSync, userId: string, id: string, name: string): boolean {
+  return db.prepare(`UPDATE "passkey" SET name = ? WHERE id = ? AND userId = ?`).run(name, id, userId).changes > 0;
+}
+
+/// Remove passkey `id` of user `userId`, unless it is the user's last way
+/// to sign in (no other passkey, no "account" row: password or Google).
+export function removePasskey(db: DatabaseSync, userId: string, id: string): "removed" | "unknown" | "last" {
+  return transaction(db, () => {
+    const count = (sql: string) => Number((db.prepare(sql).get(userId) as { n: number }).n);
+    if (!db.prepare(`SELECT 1 FROM "passkey" WHERE id = ? AND userId = ?`).get(id, userId)) return "unknown";
+    if (count(`SELECT count(*) AS n FROM "passkey" WHERE userId = ?`) + count(`SELECT count(*) AS n FROM "account" WHERE userId = ?`) <= 1) return "last";
+    db.prepare(`DELETE FROM "passkey" WHERE id = ?`).run(id);
+    return "removed";
+  });
+}
+
+/// A WebAuthn challenge's lifetime (DECISIONS.md, "Passkeys").
+export const CHALLENGE_MS = 5 * 60_000;
+
+/// Keep a ceremony's challenge (and what it was for) in "verification",
+/// under `passkey:<id>`, for CHALLENGE_MS; returns the id. Expired ones go.
+export function putChallenge(db: DatabaseSync, value: object, now: number): string {
+  const id = randomUUID();
+  db.prepare(`DELETE FROM "verification" WHERE identifier LIKE 'passkey:%' AND expiresAt <= ?`).run(iso(now));
+  db.prepare(`INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`).run(id, `passkey:${id}`, JSON.stringify(value), iso(now + CHALLENGE_MS), iso(now), iso(now));
+  return id;
+}
+
+/// Take challenge `id` (it is used once): its value, or null when unknown,
+/// already used or expired.
+export function takeChallenge(db: DatabaseSync, id: string, now: number): Record<string, unknown> | null {
+  const r = db.prepare(`DELETE FROM "verification" WHERE identifier = ? RETURNING value, expiresAt`).get(`passkey:${id}`) as { value: string; expiresAt: string } | undefined;
+  return r && Date.parse(r.expiresAt) > now ? (JSON.parse(r.value) as Record<string, unknown>) : null;
 }
 
 /// The live session a token opens (its id and user), or null. A session

@@ -32,11 +32,12 @@ import {
   type ProfileService,
   type Tier,
 } from "../profile";
-import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type IssuedPlace, type RemoteProfile } from "../profile/remote";
+import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
+import { DISPLAY_NAME, endSession, recoveryCodeProblem, remoteProfile, signInWithPasskey, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
-import { followLanguage, formatNumber, setLanguage, translate, type Key, type Language } from "../i18n";
+import { followLanguage, formatNumber, language, setLanguage, translate, type Key, type Language } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
 import "./profile.css";
 
@@ -148,6 +149,25 @@ function button(label: string, props: Partial<Record<string, string>> = {}, onCl
 function errMessage(e: unknown): string {
   return e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
 }
+
+/// The server's refusals of the account routes, in the page's language.
+const ACCOUNT_ERRORS: Record<string, Key> = {
+  bad_name: "account.badName",
+  name_taken: "account.nameTaken",
+  passkey_refused: "account.passkeyRefused",
+  last_method: "account.lastMethod",
+};
+
+/// Why a passkey or account action failed, for the player.
+function accountError(e: unknown): string {
+  if (e instanceof ProfileError && ACCOUNT_ERRORS[e.code]) return translate(ACCOUNT_ERRORS[e.code]);
+  // The browser's passkey dialog closed (cancelled, or timed out).
+  if ((e as { name?: string })?.name === "NotAllowedError") return translate("account.passkeyCancelled");
+  return errMessage(e);
+}
+
+const isAbort = (e: unknown) => (e as { name?: string })?.name === "AbortError";
+const day = (iso: string) => new Date(iso).toLocaleDateString(language);
 
 const WAVE_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
 
@@ -905,16 +925,74 @@ export class ProfileUi {
       cityList,
       el("h3", { text: translate("progress.achievements") }),
       achList,
-      this.profile?.recoveryCode ? this.accountView(this.profile) : null,
+      this.profile?.recoveryCode ? await this.accountView(this.profile) : null,
     );
   }
 
-  // The account on the server: its recovery code to copy, a field to
-  // switch this browser to another account's code, and signing out.
-  private accountView(profile: RemoteProfile): HTMLElement {
+  // The account on the server (DECISIONS.md, "Passkeys"). A guest: create
+  // an account with a passkey, sign in with one, its recovery code to copy
+  // and a field to switch to another guest's code. A registered user: its
+  // display name, passkeys and sessions. Both: sign out (here or everywhere).
+  private async accountView(profile: RemoteProfile): Promise<HTMLElement> {
+    const me = await profile.me();
+    const status = el("p", { id: "pa-status", class: "hint" });
+    const act = (fn: () => Promise<void>) => void this.track(fn().catch((e) => void (status.textContent = accountError(e))));
+    const reopen = async () => {
+      this.draft = null;
+      await this.open();
+      if (this.screen) await this.render();
+    };
+    // A guest's session is its only way in: its recovery code is this
+    // session's token, so it stops working too (DECISIONS.md, "Sessions").
+    const signOut = (everywhere: boolean) =>
+      void this.track(
+        (async () => {
+          const key = me.registered ? (everywhere ? "account.confirmSignOutAllRegistered" : "account.confirmSignOutRegistered") : everywhere ? "account.confirmSignOutAll" : "account.confirmSignOut";
+          if (!confirm(translate(key))) return;
+          await profile.signOut(everywhere);
+          await reopen();
+        })().catch((e) => void (status.textContent = translate("account.signOutFailed", { error: errMessage(e) }))),
+      );
+    const signOutRow = el(
+      "div",
+      { class: "p-row" },
+      button(translate("account.signOut"), { id: "pa-sign-out", class: "small" }, () => signOut(false)),
+      button(translate("account.signOutAll"), { id: "pa-sign-out-all", class: "small" }, () => signOut(true)),
+    );
+    if (me.registered) return this.registeredView(profile, me, act, signOutRow, status);
+
+    const name = el("input", { id: "pa-name", type: "text", autocomplete: "off", maxlength: "20", value: `Survivor-${1000 + Math.floor(Math.random() * 9000)}`, "aria-label": translate("account.displayName") });
+    const create = button(translate("account.create"), { id: "pa-create", class: "small" }, () =>
+      act(async () => {
+        if (!DISPLAY_NAME.test(name.value)) return void (status.textContent = translate("account.badName"));
+        await profile.createAccount(name.value);
+        await this.render();
+      }),
+    );
+    // Signing in leaves this guest as it is: with progress, its recovery
+    // code is shown first, and switching needs a yes.
+    const signIn = async (autofill: boolean) => {
+      const token = await signInWithPasskey(autofill);
+      const [matches, decks, info] = await Promise.all([profile.listMatches(), profile.listDecks(), profile.info()]);
+      if ((matches.length > 0 || decks.length > 1 || info.hometownCrateClaimed) && !confirm(translate("account.confirmSignIn", { code: profile.recoveryCode }))) {
+        await endSession(token).catch(() => undefined);
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, token);
+      await reopen();
+    };
+    // The field's autofill offers the site's passkeys (conditional
+    // mediation), once the field is on the page. Not tracked: it waits for
+    // the player for as long as the page lives, and a new ceremony aborts it.
+    const field = el("input", { id: "pa-sign-in-name", type: "text", autocomplete: "username webauthn", placeholder: translate("account.displayName"), "aria-label": translate("account.displayName") });
+    void browserSupportsWebAuthnAutofill()
+      .then(async (ok) => {
+        await new Promise((r) => setTimeout(r));
+        if (ok && field.isConnected) await signIn(true);
+      })
+      .catch((e) => void (isAbort(e) || (status.textContent = accountError(e))));
     const code = profile.recoveryCode;
     const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
-    const status = el("p", { id: "pa-status", class: "hint" });
     const copy = button(translate("account.copy"), { id: "pa-copy", class: "small" }, () => {
       shown.select();
       // No clipboard API outside a secure context: the code stays selected.
@@ -933,38 +1011,94 @@ export class ProfileUi {
           if (problem) return void (status.textContent = problem);
           if (!confirm(translate("account.confirmSwitch"))) return;
           localStorage.setItem(TOKEN_KEY, next);
-          this.draft = null;
-          await this.open();
-          if (this.screen) await this.render();
+          await reopen();
         })(),
       );
     });
-    // A guest's session is its only way in: its recovery code is this
-    // session's token, so it stops working too (DECISIONS.md, "Sessions").
-    const signOut = (everywhere: boolean) =>
-      void this.track(
-        (async () => {
-          if (!confirm(translate(everywhere ? "account.confirmSignOutAll" : "account.confirmSignOut"))) return;
-          await profile.signOut(everywhere);
-          this.draft = null;
-          await this.open();
-          if (this.screen) await this.render();
-        })().catch((e) => void (status.textContent = translate("account.signOutFailed", { error: errMessage(e) }))),
-      );
     return el(
       "section",
       { id: "account" },
       el("h3", { text: translate("account.title") }),
+      el("p", { class: "hint", text: translate("account.createHint") }),
+      el("div", { class: "p-row" }, name, create),
+      el("p", { class: "hint", text: translate("account.signInHint") }),
+      el(
+        "div",
+        { class: "p-row" },
+        field,
+        button(translate("account.signIn"), { id: "pa-sign-in", class: "small" }, () => act(() => signIn(false))),
+      ),
       el("p", { class: "hint", text: translate("account.intro") }),
       el("div", { class: "p-row" }, shown, copy),
       el("p", { class: "hint", text: translate("account.useHint") }),
       el("div", { class: "p-row" }, other, use),
+      signOutRow,
+      status,
+    );
+  }
+
+  // A registered user: its display name (renamable), its passkeys (rename,
+  // remove, add another: right after registering the one passkey is the
+  // only way in, so a second is suggested) and its sessions.
+  private registeredView(profile: RemoteProfile, me: Me, act: (fn: () => Promise<void>) => void, signOutRow: HTMLElement, status: HTMLElement): HTMLElement {
+    const done = async () => void (await this.render());
+    const display = el("input", { id: "pa-display", type: "text", autocomplete: "off", maxlength: "20", value: me.displayName ?? "", "aria-label": translate("account.displayName") });
+    const rename = button(translate("account.rename"), { id: "pa-rename", class: "small" }, () =>
+      act(async () => {
+        await profile.rename(display.value);
+        status.textContent = translate("account.renamed");
+      }),
+    );
+    const passkeys = el("ul", { id: "pa-passkeys" });
+    for (const pk of me.methods.passkeys) {
+      const label = pk.name ?? translate("account.passkey");
+      passkeys.append(
+        el(
+          "li",
+          { class: "pa-passkey", "data-id": pk.id },
+          el("strong", { text: label }),
+          el("span", { class: "hint", text: ` ${translate("account.passkeyCreated", { date: day(pk.createdAt) })} · ${translate(pk.synced ? "account.synced" : "account.notSynced")} ` }),
+          button(translate("account.rename"), { class: "small pa-passkey-rename" }, () =>
+            act(async () => {
+              const n = prompt(translate("account.passkeyName"), label);
+              if (n === null) return;
+              await profile.renamePasskey(pk.id, n);
+              await done();
+            }),
+          ),
+          button(translate("account.remove"), { class: "small pa-passkey-remove" }, () =>
+            act(async () => {
+              if (!confirm(translate("account.confirmRemove", { name: label }))) return;
+              await profile.removePasskey(pk.id);
+              await done();
+            }),
+          ),
+        ),
+      );
+    }
+    const sessions = el("ul", { id: "pa-sessions" });
+    for (const s of me.sessions) sessions.append(el("li", { class: s.current ? "current" : undefined, text: translate(s.current ? "account.sessionCurrent" : "account.session", { browser: s.userAgent ?? "?", date: day(s.createdAt) }) }));
+    return el(
+      "section",
+      { id: "account", class: "registered" },
+      el("h3", { text: translate("account.title") }),
+      el("div", { class: "p-row" }, display, rename),
+      el("h4", { text: translate("account.passkeys") }),
+      passkeys,
+      me.methods.passkeys.length === 1 ? el("p", { id: "pa-second", class: "hint", text: translate("account.addSecond") }) : null,
       el(
         "div",
         { class: "p-row" },
-        button(translate("account.signOut"), { id: "pa-sign-out", class: "small" }, () => signOut(false)),
-        button(translate("account.signOutAll"), { id: "pa-sign-out-all", class: "small" }, () => signOut(true)),
+        button(translate("account.addPasskey"), { id: "pa-add-passkey", class: "small" }, () =>
+          act(async () => {
+            await profile.addPasskey();
+            await done();
+          }),
+        ),
       ),
+      el("h4", { text: translate("account.sessions") }),
+      sessions,
+      signOutRow,
       status,
     );
   }

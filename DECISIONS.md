@@ -1107,6 +1107,44 @@ Every choice the spec left open, and every simplification, in one place.
   counts as signed out: the token is forgotten all the same. A guest's recovery
   code is its session's token, so signing out makes it stop working: both
   buttons warn that the guest's progress is lost.
+- **Passkeys are the default way to register** (`@simplewebauthn/server`
+  and `@simplewebauthn/browser`, the auth work's one dependency, bundled
+  into the server: `ssr.noExternal` in `vite.config.ts`, as the image has
+  no `node_modules`). A guest picks a display name (prefilled
+  `Survivor-<4 digits>`) and creates a passkey (`residentKey: required`,
+  `userVerification: preferred`, `user.id` the user id, "none"
+  attestation); the server stores it in `"passkey"` on the guest's own
+  user and, in the same transaction, sets `displayUsername` (as typed),
+  `username` (lowercased, `UNIQUE`: unique ignoring case) and `name`, and
+  clears `isAnonymous`, so the user id, the profile and the sessions stay.
+  A display name is 3 to 20 letters, digits, `_` and `-`; a taken or
+  malformed one answers 400 `name_taken` / `bad_name`, checked when the
+  options are asked for (before the browser's dialog) and again when the
+  passkey is stored. A registered user renames itself with `POST /api/me
+  { displayName }`, behind `requireRegistered` (403
+  `registration_required` for a guest). Sign-in uses discoverable
+  credentials (no username typed, also offered in the field's autofill,
+  `mediation: "conditional"`) and answers a new session of the passkey's
+  user; the guest left behind is untouched, and with progress (a played
+  match, a saved deck or the hometown crate) the browser first shows its
+  recovery code and asks, ending the new session on a no.
+  `GET /api/me`'s `methods.passkeys` is the list (id, name, created,
+  synced = backed up), renamed and removed through
+  `/api/me/passkeys/<id>/{rename,remove}`; removing the user's last way to
+  sign in (no other passkey, no `"account"` row) answers 400
+  `last_method`. The relying-party ID is the page's host (the `Host`
+  header, which Traefik keeps; the origin's scheme from
+  `X-Forwarded-Proto`), so `zombies.racinet.net` in production and
+  `localhost` in tests, with no setting.
+- **Passkey challenges live in `"verification"`**, never in memory: each
+  ceremony's options store `{ challenge, userId, displayName }` under
+  `identifier` `passkey:<id>` for 5 minutes, and the browser sends the id
+  back with its answer. Taking it deletes the row (`DELETE ... RETURNING`),
+  so a challenge is used once, even when the answer is refused; an expired
+  one is refused, and expired rows are swept when the next one is stored.
+  A registration's challenge is bound to its user and is never a sign-in's.
+  Every refused sign-in answers the same 400 `passkey_refused`, whatever
+  failed (challenge, unknown credential, signature).
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
   array: the methods are a fixed list in `src/profile/remote.ts` (a
   `Record` over `ProfileService`'s keys, so the compiler checks it is
@@ -1133,7 +1171,9 @@ Every choice the spec left open, and every simplification, in one place.
   through `ApiOptions.limits`, not environment variables): per hour, 20
   accounts per client IP, 60 issued matches, 60 claims, 600 block lookups
   and 1500 block uploads per account (a load looks up once, and uploads
-  once per Overpass batch of 6 blocks: about 25 for a map nobody cached);
+  once per Overpass batch of 6 blocks: about 25 for a map nobody cached),
+  10 failed passkey sign-ins per user (the credential's) and 50 per client
+  IP (only failures count, checked before the answer is verified);
   past one, 429 `rate_limited` with `Retry-After` (seconds) and
   `retryAfter` in the body. The windows are fixed and aligned on the
   clock, the counts in memory and cleared when the window turns, so they

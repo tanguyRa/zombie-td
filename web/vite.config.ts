@@ -23,5 +23,8 @@ export default defineConfig({
   },
   preview: { headers: isolation },
   worker: { format: "es" },
+  // The server bundle (`npm run build:server`) carries its dependencies
+  // (@simplewebauthn/server): the production image has no node_modules.
+  ssr: { noExternal: true },
   build: { target: "es2022" },
 });

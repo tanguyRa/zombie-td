@@ -208,7 +208,9 @@ in the image; migrations run at start-up), behind a guest user on Better
 Auth's table layout: the first visit creates it and this browser's session
 (`POST /api/accounts`), the browser keeps only the session's token, and
 `GET /api/me` lists the user's sessions; "Sign out" and "Sign out
-everywhere" end them. The page calls the profile's methods through `POST /api/rpc/<method>`
+everywhere" end them. A guest registers with a passkey and a display name,
+keeping its progress, and signs in with that passkey on any other browser
+(`POST /api/auth/passkey/{register,login}/{options,verify}`). The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
 what the server issues (`POST /api/matches`: seed, deck, multiplier, for
 the match's centre or built-in level) and

@@ -16,7 +16,8 @@ import { createHash } from "node:crypto";
 import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBackend } from "../../server/db";
 import { createServer } from "../../server/main";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
-import type { ApiOptions } from "../../server/api";
+import { requireRegistered, type ApiOptions } from "../../server/api";
+import { Authenticator } from "./authenticator";
 import { FakeClock, T0, summary } from "./profile_helpers";
 import { DEFAULT_TABLES, populationMultiplier } from "../../src/profile/data";
 import { computePayout } from "../../src/profile/rewards";
@@ -31,6 +32,8 @@ import type { RawBuilding } from "../../src/map/overpass";
 const ON_MARAIS = { level: "paris-marais" };
 const STREAMED = { center: { lat: 48.858, lon: 2.358 } };
 
+type Post = (path: string, body: unknown, token?: string, headers?: Record<string, string>) => Promise<Response>;
+
 const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((c) => c()));
 
@@ -39,7 +42,7 @@ async function start(opts: Partial<ApiOptions> = {}) {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   closers.push(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (path: string, body: unknown, token?: string, headers: Record<string, string> = {}) =>
+  const post: Post = (path, body, token, headers = {}) =>
     fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }, body: JSON.stringify(body) });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const me = async (token: string): Promise<any> => {
@@ -195,7 +198,7 @@ describe("sessions", () => {
       status: 200,
       registered: false,
       displayName: null,
-      methods: { passkeys: 0, password: false, google: false, twoFactor: false },
+      methods: { passkeys: [], password: false, google: false, twoFactor: false },
       sessions: [
         { id: expect.any(String), userAgent: "Browser A", createdAt: new Date(T0).toISOString(), current: true },
         { id: "s2", userAgent: "Browser B", createdAt: new Date(T0 + 1).toISOString(), current: false },
@@ -733,6 +736,179 @@ describe("shared map cache", () => {
     expect((await send("/api/blocks", 3000)).status).toBe(400); // read, then refused for its empty list
     expect((await send("/api/blocks", 6000)).status).toBe(413);
     expect((await send("/api/blocks/lookup", 3000)).status).toBe(413);
+  });
+});
+
+describe("passkeys", () => {
+  /// Register `displayName` for the guest of `token` with a new passkey of
+  /// `auth` (or, once registered, add one).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const register = async (post: Post, token: string, auth: Authenticator, displayName?: string): Promise<any> => {
+    const opts = await post("/api/auth/passkey/register/options", { displayName }, token);
+    const o = await opts.json();
+    if (!opts.ok) return { status: opts.status, ...o };
+    const res = await post("/api/auth/passkey/register/verify", { challengeId: o.challengeId, response: auth.create(o.options) }, token);
+    return { status: res.status, options: o.options, ...(await res.json()) };
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const signIn = async (post: Post, auth: Authenticator, which = 0): Promise<any> => {
+    const { challengeId, options } = await (await post("/api/auth/passkey/login/options", null)).json();
+    const res = await post("/api/auth/passkey/login/verify", { challengeId, response: auth.get(options, which) });
+    return { status: res.status, ...(await res.json()) };
+  };
+
+  it("a guest with a played match registers with a passkey and keeps its user, collection and matches; another browser signs in with it", async () => {
+    const db = openDb(":memory:");
+    const { base, post, me, account } = await start({ db, now: () => T0, matchSeed: () => 12n });
+    const a = await account();
+    const m = await a.issue();
+    expect(await a.claim(m.matchId, maraisRun(m, true))).toMatchObject({ status: 200, paid: true });
+    const before = { me: await me(a.token), cards: await a.rpc("listCards"), matches: await a.rpc("listMatches") };
+    const userId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+
+    const auth = new Authenticator(base);
+    const reg = await register(post, a.token, auth, "Night_Owl");
+    expect(reg.status).toBe(200);
+    expect(reg.options).toMatchObject({ rp: { id: "127.0.0.1" }, user: { id: Buffer.from(userId).toString("base64url"), name: "Night_Owl" }, authenticatorSelection: { residentKey: "required", userVerification: "preferred" } });
+    expect(db.prepare('SELECT id, name, username, displayUsername, isAnonymous FROM "user"').all()).toEqual([{ id: userId, name: "Night_Owl", username: "night_owl", displayUsername: "Night_Owl", isAnonymous: 0 }]);
+    const after = await me(a.token);
+    expect(after).toMatchObject({ status: 200, registered: true, displayName: "Night_Owl", sessions: before.me.sessions });
+    expect(after.methods.passkeys).toEqual([{ id: expect.any(String), name: null, createdAt: new Date(T0).toISOString(), synced: false }]);
+    expect(JSON.stringify(after)).not.toContain("guest.invalid");
+    expect(await a.rpc("listCards")).toEqual(before.cards);
+    expect(await a.rpc("listMatches")).toEqual(before.matches);
+    expect(db.prepare('SELECT credentialID, counter, transports FROM "passkey"').get()).toEqual({ credentialID: auth.credentials[0].id.toString("base64url"), counter: 0, transports: "internal" });
+
+    // Another browser: a new session of the same user, the same collection.
+    const login = await signIn(post, auth);
+    expect(login.status).toBe(200);
+    expect(login.token).not.toBe(a.token);
+    const second = await post("/api/rpc/listCards", [], login.token);
+    expect(await second.json()).toEqual(before.cards);
+    expect((await me(login.token)).sessions).toHaveLength(2);
+    expect(db.prepare('SELECT counter FROM "passkey"').get()).toEqual({ counter: 1 });
+    // Challenges are kept in "verification", never in memory, and are gone once used.
+    expect(db.prepare('SELECT count(*) AS n FROM "verification"').get()).toEqual({ n: 0 });
+  });
+
+  it("a taken (in any case) or malformed display name is refused with a plain message", async () => {
+    const { base, post, account } = await start();
+    const a = await account();
+    expect((await register(post, a.token, new Authenticator(base), "Night_Owl")).status).toBe(200);
+    const b = await account();
+    for (const name of ["night_owl", "NIGHT_OWL"]) expect(await register(post, b.token, new Authenticator(base), name)).toMatchObject({ status: 400, code: "name_taken", error: "That name is taken: pick another." });
+    for (const name of ["ab", "a".repeat(21), "has space", "émile", undefined]) expect(await register(post, b.token, new Authenticator(base), name)).toMatchObject({ status: 400, code: "bad_name", error: expect.stringContaining("3 to 20") });
+    // Taken between the options and the answer: refused, and b stays a guest.
+    const opts = await (await post("/api/auth/passkey/register/options", { displayName: "Late_Comer" }, b.token)).json();
+    const c = await account();
+    expect((await register(post, c.token, new Authenticator(base), "late_comer")).status).toBe(200);
+    const res = await post("/api/auth/passkey/register/verify", { challengeId: opts.challengeId, response: new Authenticator(base).create(opts.options) }, b.token);
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("name_taken");
+    expect((await (await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${b.token}` } })).json()).registered).toBe(false);
+    expect((await register(post, b.token, new Authenticator(base), "Survivor-1234")).status).toBe(200);
+  });
+
+  it("a registered user renames itself under the same rules; a guest can't", async () => {
+    const { base, post, me, account } = await start();
+    const a = await account();
+    expect((await post("/api/me", { displayName: "Nobody" }, a.token)).status).toBe(403);
+    expect((await register(post, a.token, new Authenticator(base), "First")).status).toBe(200);
+    const b = await account();
+    expect((await register(post, b.token, new Authenticator(base), "Second")).status).toBe(200);
+    expect((await post("/api/me", { displayName: "SECOND" }, a.token)).status).toBe(400);
+    expect((await post("/api/me", { displayName: "x" }, a.token)).status).toBe(400);
+    expect((await post("/api/me", { displayName: "Third" }, a.token)).status).toBe(200);
+    expect((await me(a.token)).displayName).toBe("Third");
+    expect((await post("/api/me", { displayName: "first" }, b.token)).status).toBe(200);
+  });
+
+  it("a reused or expired challenge, a signature from an unknown credential or a wrong one is refused", async () => {
+    let now = T0;
+    const { base, post, account } = await start({ now: () => now });
+    const a = await account();
+    const auth = new Authenticator(base);
+    expect((await register(post, a.token, auth, "Night_Owl")).status).toBe(200);
+    const refused = { status: 400, code: "passkey_refused" };
+
+    // Reused: the first answer signs in, the second (same challenge) doesn't.
+    const { challengeId, options } = await (await post("/api/auth/passkey/login/options", null)).json();
+    const response = auth.get(options);
+    expect((await post("/api/auth/passkey/login/verify", { challengeId, response })).status).toBe(200);
+    const again = await post("/api/auth/passkey/login/verify", { challengeId, response: auth.get(options) });
+    expect({ status: again.status, code: (await again.json()).code }).toEqual(refused);
+
+    // Expired: five minutes.
+    const old = await (await post("/api/auth/passkey/login/options", null)).json();
+    now += 5 * 60_000;
+    expect(await (await post("/api/auth/passkey/login/verify", { challengeId: old.challengeId, response: auth.get(old.options) })).json()).toMatchObject({ code: "passkey_refused" });
+
+    // An unknown credential, a signature over another challenge, a registration's challenge.
+    const stranger = new Authenticator(base);
+    stranger.create({ rp: { id: "127.0.0.1" }, user: { id: "x" }, challenge: "x" });
+    expect(await signIn(post, stranger)).toMatchObject(refused);
+    const other = await (await post("/api/auth/passkey/login/options", null)).json();
+    const forged = await post("/api/auth/passkey/login/verify", { challengeId: other.challengeId, response: auth.get({ ...other.options, challenge: "b3RoZXI" }) });
+    expect(forged.status).toBe(400);
+    const regOpts = await (await post("/api/auth/passkey/register/options", {}, a.token)).json();
+    expect((await post("/api/auth/passkey/login/verify", { challengeId: regOpts.challengeId, response: auth.get({ ...regOpts.options, rpId: "127.0.0.1" }) })).status).toBe(400);
+    // A registration answered for another user's challenge.
+    const b = await account();
+    const bOpts = await (await post("/api/auth/passkey/register/options", { displayName: "Other_One" }, b.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: bOpts.challengeId, response: new Authenticator(base).create(bOpts.options) }, a.token)).status).toBe(400);
+    expect((await signIn(post, auth)).status).toBe(200);
+  });
+
+  it("lists, renames and removes passkeys, but never the last one", async () => {
+    const { base, post, me, account } = await start();
+    const a = await account();
+    const auth = new Authenticator(base);
+    expect((await register(post, a.token, auth, "Night_Owl")).status).toBe(200);
+    const [only] = (await me(a.token)).methods.passkeys;
+    expect(await (await post(`/api/me/passkeys/${only.id}/remove`, null, a.token)).json()).toMatchObject({ code: "last_method" });
+    // "Add another passkey": no display name asked of a registered user.
+    expect((await register(post, a.token, auth)).status).toBe(200);
+    const two = (await me(a.token)).methods.passkeys;
+    expect(two).toHaveLength(2);
+    expect((await post(`/api/me/passkeys/${two[1].id}/rename`, { name: "Phone" }, a.token)).status).toBe(200);
+    expect((await me(a.token)).methods.passkeys.map((p: { name: string }) => p.name)).toEqual([null, "Phone"]);
+    const b = await account();
+    expect((await post(`/api/me/passkeys/${two[1].id}/remove`, null, b.token)).status).toBe(404);
+    expect((await post(`/api/me/passkeys/${two[0].id}/remove`, null, a.token)).status).toBe(200);
+    expect((await me(a.token)).methods.passkeys.map((p: { name: string }) => p.name)).toEqual(["Phone"]);
+    expect((await post(`/api/me/passkeys/${two[1].id}/remove`, null, a.token)).status).toBe(400);
+    // The removed passkey signs in no more; the other does.
+    expect((await signIn(post, auth, 0)).status).toBe(400);
+    expect((await signIn(post, auth, 1)).status).toBe(200);
+  });
+
+  it("failed sign-ins past their limits, per user and per client IP, answer 429", async () => {
+    const { base, post, account } = await start({ limits: { passkeyFailsPerUser: 2, passkeyFailsPerIp: 3 } });
+    const a = await account();
+    const auth = new Authenticator(base);
+    expect((await register(post, a.token, auth, "Night_Owl")).status).toBe(200);
+    const fromIp = (ip: string): Post => (path, body, token) => post(path, body, token, { "X-Forwarded-For": ip });
+    const bad = async (p: Post) => {
+      const { challengeId, options } = await (await p("/api/auth/passkey/login/options", null)).json();
+      return (await p("/api/auth/passkey/login/verify", { challengeId, response: auth.get({ ...options, challenge: "b3RoZXI" }) })).status;
+    };
+    // Two failures for the user from two IPs: the user's own sign-ins stop, from anywhere.
+    expect(await bad(fromIp("1.1.1.1"))).toBe(400);
+    expect(await bad(fromIp("2.2.2.2"))).toBe(400);
+    expect((await signIn(fromIp("3.3.3.3"), auth)).status).toBe(429);
+    // Unknown credentials from one IP: that IP stops, others don't.
+    const stranger = new Authenticator(base);
+    stranger.create({ rp: { id: "127.0.0.1" }, user: { id: "x" }, challenge: "x" });
+    for (let i = 0; i < 3; i++) expect((await signIn(fromIp("4.4.4.4"), stranger)).status).toBe(400);
+    expect((await signIn(fromIp("4.4.4.4"), stranger)).status).toBe(429);
+    expect((await signIn(fromIp("5.5.5.5"), stranger)).status).toBe(400);
+  });
+});
+
+describe("requireRegistered", () => {
+  it("refuses a guest with 403 registration_required and lets a registered user through", () => {
+    expect(() => requireRegistered({ id: "g", isAnonymous: 1, displayUsername: null })).toThrow(expect.objectContaining({ status: 403, code: "registration_required" }));
+    expect(() => requireRegistered({ id: "r", isAnonymous: 0, displayUsername: "Night_Owl" })).not.toThrow();
   });
 });
 

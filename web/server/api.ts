@@ -6,6 +6,20 @@
 //                             and its first session
 //   GET  /api/me              -> the user, its sign-in methods and its
 //                             sessions (the current one marked)
+//   POST /api/me              body { displayName } -> renames a registered
+//                             user (403 registration_required for a guest)
+//   POST /api/me/passkeys/<id>/rename  body { name }
+//   POST /api/me/passkeys/<id>/remove  refused (400 last_method) for the
+//                             user's last way to sign in
+//   POST /api/auth/passkey/register/options  body { displayName } (a guest
+//                             registering; nothing once registered: another
+//                             passkey) -> { challengeId, options }
+//   POST /api/auth/passkey/register/verify   body { challengeId, response }
+//                             -> stores the passkey; a guest is registered
+//   POST /api/auth/passkey/login/options  (no auth) -> { challengeId, options }
+//   POST /api/auth/passkey/login/verify   (no auth) body { challengeId,
+//                             response } -> { token }: a new session of the
+//                             passkey's user, or 400 passkey_refused
 //   POST /api/me/sign-out     ends this session
 //   POST /api/me/sign-out-everywhere  ends every session of the user
 //   POST /api/rpc/<method>    body: the method's arguments as a JSON array,
@@ -39,20 +53,22 @@
 //                             the play area of every unclaimed match issued to
 //                             this account (nothing is stored then)
 //
-// Every route but /api/accounts: header Authorization: Bearer <token>, an
-// unknown or expired session answers 401.
+// Every route but /api/accounts and the passkey sign-in: header
+// Authorization: Bearer <token>, an unknown or expired session answers 401.
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
 // a rate limit (account creation per client IP; issues, claims, block
-// lookups and block uploads per account) 429 { code: "rate_limited",
-// retryAfter } with a Retry-After header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
+// lookups and block uploads per account; failed passkey sign-ins per user
+// and per client IP) 429 { code: "rate_limited", retryAfter } with a
+// Retry-After header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import marais from "../../levels/paris-marais.json";
 import suburb from "../../levels/suburb.json";
 import { populationMultiplier } from "../src/profile/data";
 import { randomSeed } from "../src/profile/pcg32";
-import { RPC_METHODS } from "../src/profile/remote";
+import { DISPLAY_NAME, RPC_METHODS } from "../src/profile/remote";
 import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
@@ -64,7 +80,33 @@ import { DEFAULT_COVERAGE_SLACK_M, LOOKUP_BLOCKS } from "../src/map/loader";
 import { buildShell, shellRingRadii, type ShellJson } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
 import { BadBlock, checkBlock, type BlockLimits } from "./blocks";
-import { createGuest, currentBlocks, endSessions, issueMatch, issuedTo, sessionOf, sessionsOf, SqliteProfileBackend, storeBlocks, storeChunks, storedRun, storeRun, unclaimedCentres } from "./db";
+import {
+  addPasskey,
+  createGuest,
+  createSession,
+  currentBlocks,
+  endSessions,
+  issuedTo,
+  issueMatch,
+  passkeyByCredential,
+  passkeysOf,
+  passkeyUsed,
+  putChallenge,
+  removePasskey,
+  renamePasskey,
+  sessionOf,
+  sessionsOf,
+  setDisplayName,
+  SqliteProfileBackend,
+  storeBlocks,
+  storeChunks,
+  storedRun,
+  storeRun,
+  takeChallenge,
+  unclaimedCentres,
+  userOf,
+  type User,
+} from "./db";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
 
 /// The server's limits (DECISIONS.md, "Rate and size limits").
@@ -100,6 +142,10 @@ export const LIMITS = {
   wayVertices: 2000,
   /// Largest floor count of a building in an uploaded block.
   maxFloors: 1000,
+  /// Failed passkey sign-ins per user (the credential's) per window.
+  passkeyFailsPerUser: 10,
+  /// Failed passkey sign-ins per client IP per window.
+  passkeyFailsPerIp: 50,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -131,20 +177,63 @@ export const accountOfRequest = new WeakMap<http.IncomingMessage, string>();
 /// This window's request counts per key, per server (its options).
 const counts = new WeakMap<ApiOptions, { window: number; n: Map<string, number> }>();
 
-/// Count one request under `key`: past `max` this window, answer 429 and true.
-function limited(o: ApiOptions, res: http.ServerResponse, key: string, max: number): boolean {
+/// Add `add` to this window's count under `key`: the count, and the
+/// seconds left in the window.
+function tally(o: ApiOptions, key: string, add: number): { n: number; wait: number } {
   const w = { ...LIMITS, ...o.limits }.windowMs;
   const now = (o.now ?? Date.now)();
   const window = Math.floor(now / w);
   let c = counts.get(o);
   if (c?.window !== window) counts.set(o, (c = { window, n: new Map() }));
-  const n = (c.n.get(key) ?? 0) + 1;
+  const n = (c.n.get(key) ?? 0) + add;
   c.n.set(key, n);
-  if (n <= max) return false;
-  const wait = Math.ceil(((window + 1) * w - now) / 1000);
+  return { n, wait: Math.ceil(((window + 1) * w - now) / 1000) };
+}
+
+function rateLimited(res: http.ServerResponse, wait: number) {
   res.setHeader("Retry-After", wait);
   json(res, 429, { error: `Too many requests: try again in ${Math.ceil(wait / 60)} min.`, code: "rate_limited", retryAfter: wait });
+}
+
+/// Count one request under `key`: past `max` this window, answer 429 and true.
+function limited(o: ApiOptions, res: http.ServerResponse, key: string, max: number): boolean {
+  const { n, wait } = tally(o, key, 1);
+  if (n <= max) return false;
+  rateLimited(res, wait);
   return true;
+}
+
+/// A refusal of an auth route: answered as `status` { error, code }.
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/// The gate of the routes only a registered user may use (the market's,
+/// later): a guest is refused with 403 registration_required.
+export function requireRegistered(user: User): void {
+  if (user.isAnonymous) throw new ApiError(403, "registration_required", "Create an account first: guests can't do this.");
+}
+
+function checkDisplayName(name: unknown): string {
+  if (typeof name !== "string" || !DISPLAY_NAME.test(name)) throw new ApiError(400, "bad_name", "A name is 3 to 20 letters, digits, _ and -.");
+  return name;
+}
+
+const nameTaken = () => new ApiError(400, "name_taken", "That name is taken: pick another.");
+const refused = () => new ApiError(400, "passkey_refused", "That passkey could not sign you in.");
+
+/// The relying party: the page's host (the Host header, which Traefik
+/// keeps) and the origin the browser signs.
+function relyingParty(req: http.IncomingMessage): { rpID: string; origin: string } {
+  const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0].trim() || "http";
+  const origin = `${proto}://${req.headers.host ?? "localhost"}`;
+  return { rpID: new URL(origin).hostname, origin };
 }
 
 /// The client's IP: the last X-Forwarded-For entry, the one Traefik adds.
@@ -183,8 +272,11 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   o.verifier ??= new Verifier();
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
-  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere";
-  if (req.method !== (path === "/api/me" ? "GET" : "POST")) return false;
+  const passkeyRoute = /^\/api\/me\/passkeys\/([^/]+)\/(rename|remove)$/.exec(path);
+  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null;
+  const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify";
+  const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify";
+  if (req.method !== "POST" && !(req.method === "GET" && path === "/api/me")) return false;
   const limits = { ...LIMITS, ...o.limits };
   const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
   const blocks = path === "/api/blocks" || path === "/api/blocks/lookup";
@@ -202,7 +294,23 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     return true;
   }
   const method = path.startsWith("/api/rpc/") ? path.slice("/api/rpc/".length) : null;
-  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks) return false;
+  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks && !register && !login) return false;
+  const body = async () => {
+    try {
+      return ((await readJson(req, maxBody)) ?? {}) as Record<string, unknown>;
+    } catch (e) {
+      if (e instanceof TooLarge) throw e;
+      return {};
+    }
+  };
+  if (login) {
+    try {
+      await passkeyLogin(o, req, res, path.endsWith("/options"), await body());
+    } catch (e) {
+      answerError(res, e, maxBody);
+    }
+    return true;
+  }
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
   const session = token ? sessionOf(o.db, token, clock.now()) : null;
   if (!session) {
@@ -211,9 +319,37 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   }
   const account = session.userId;
   accountOfRequest.set(req, account);
-  if (path === "/api/me") {
+  if (path === "/api/me" && req.method === "GET") {
+    const user = userOf(o.db, account);
     const sessions = sessionsOf(o.db, account).map((s) => ({ ...s, current: s.id === session.id }));
-    json(res, 200, { registered: false, displayName: null, methods: { passkeys: 0, password: false, google: false, twoFactor: false }, sessions });
+    const passkeys = passkeysOf(o.db, account).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, synced: p.backedUp === 1 }));
+    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, methods: { passkeys, password: false, google: false, twoFactor: false }, sessions });
+    return true;
+  }
+  if (register || path === "/api/me" || passkeyRoute) {
+    try {
+      const user = userOf(o.db, account);
+      const b = await body();
+      const now = clock.now();
+      if (register) await passkeyRegister(o, req, res, user, path.endsWith("/options"), b);
+      else if (path === "/api/me") {
+        requireRegistered(user);
+        if (!setDisplayName(o.db, account, checkDisplayName(b.displayName), now)) throw nameTaken();
+        json(res, 200, { ok: true });
+      } else if (passkeyRoute![2] === "rename") {
+        const name = typeof b.name === "string" ? b.name.trim() : "";
+        if (!name || name.length > 40) throw new ApiError(400, "bad_name", "A passkey's name is 1 to 40 characters.");
+        if (!renamePasskey(o.db, account, passkeyRoute![1], name)) throw new ApiError(404, "unknown_passkey", "No such passkey.");
+        json(res, 200, { ok: true });
+      } else {
+        const r = removePasskey(o.db, account, passkeyRoute![1]);
+        if (r === "unknown") throw new ApiError(404, "unknown_passkey", "No such passkey.");
+        if (r === "last") throw new ApiError(400, "last_method", "This is your last way to sign in: add another passkey before you remove this one.");
+        json(res, 200, { ok: true });
+      }
+    } catch (e) {
+      return answerError(res, e, maxBody);
+    }
     return true;
   }
   if (me) {
@@ -262,6 +398,97 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     }
   }
   return true;
+}
+
+/// An ApiError or a too-large body, answered; anything else thrown on.
+function answerError(res: http.ServerResponse, e: unknown, maxBody: number): true {
+  if (e instanceof TooLarge) tooLarge(res, maxBody);
+  else if (e instanceof ApiError) json(res, e.status, { error: e.message, code: e.code });
+  else throw e;
+  return true;
+}
+
+/// Register a passkey for `user` (DECISIONS.md, "Passkeys"): the options
+/// (a guest names itself there), then the browser's answer, checked against
+/// the challenge kept in "verification". A guest becomes registered with the
+/// passkey; a registered user adds one.
+async function passkeyRegister(o: ApiOptions, req: http.IncomingMessage, res: http.ServerResponse, user: User, options: boolean, b: Record<string, unknown>) {
+  const now = (o.now ?? Date.now)();
+  const { rpID, origin } = relyingParty(req);
+  if (options) {
+    const displayName = user.isAnonymous ? checkDisplayName(b.displayName) : null;
+    if (displayName && o.db.prepare(`SELECT 1 FROM "user" WHERE username = ?`).get(displayName.toLowerCase())) throw nameTaken();
+    const opts = await generateRegistrationOptions({
+      rpName: "Zombie TD",
+      rpID,
+      userName: displayName ?? user.displayUsername!,
+      userID: new TextEncoder().encode(user.id),
+      attestationType: "none",
+      excludeCredentials: passkeysOf(o.db, user.id).map((p) => ({ id: p.credentialID, transports: p.transports?.split(",") })),
+      authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+    });
+    return json(res, 200, { challengeId: putChallenge(o.db, { challenge: opts.challenge, userId: user.id, displayName }, now), options: opts });
+  }
+  const c = takeChallenge(o.db, String(b.challengeId), now);
+  if (c?.userId !== user.id) throw refused();
+  const v = await verifyRegistrationResponse({ response: b.response as never, expectedChallenge: c.challenge as string, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: false }).catch(() => null);
+  if (!v?.verified) throw refused();
+  const { credential, credentialDeviceType, credentialBackedUp, aaguid } = v.registrationInfo;
+  const pk = {
+    publicKey: Buffer.from(credential.publicKey).toString("base64url"),
+    credentialID: credential.id,
+    counter: credential.counter,
+    deviceType: credentialDeviceType,
+    backedUp: credentialBackedUp ? 1 : 0,
+    transports: credential.transports?.join(",") ?? null,
+    aaguid,
+  };
+  if (!addPasskey(o.db, user.id, pk, (c.displayName as string | null) ?? null, now)) throw nameTaken();
+  json(res, 200, { ok: true });
+}
+
+/// Sign in with a passkey (discoverable: the browser picks the credential):
+/// the options, then the browser's answer, which opens a new session of the
+/// passkey's user. Failures count against the user and the client IP.
+async function passkeyLogin(o: ApiOptions, req: http.IncomingMessage, res: http.ServerResponse, options: boolean, b: Record<string, unknown>) {
+  const now = (o.now ?? Date.now)();
+  const { rpID, origin } = relyingParty(req);
+  if (options) {
+    const opts = await generateAuthenticationOptions({ rpID, userVerification: "preferred" });
+    return json(res, 200, { challengeId: putChallenge(o.db, { challenge: opts.challenge }, now), options: opts });
+  }
+  const limits = { ...LIMITS, ...o.limits };
+  const ip = `passkey ip ${clientIp(req)}`;
+  const over = (key: string, max: number) => {
+    const { n, wait } = tally(o, key, 0);
+    if (n >= max) rateLimited(res, wait);
+    return n >= max;
+  };
+  if (over(ip, limits.passkeyFailsPerIp)) return;
+  const c = takeChallenge(o.db, String(b.challengeId), now);
+  const response = b.response as { id?: unknown } | undefined;
+  const pk = typeof response?.id === "string" ? passkeyByCredential(o.db, response.id) : undefined;
+  const user = pk && `passkey user ${pk.userId}`;
+  if (user && over(user, limits.passkeyFailsPerUser)) return;
+  const v =
+    c && !c.userId && pk
+      ? await verifyAuthenticationResponse({
+          response: response as never,
+          expectedChallenge: c.challenge as string,
+          expectedOrigin: origin,
+          expectedRPID: rpID,
+          credential: { id: pk.credentialID, publicKey: Buffer.from(pk.publicKey, "base64url"), counter: pk.counter, transports: pk.transports?.split(",") },
+          requireUserVerification: false,
+        }).catch(() => null)
+      : null;
+  if (!v?.verified) {
+    tally(o, ip, 1);
+    if (user) tally(o, user, 1);
+    throw refused();
+  }
+  passkeyUsed(o.db, pk!.id, v.authenticationInfo.newCounter, v.authenticationInfo.credentialBackedUp);
+  accountOfRequest.set(req, pk!.userId);
+  json(res, 200, { token: createSession(o.db, pk!.userId, now, req.headers["user-agent"] ?? null) });
 }
 
 /// Issue a match: the deck must be the account's and legal, the tier

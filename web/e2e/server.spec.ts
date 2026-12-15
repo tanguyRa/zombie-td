@@ -4,7 +4,9 @@
 // saved through the deck builder survives a page reload and a restart of
 // the server on the same database; the recovery code carries an account to
 // another browser, and so does the language chosen; signing out (here or
-// everywhere) ends the session and starts a fresh guest; a match is played
+// everywhere) ends the session and starts a fresh guest; a guest registers
+// with a passkey and another browser signs in with it (Chromium's virtual
+// authenticator); a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
@@ -242,6 +244,91 @@ test("sign out and sign out everywhere end the session after a warning, and the 
     await expect(page.locator("#account")).not.toContainText("Could not sign out");
     expect(await decks(page)).toEqual(["Civil Defence Issue"]);
   } finally {
+    await stopServer(server);
+  }
+});
+
+test("a guest registers with a passkey and keeps its progress; another browser signs in with it", async ({ page, browser, browserName, baseURL, local, requests, handled }) => {
+  test.skip(browserName !== "chromium", "Playwright's virtual authenticator is Chromium's (CDP WebAuthn)");
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const other = await browser.newContext();
+  /** A platform authenticator with user verification, as Touch ID or Windows Hello. */
+  const authenticator = async (p: Page) => {
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send("WebAuthn.enable");
+    const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } as const;
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
+    return { cdp, authenticatorId };
+  };
+  const token = (p: Page) => p.evaluate(() => localStorage.getItem("ztd.token")!);
+  const me = async (p: Page) => (await fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${await token(p)}` } })).json();
+  try {
+    // The first browser: a guest with a saved deck creates its account.
+    const first = await authenticator(page);
+    await openApp(page);
+    await saveDeck(page, "Night Shift");
+    const cards = await hook(page, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId));
+    const guest = await token(page);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await expect(page.locator("#pa-name")).toHaveValue(/^Survivor-\d{4}$/);
+    await page.locator("#pa-name").fill("Night_Owl");
+    await page.locator("#pa-create").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+    await expect(page.locator("#pa-passkeys li")).toHaveCount(1);
+    await expect(page.locator("#pa-second")).toContainText("Add a second passkey");
+    await expect(page.locator("#pa-code")).toHaveCount(0);
+    expect(await token(page)).toBe(guest);
+    expect(await me(page)).toMatchObject({ registered: true, displayName: "Night_Owl" });
+    expect(await decks(page)).toEqual(["Civil Defence Issue", "Night Shift"]);
+
+    // Removing the only passkey is refused.
+    page.on("dialog", (d) => void d.accept());
+    await page.locator(".pa-passkey-remove").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-status")).toContainText("last way to sign in");
+    await expect(page.locator("#pa-passkeys li")).toHaveCount(1);
+
+    // The second browser holds the same passkey (synced, as a password manager would).
+    await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
+    other.on("request", (r) => requests.push(r));
+    const p2 = await other.newPage();
+    const second = await authenticator(p2);
+    const { credentials } = await first.cdp.send("WebAuthn.getCredentials", { authenticatorId: first.authenticatorId });
+    expect(credentials).toHaveLength(1);
+    await second.cdp.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: credentials[0] });
+    await openApp(p2);
+    await saveDeck(p2, "Second Guest");
+    const own = await token(p2);
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    // The name is taken, whatever its case.
+    await p2.locator("#pa-name").fill("NIGHT_OWL");
+    await p2.locator("#pa-create").click();
+    await hook(p2, (h) => h.profile.settle());
+    await expect(p2.locator("#pa-status")).toHaveText("That name is taken: pick another.");
+    // This guest has progress: its recovery code is shown, and turning it down keeps it.
+    const dialogs: string[] = [];
+    let accept = false;
+    p2.on("dialog", (d) => (dialogs.push(d.message()), void (accept ? d.accept() : d.dismiss())));
+    await p2.locator("#pa-sign-in").click();
+    await hook(p2, (h) => h.profile.settle());
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]).toContain(own);
+    expect(await token(p2)).toBe(own);
+    accept = true;
+    await p2.locator("#pa-sign-in").click();
+    await hook(p2, (h) => h.profile.settle());
+    await expect.poll(() => token(p2)).not.toBe(own);
+    expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift"]);
+    expect(await hook(p2, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId))).toEqual(cards);
+    await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
+    await expect(p2.locator("#pa-sessions li")).toHaveCount(2);
+    await expect(p2.locator("#pa-sessions li.current")).toHaveCount(1);
+    // The guest left behind is untouched.
+    expect((await fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${own}` } })).status).toBe(200);
+  } finally {
+    await other.close();
     await stopServer(server);
   }
 });
