@@ -4548,3 +4548,30 @@ never see a language.
   map, the last wave's too, so its final hash moved (`0c030abec6678c16`);
   its ticks and outcomes did not, nor did config, cards or map:
   `SIM_RULES_VERSION` 28 (`GOLDEN_HASHES` otherwise as in 27).
+
+## Broadcast reach
+
+- **A broadcast station reaches from its building's walls** (#68), like a
+  garrison ("Garrison reach"): `Effect::Broadcast` builds the station's
+  reach mask (`Tower::reach`, `Grid::reach`) at radius `radius_m × band
+  scale`, and each running tick a civilian not yet alerted is alerted when
+  the mask at its cell is ≤ that radius (`Reach::at`; outside the mask's
+  box it is not reached). This replaces the check of each civilian against
+  every station's centroid circle ("Moving civilians"). The edge is
+  accurate to a cell, as for garrisons. The radius never changes once
+  played (no buff touches it), so the mask is built once, on the play;
+  being derived from the building and the radius, it is not in the state
+  hash (the radius still is).
+- **Browser:** a standing station's reach (`broadcast-reach`) and the
+  broadcast card's targeting preview over a building are drawn as
+  `offsetOutline`s of the building at the scaled radius, replacing their
+  circles. The hover tooltip reads "landmark building · radius 225 m around
+  the building", and the card face's area entry "civilians up to 150 m
+  around the building wake" (`cards.json` text unchanged). The test
+  hook's `drawn.broadcastRanges` holds the drawn outlines.
+- **Rules version 29** (`GOLDEN_HASHES`: final `0c030abec6678c16`; config,
+  cards and map hashes as in 28): the golden record plays no broadcast
+  station, so its hash did not move. Records of version 28 no longer
+  verify, accepted pre-launch. No balance run: the station is not in the
+  starter deck and the bots don't play it, so `sim-headless match` plays
+  the same matches.

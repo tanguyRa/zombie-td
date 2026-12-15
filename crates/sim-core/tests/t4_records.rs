@@ -57,6 +57,7 @@ const GOLDEN_HASHES: &[(u32, &str, &str, &str, &str)] = &[
     (26, "c708883a8cf12683", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
     (27, "c55eaffeb77507e7", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
     (28, "0c030abec6678c16", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
+    (29, "0c030abec6678c16", "e4a860ff7588a0b2", "7db4b51c45c8d60e", "2d3562129d905a76"),
 ];
 
 fn golden_hashes(r: &RunRecord) -> (u32, String, String, String, String) {

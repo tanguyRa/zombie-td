@@ -1428,7 +1428,9 @@ impl Match {
                 let b = bs[0];
                 let info = &sim.grid.buildings[b as usize];
                 let band = mc.building_band(info.area_m2);
-                let mut t = Tower::broadcast(b, info.centroid[0], info.centroid[1], radius_m * mc.building_band_scale[band]);
+                let r = radius_m * mc.building_band_scale[band];
+                let mut t = Tower::broadcast(b, info.centroid[0], info.centroid[1], r);
+                t.reach = sim.grid.reach(b, r);
                 // Manned like a garrison: it draws zombies and can be overrun.
                 (t.max_hp, t.hp, t.crew) = (mc.building_hp[band], mc.building_hp[band], mc.garrison_crew);
                 t.doors = sim.building_doors(b);

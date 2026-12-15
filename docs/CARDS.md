@@ -219,7 +219,7 @@ Range is measured from the building's walls, not its centre (a mortar's dead zon
 | Card | Rarity | Cost | Phase | Effect |
 |---|---|---|---|---|
 | Evacuation corridor *(existing)* | common | 2 | P | 300 m route ending at a safe zone: civilians on it move ×1.5 and don't tire. |
-| Broadcast station *(existing)* | uncommon | 2 | P | Building: while it stands, civilians within 150 m (scales) wake and head to the nearest safe zone. |
+| Broadcast station *(existing)* | uncommon | 2 | P | Building: while it stands, civilians within 150 m of its walls (scales) wake and head to the nearest safe zone. |
 | Evac bus *(existing)* | rare | 4 | P | Bus, 10 m/s, 30 seats: drives to civilians until full, unloads at the nearest safe zone, repeats. Zombies can wreck it. |
 | Megaphone *(existing)* | common | 1 | W | Civilians within 60 m head to the nearest safe zone now. |
 

@@ -46,11 +46,11 @@ pub struct BuildingInfo {
     pub cell_count: u32,
 }
 
-/// A garrison's reach mask (DECISIONS.md, "Garrison reach"): the cells
-/// of a box around its building (`w` × `h` cells from column `cx`, row
-/// `cy`), each holding the distance from its centre to the building's
-/// polygon (0 inside), row by row. Empty: the tower reaches in a circle
-/// around its (x, y).
+/// A garrison's or broadcast station's reach mask (DECISIONS.md, "Garrison
+/// reach", "Broadcast reach"): the cells of a box around its building (`w`
+/// × `h` cells from column `cx`, row `cy`), each holding the distance from
+/// its centre to the building's polygon (0 inside), row by row. Empty: the
+/// tower reaches in a circle around its (x, y).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reach {
     pub cx: usize,
@@ -58,6 +58,14 @@ pub struct Reach {
     pub w: usize,
     pub h: usize,
     pub dist: Vec<f32>,
+}
+
+impl Reach {
+    /// The distance to the building from grid cell (`x`, `y`), None outside
+    /// the mask's box.
+    pub fn at(&self, x: usize, y: usize) -> Option<f32> {
+        (x >= self.cx && y >= self.cy && x < self.cx + self.w && y < self.cy + self.h).then(|| self.dist[(y - self.cy) * self.w + x - self.cx])
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -496,8 +504,9 @@ impl Grid {
         }
     }
 
-    /// The reach mask of a garrison in `building` with range `range_m`: the
-    /// building's bounding box grown by the range, clipped to the grid.
+    /// The reach mask of a garrison or broadcast station in `building` with
+    /// range `range_m`: the building's bounding box grown by the range,
+    /// clipped to the grid.
     pub fn reach(&self, building: u32, range_m: f32) -> Reach {
         let poly = &self.buildings[building as usize].polygon;
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);

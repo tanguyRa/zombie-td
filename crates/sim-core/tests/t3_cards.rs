@@ -558,16 +558,24 @@ fn garrison_range_scales_with_building_band() {
     }
 }
 
-/// A frozen sim on a 300 m field holding one 80 × 40 m building, garrisoned
-/// with `card`'s weapon and its reach from the walls; and the building's
-/// centroid (its walls 40 m east and west of it, 20 m north and south).
-fn walled_garrison(card: &str) -> (Sim, [f32; 2]) {
+/// A frozen sim on a 300 m field holding one 80 × 40 m building, and the
+/// building's centroid (its walls 40 m east and west of it, 20 m north and
+/// south).
+fn walled_building() -> (Sim, [f32; 2]) {
     let mut level = sim_core::level::open_field(300.0);
     let polygon = vec![[100.0, 100.0], [180.0, 100.0], [180.0, 140.0], [100.0, 140.0]];
     level.buildings.push(sim_core::level::Building { id: 1, kind: sim_core::level::BuildingKind::Residential, floors: 3.0, polygon });
     let mut cfg = frozen_cfg();
     (cfg.heavy_speed, cfg.runner_speed) = (0.0, 0.0);
-    let mut sim = Sim::new(&level, cfg, 8, 9);
+    let sim = Sim::new(&level, cfg, 8, 9);
+    let c = sim.grid.buildings[0].centroid;
+    (sim, c)
+}
+
+/// `walled_building`, garrisoned with `card`'s weapon and its reach from
+/// the walls.
+fn walled_garrison(card: &str) -> (Sim, [f32; 2]) {
+    let (mut sim, _) = walled_building();
     let db = CardDb::default_cards();
     let Effect::Garrison { weapon, .. } = &db.get(card).unwrap().effect else { panic!("{card} is no garrison") };
     let w = weapon.weapon(&sim.cfg);
@@ -3794,7 +3802,10 @@ fn a_corridor_to_a_full_safe_zone_is_not_followed() {
 fn a_broadcast_station_sends_civilians_within_its_radius_to_a_safe_zone() {
     let mut m = match_with(calm_cfg(), vec!["broadcast_station".into(); 20], 53);
     let mc = m.config().match_.clone();
-    let [home, b] = free_buildings(&m, 2)[..] else { panic!() };
+    let free = free_buildings(&m, 10_000);
+    // A large building: its band scales the radius.
+    let b = *free.iter().find(|&&b| band_scale(&m, b) > 1.0).expect("a large building");
+    let home = *free.iter().find(|&&h| h != b).unwrap();
     let t = add_safe_zone(&mut m, home, 10_000);
     m.apply(Action::PlayCard { hand_index: 0, target: Target::Buildings(vec![b]) }).unwrap();
     assert!(matches!(m.structure_of_building(b).unwrap().kind, StructureKind::Broadcast { building } if building == b));
@@ -3802,12 +3813,19 @@ fn a_broadcast_station_sends_civilians_within_its_radius_to_a_safe_zone() {
     let st = m.sim().towers.last().unwrap().clone();
     let r = 150.0 * mc.building_band_scale[band];
     assert_eq!((st.radius_m, st.hp, st.crew), (r, mc.building_hp[band], mc.garrison_crew), "its reach and HP scale, manned");
+    assert_eq!(st.reach, m.sim().grid.reach(b, r), "its reach from the walls, at the scaled radius");
     let far = away(&m);
     one_frozen_zombie(&mut m, far);
-    let near = |s: &Sim, i: usize| (s.x[i] - st.x).powi(2) + (s.y[i] - st.y).powi(2) <= r * r;
+    // Within the radius of the building's walls (the mask at its cell).
+    let near = |s: &Sim, i: usize| {
+        let c = s.grid.cell_of(s.x[i], s.y[i]);
+        st.reach.at(c % s.grid.w, c / s.grid.w).is_some_and(|d| d <= r)
+    };
+    let by_centroid = |s: &Sim, i: usize| (s.x[i] - st.x).powi(2) + (s.y[i] - st.y).powi(2) <= r * r;
     let civ = |s: &Sim| (0..s.n).filter(|&i| s.state[i] == sim_core::sim::CIVILIAN).collect::<Vec<_>>();
     let inside: Vec<usize> = civ(m.sim()).into_iter().filter(|&i| near(m.sim(), i)).collect();
-    assert!(!inside.is_empty());
+    assert!(inside.iter().any(|&i| !by_centroid(m.sim(), i)), "some civilian is past the old centroid circle, within the walls' radius");
+    assert!(civ(m.sim()).iter().any(|&i| !near(m.sim(), i)), "some civilian is beyond it");
     m.step();
     let s = m.sim();
     for i in civ(s) {
@@ -3826,6 +3844,26 @@ fn a_broadcast_station_sends_civilians_within_its_radius_to_a_safe_zone() {
     m.debug_sim_mut().towers[k].hp = 0.0;
     m.step();
     assert!(!m.sim().alerted.contains(&true), "a fallen station is silent");
+}
+
+#[test]
+fn a_broadcast_station_reaches_from_its_walls() {
+    // A 30 m station on the 80 × 40 m building: 20 m past the east wall is
+    // 60 m from the centroid, past a 30 m circle around it, but within 30 m
+    // of the walls; 35 m past it is beyond.
+    let (mut sim, [cx, cy]) = walled_building();
+    let mut t = Tower::broadcast(0, cx, cy, 30.0);
+    t.hp = 100.0;
+    t.reach = sim.grid.reach(0, 30.0);
+    sim.towers.push(t);
+    let civ: Vec<usize> = (0..sim.n).filter(|&i| sim.state[i] == sim_core::sim::CIVILIAN).take(2).collect();
+    let [within, beyond] = civ[..] else { panic!("two civilians") };
+    (sim.x[within], sim.y[within]) = (cx + 60.0, cy);
+    (sim.x[beyond], sim.y[beyond]) = (cx + 75.0, cy);
+    sim.start_without_outbreak();
+    sim.step();
+    assert!(sim.alerted[within], "20 m past the wall wakes");
+    assert!(!sim.alerted[beyond], "35 m past it does not");
 }
 
 #[test]

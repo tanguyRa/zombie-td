@@ -225,7 +225,7 @@ const TIPS: Record<string, Record<string, string>> = {
     length: "A route up to 300 m long over open ground, ending on a safe zone. Civilians on it run to its end at ×1.5 their speed, never tiring, while the safe zone has room.",
   },
   broadcast_station: {
-    area: "While its building stands, civilians within 150 m of it wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).",
+    area: "While its building stands, civilians up to 150 m around the building wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).",
   },
   megaphone: {
     area: "Civilians within 60 m of the point head to the nearest safe zone with room at once, for the rest of the wave.",

@@ -37,8 +37,9 @@ import { TOWER_STRIDE } from "./protocol";
 
 /** What the last frame drew: deck.gl layer ids, the fog's radii (revealed
  *  disc, next ring), the number of agents drawn, and the targeting ring (its
- *  centre in sim meters, radius and dead zone, and a garrison card's reach
- *  outlines around the hovered building: empty for a circle) or null. */
+ *  centre in sim meters, radius and dead zone, and a garrison or broadcast
+ *  card's reach outlines around the hovered building: empty for a circle)
+ *  or null. */
 export interface Drawn {
   layers: string[];
   fogRadius: { revealed: number; next: number };
@@ -47,6 +48,9 @@ export interface Drawn {
   /** Placed garrisons' reach as drawn (the "ranges" layer): their building
    *  grown by the range, then by the dead zone (a hole) if any. */
   ranges: { building: number; rings: number[][][] }[];
+  /** Standing broadcast stations' reach as drawn ("broadcast-reach"): their
+   *  building grown by the radius. */
+  broadcastRanges: { building: number; ring: number[][] }[];
   /** Fuel ditch cells drawn burning (in flame colour). */
   ditchesBurning: number;
   /** The occupancy labels drawn on safe zones ("12/40"), by building. */

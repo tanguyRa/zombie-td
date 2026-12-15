@@ -203,7 +203,8 @@ const BANDS = ["small", "medium", "large", "landmark"];
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m around the building`
-    : e?.type === "garrison_buff" || e?.type === "broadcast" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : e?.type === "broadcast" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m around the building`
+    : e?.type === "garrison_buff" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
     : e?.type === "shelter" || e?.type === "training" ? `shelters ${Math.round(e.capacity * b.scale)}`
     : e?.type === "income" ? `+${Math.floor(e.supply * b.scale)} supply a wave`
     : `garrison range ×${b.scale}`;
@@ -1339,8 +1340,9 @@ let pdCache: {
   garrisonData: Bld[];
   buffData: Bld[];
   shelterData: Bld[];
-  /** Broadcast stations' buildings and their reach in meters. */
-  broadcastData: (Bld & { r: number })[];
+  /** Broadcast stations' buildings and their reach: the building grown
+   *  by the radius. */
+  broadcastData: (Bld & { ring: number[][] })[];
   /** Held buildings' (garrisons, safe zones) [hp, max hp]. */
   hp: Map<number, [number, number]>;
   /** Safe zones' [people inside, capacity]. */
@@ -1398,7 +1400,8 @@ function placementData() {
     pdCache.unitData = unitData;
     pdCache.broadcastData = structures.flatMap((s) => {
       const e = CARDS.get(s.card)?.effect;
-      return s.kind.type === "broadcast" && e?.type === "broadcast" ? [{ ...buildings[s.kind.building], r: e.radius_m * buildings[s.kind.building].scale }] : [];
+      const b = s.kind.type === "broadcast" ? buildings[s.kind.building] : undefined;
+      return b && e?.type === "broadcast" ? [{ ...b, ring: offsetOutline(b.polygon, e.radius_m * b.scale) }] : [];
     });
     const broadcasting = new Set(pdCache.broadcastData.map((b) => b.index));
     pdCache.garrisonData = buildings.filter((b) => hp.has(b.index) && !occupancy.has(b.index) && !broadcasting.has(b.index));
@@ -1495,6 +1498,8 @@ function fogPolygons() {
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
   const { garrisonData, buffData, shelterData, broadcastData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData, corridorData } = placementData();
+  // Broadcast stations still standing: their reach is drawn.
+  const broadcastReach = broadcastData.filter((d) => hp.get(d.index)![0] > 0);
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1617,15 +1622,13 @@ function renderLayers(pos: F32, col: U8) {
         lineWidthMinPixels: 2,
         updateTriggers: { getFillColor: towers, getLineColor: towers },
       }),
-    // Its reach, while it stands.
+    // Its reach from the walls, while it stands.
     broadcastData.length > 0 &&
-      new ScatterplotLayer({
+      new PolygonLayer({
         ...g,
         id: "broadcast-reach",
-        data: broadcastData.filter((d) => hp.get(d.index)![0] > 0),
-        getPosition: (d: Pt) => [d.x, d.y],
-        getRadius: (d: { r: number }) => d.r,
-        radiusUnits: "meters",
+        data: broadcastReach,
+        getPolygon: (d: { ring: number[][] }) => d.ring,
         stroked: true,
         getFillColor: [150, 90, 200, 18],
         getLineColor: [120, 60, 180, 170],
@@ -1875,7 +1878,7 @@ function renderLayers(pos: F32, col: U8) {
       new PolygonLayer({
         ...g,
         id: "reach",
-        // A garrison card over a building: its reach from the walls, then the dead zone (darkened).
+        // A garrison or broadcast card over a building: its reach from the walls, then the dead zone (darkened).
         data: reach.outlines,
         getPolygon: (d: number[][]) => d,
         stroked: true,
@@ -1906,6 +1909,7 @@ function renderLayers(pos: F32, col: U8) {
     agents: n,
     reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone, outlines: reach.outlines },
     ranges: towerData,
+    broadcastRanges: broadcastReach.map((d) => ({ building: d.index, ring: d.ring })),
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
@@ -1917,7 +1921,7 @@ function renderLayers(pos: F32, col: U8) {
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], broadcastRanges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1934,7 +1938,8 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
  *  or a replay (read-only: nothing is targeted). A building card over a
  *  building: the range that building's band gives it (the core's rule),
- *  and for a garrison its reach from the walls (`outlines`, else a circle). */
+ *  and for a garrison or broadcast station its reach from the walls
+ *  (`outlines`, else a circle). */
 function targetingRing(): { at: number[]; radius: number; deadZone: number; outlines: number[][][]; rgb: [number, number, number] } | null {
   if (!sel?.hover || isFence(sel) || !inGame() || replay) return null;
   const def = CARDS.get(sel.card.card);
@@ -1942,12 +1947,12 @@ function targetingRing(): { at: number[]; radius: number; deadZone: number; outl
   if (!r) return null;
   const b = sel.card.target === "buildings" ? buildings[sel.hoverBuilding] : undefined;
   const radius = r.radius * (b?.scale ?? 1);
-  const outlines = b && def.effect.type === "garrison" ? reachRings(b.polygon, radius, r.deadZone) : [];
+  const outlines = b && (def.effect.type === "garrison" || def.effect.type === "broadcast") ? reachRings(b.polygon, radius, r.deadZone) : [];
   return { at: sel.hover, radius, deadZone: r.deadZone, outlines, rgb: KIND_RGB[def.kind] };
 }
 
-/** A garrison's reach on the map: its building grown by the range, then
- *  by the dead zone if it has one. */
+/** A garrison's or broadcast station's reach on the map: its building
+ *  grown by the range, then by the dead zone if it has one. */
 function reachRings(polygon: number[][], range: number, deadZone: number): number[][][] {
   return deadZone > 0 ? [offsetOutline(polygon, range), offsetOutline(polygon, deadZone)] : [offsetOutline(polygon, range)];
 }

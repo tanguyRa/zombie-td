@@ -391,7 +391,7 @@ export const GLOSSARY: Record<GlossaryId, GlossaryEntry> = {
       : c.effect.type === "mines" ? `Each mine that bursts hits everyone within ${fmt(c.effect.radius_m)} m of it, people included.`
       : c.effect.type === "gas" ? `Hits everyone within ${fmt(c.effect.radius_m)} m of the point every ${every(c.effect.interval_s)} while a wave runs, people included, for the rest of the match.`
       : c.effect.type === "garrison_buff" ? `Reaches the garrisons within ${fmt(c.effect.radius_m)} m of its building, more on a big building (it scales with the building's size).`
-      : c.effect.type === "broadcast" ? `While its building stands, civilians within ${fmt(c.effect.radius_m)} m of it wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).`
+      : c.effect.type === "broadcast" ? `While its building stands, civilians up to ${fmt(c.effect.radius_m)} m around the building wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).`
       : c.effect.type === "alert" ? `Civilians within ${fmt(c.effect.radius_m)} m of the point head to the nearest safe zone with room at once, for the rest of the wave.`
       : c.effect.type === "troop" && c.effect.behaviour === "guard" ? `Each stays within ${fmt(c.effect.radius_m ?? 0)} m of the point you pick, going after the zombies that come near.`
       : c.effect.type === "troop" && c.effect.behaviour === "protect" ? `Each follows the fleeing civilians within ${fmt(c.effect.radius_m ?? 0)} m of it, firing as it goes.`

@@ -180,9 +180,10 @@ pub struct Tower {
     /// Cells next to the building (any kind): the open ones are where
     /// zombies attack it and where its people come out.
     pub doors: Vec<u32>,
-    /// A match garrison's reach from its building's walls (`Grid::reach`,
-    /// rebuilt when its range changes). Empty: it reaches in a circle around
-    /// (x, y), like a unit.
+    /// A match garrison's or broadcast station's reach from its building's
+    /// walls (`Grid::reach`; a garrison's is rebuilt when its range
+    /// changes). Empty: a garrison reaches in a circle around (x, y), like a
+    /// unit.
     pub reach: Reach,
 }
 
@@ -290,7 +291,8 @@ impl Tower {
     pub fn broadcast(building: u32, x: f32, y: f32, radius_m: f32) -> Tower {
         Tower { radius_m, ..Tower::shelter(building, x, y, 0) }
     }
-    /// A broadcast station still standing: civilians within `radius_m` wake.
+    /// A broadcast station still standing: civilians within `radius_m` of
+    /// its building's walls (its `reach`) wake.
     pub fn broadcasting(&self) -> bool {
         !self.is_unit() && self.radius_m > 0.0 && self.hp > 0.0
     }
@@ -1398,11 +1400,7 @@ impl Sim {
         let (re, w, cell) = (&t.reach, t.weapon, self.grid.cell);
         let bounds = [re.cx as f32 * cell, re.cy as f32 * cell, (re.cx + re.w) as f32 * cell, (re.cy + re.h) as f32 * cell];
         self.aimed_slot_in(bounds, ZOMBIE, usize::MAX, w.aim, |k| {
-            let (cx, cy) = ((self.hx[k] / cell) as usize, (self.hy[k] / cell) as usize);
-            if cx < re.cx || cy < re.cy || cx >= re.cx + re.w || cy >= re.cy + re.h {
-                return None;
-            }
-            let d = re.dist[(cy - re.cy) * re.w + cx - re.cx];
+            let d = re.at((self.hx[k] / cell) as usize, (self.hy[k] / cell) as usize)?;
             let (dx, dy) = (self.hx[k] - t.x, self.hy[k] - t.y);
             (d <= w.range_m && d >= w.min_range_m).then_some((d, dx * dx + dy * dy))
         })
@@ -2163,7 +2161,7 @@ impl Sim {
         let flee_v = cfg.civilian_flee_speed * self.fatigue;
         // Corridors: untired.
         let corridor_v = cfg.civilian_flee_speed * cfg.corridor_speed_factor;
-        let broadcasts: Vec<(f32, f32, f32)> = if running { self.towers.iter().filter(|t| t.broadcasting()).map(|t| (t.x, t.y, t.radius_m * t.radius_m)).collect() } else { Vec::new() };
+        let broadcasts: Vec<usize> = if running { (0..self.towers.len()).filter(|&t| self.towers[t].broadcasting()).collect() } else { Vec::new() };
         let mut dormant = 0u32;
         for i in 0..self.n {
             if self.state[i] != CIVILIAN {
@@ -2173,8 +2171,9 @@ impl Sim {
             // Quarantine junk and slow ground multiply.
             let slow = if self.grid.junk[c] { cfg.quarantine_speed_factor } else { 1.0 } * self.grid.slow_factor(c);
             let on_corridor = self.corridor.get(c).is_some_and(|&v| v < INF);
-            let (x, y) = (self.x[i], self.y[i]);
-            if running && !self.alerted[i] && (on_corridor || broadcasts.iter().any(|&(bx, by, r2)| (x - bx) * (x - bx) + (y - by) * (y - by) <= r2)) {
+            // A broadcast station reaches from its building's walls.
+            let (gx, gy) = (c % self.grid.w, c / self.grid.w);
+            if running && !self.alerted[i] && (on_corridor || broadcasts.iter().any(|&t| self.towers[t].reach.at(gx, gy).is_some_and(|d| d <= self.towers[t].radius_m))) {
                 self.alerted[i] = true;
             }
             let to_shelter = self.shelter.get(c).is_some_and(|&v| v < INF);

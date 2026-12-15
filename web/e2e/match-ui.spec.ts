@@ -756,16 +756,24 @@ test("moving civilians: a corridor, a broadcast station's reach and a megaphone'
   await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("corridors");
 
   // The broadcast station: its reach over the building while targeting
-  // (150 m × its band), then drawn around it once placed.
+  // (150 m × its band, around the building's walls), then drawn around it
+  // once placed.
   await clickCard(page, await handIndex("broadcast_station"));
   const p = (await hookWith(page, (h, i) => h.buildingPoint(i), other.index))!;
   const s = await centreOn(page, p[0], p[1]);
   await page.mouse.move(s.x + 1, s.y);
   await page.mouse.move(s.x, s.y);
   await expect.poll(reach).toBe(150 * other.scale);
+  const preview = await hook(page, (h) => h.drawn.reach!.outlines);
+  expect(preview.length).toBe(1);
+  expectAround(preview[0], other.polygon, 150 * other.scale);
+  await expect(page.locator(".deck-tooltip")).toHaveText(`${["small", "medium", "large", "landmark"][other.band]} building · radius ${(150 * other.scale).toFixed(0)} m around the building`);
   expect(await uiAction(page, () => clickSim(page, p[0], p[1]))).toBeNull();
   expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toContainEqual({ type: "broadcast", building: other.index });
   await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["broadcasts", "broadcast-reach"]));
+  const drawnReach = await hook(page, (h) => h.drawn.broadcastRanges);
+  expect(drawnReach.map((r) => r.building)).toEqual([other.index]);
+  expectAround(drawnReach[0].ring, other.polygon, 150 * other.scale);
 
   // The megaphone, in the wave: its 60 m area follows the pointer.
   await hook(page, (h) => h.startPaused());
