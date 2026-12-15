@@ -6,7 +6,7 @@
 // selection or a keep mark does is main.ts's.
 
 import type { HandCard, MatchPhase } from "../protocol";
-import { GLOSSARY, cardFace, unplayableBadge, type CardDef, type GameNumbers, type GlossaryId } from "./cardface";
+import { cardFace, cardText, glossary, unplayableBadge, type CardDef, type GameNumbers, type GlossaryId } from "./cardface";
 import { cardArt } from "./cardart";
 import { icon } from "./icons";
 
@@ -39,7 +39,7 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`
 /** A card part's tooltip (tooltip.ts) from the glossary, with the card's
  *  own numbers, and a tab stop so keyboard focus shows it too. */
 function tipAttrs(id: GlossaryId, def: CardDef, n: GameNumbers, value = ""): string {
-  const g = GLOSSARY[id];
+  const g = glossary(id);
   return ` tabindex="0" data-tip-icon="${g.icon}" data-tip-name="${esc(g.name)}" data-tip-value="${esc(value)}" data-tip="${esc(g.long(def, n))}"`;
 }
 
@@ -50,16 +50,16 @@ function poster(c: HandCard, def: CardDef, phase: MatchPhase, n: GameNumbers): s
   const art = cardArt(c.card, `a${c.hand_index}-`);
   const face = cardFace(def);
   const stats = face.stats
-    .map(([k, v]) => `<span class="c-stat" data-kw="${k}"${tipAttrs(k, def, n, v)}>${icon(k)}<b>${esc(v)}</b><span class="sr"> ${GLOSSARY[k].name}</span></span>`)
+    .map(([k, v]) => `<span class="c-stat" data-kw="${k}"${tipAttrs(k, def, n, v)}>${icon(k)}<b>${esc(v)}</b><span class="sr"> ${esc(glossary(k).name)}</span></span>`)
     .join("");
   const badge = c.playable ? "" : `<span class="c-badge">${esc(unplayableBadge(face.phase, phase))}</span>`;
   return (
     (art ?? `<div class="c-art-fallback">${icon(c.kind)}</div>`) +
     `<span class="c-cost"${tipAttrs("cost", def, n, String(c.cost))}>${c.cost}</span>` +
-    `<span class="c-phase" data-phase="${face.phase}"${tipAttrs(face.phase, def, n)}>${icon(face.phase)}<span class="sr">${face.phase}</span></span>` +
-    `<div class="c-foot"><div class="c-title"><span class="c-kind"${tipAttrs(c.kind, def, n)}>${icon(c.kind)}<span class="sr">${c.kind}</span></span>` +
-    `<span class="c-name">${esc(c.name)}</span><span class="c-rarity"${tipAttrs(c.rarity, def, n)}>${icon("rarity")}<span class="sr">${c.rarity}</span></span></div>` +
-    (def.keywords?.length ? `<div class="c-keywords">${def.keywords.map((k) => `<span${tipAttrs(k, def, n)}>${esc(GLOSSARY[k].name)}</span>`).join(" · ")}</div>` : "") +
+    `<span class="c-phase" data-phase="${face.phase}"${tipAttrs(face.phase, def, n)}>${icon(face.phase)}<span class="sr">${esc(glossary(face.phase).name)}</span></span>` +
+    `<div class="c-foot"><div class="c-title"><span class="c-kind"${tipAttrs(c.kind, def, n)}>${icon(c.kind)}<span class="sr">${esc(glossary(c.kind).name)}</span></span>` +
+    `<span class="c-name">${esc(cardText(def, "name")!)}</span><span class="c-rarity"${tipAttrs(c.rarity, def, n)}>${icon("rarity")}<span class="sr">${esc(glossary(c.rarity).name)}</span></span></div>` +
+    (def.keywords?.length ? `<div class="c-keywords">${def.keywords.map((k) => `<span${tipAttrs(k, def, n)}>${esc(glossary(k).name)}</span>`).join(" · ")}</div>` : "") +
     `<div class="c-stats">${stats}</div>${face.line ? `<div class="c-line">${esc(face.line)}</div>` : ""}</div>` +
     badge
   );
@@ -91,9 +91,10 @@ export class HandUi {
       b.dataset.card = c.card;
       b.dataset.index = String(c.hand_index);
       b.setAttribute("role", "button");
-      b.setAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
+      const def = s.def(c.card);
+      b.setAttribute("aria-label", `${cardText(def, "name")}, ${glossary(c.kind).name.toLowerCase()}, ${glossary("cost").name.toLowerCase()} ${c.cost}`);
       b.tabIndex = 0;
-      b.innerHTML = poster(c, s.def(c.card), s.phase, this.numbers);
+      b.innerHTML = poster(c, def, s.phase, this.numbers);
       b.addEventListener("click", () => this.cb.select(c.hand_index));
       // Enter or Space on the focused card selects it (and Space does not
       // also reach the window's pause shortcut).

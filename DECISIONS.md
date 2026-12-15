@@ -4461,7 +4461,21 @@ never see a language.
   messages of `profile/remote.ts`), as the pattern for the other screens.
   The tier names there come from `tier.*` keys; `tierName` stays the
   English one the lore and the rest of the UI use until they are
-  translated.
+  translated. Then the cards: the Poster card face (name, stats, line,
+  card keywords, the unplayable badge), every glossary tooltip, and card
+  and starter deck names on the profile screens.
+- **Card words** stay English in `cards.json`, which a translation never
+  edits: its names and texts are in the cards hash, so a change would bump
+  `SIM_RULES_VERSION` and orphan every stored run record. A catalogue file
+  carries a second section, its card words by card id (name, text, line)
+  and starter deck names by deck id; a card without one shows the English.
+  The glossary's names, short and long texts are catalogue keys (`kw.<id>`,
+  `kw.<id>.short`, `tip.<id>[.<variant>]`), each long text a whole sentence
+  per variant rather than pieces glued in code, so French word order is
+  free. Stat values on a face use the language's decimals without
+  grouping (`0,5/s`, `2400`).
+- **French game terms** are fixed in `CONTEXT.md` ("French game terms"):
+  every translation uses those words.
 - **Tests pin English**: Playwright's `locale: "en-US"` in
   `playwright.config.ts` (the server and production configs spread it), and
   unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale

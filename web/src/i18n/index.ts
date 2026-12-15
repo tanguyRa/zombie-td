@@ -10,19 +10,26 @@
 // open in the wrong language first.
 //
 // Adding a language: write one catalogue file next to fr.ts (keyed like
-// en.ts; missing keys show the English text) and register it in LANGUAGES
-// under its language code, with its own name for the switcher.
+// en.ts; missing keys show the English text, and its card words keyed by
+// card id) and register it in LANGUAGES under its language code, with its
+// own name for the switcher.
 import { en } from "./en";
-import { fr } from "./fr";
+import { fr, frCards } from "./fr";
 
 /** A catalogue entry: a text, or its plural forms (Intl plural categories). */
 export type Template = string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string };
 export type Key = keyof typeof en;
 export type Catalogue = Partial<Record<Key, Template>>;
+/** A language's card words, by card id (and starter deck names, by deck
+ *  id): cards.json holds the English, which a missing entry shows. */
+export interface CardCatalogue {
+  cards: Record<string, { name?: string; text?: string; line?: string }>;
+  starterDecks: Record<string, string>;
+}
 
 export const LANGUAGES = {
-  en: { name: "English", strings: en as Catalogue },
-  fr: { name: "Français", strings: fr },
+  en: { name: "English", strings: en as Catalogue, cards: { cards: {}, starterDecks: {} } as CardCatalogue },
+  fr: { name: "Français", strings: fr, cards: frCards },
 };
 export type Language = keyof typeof LANGUAGES;
 

@@ -3,8 +3,9 @@
 // numbers, and the badge on a card that can't be played.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { GLOSSARY, KEYWORDS, cardFace, gameNumbers, toughnessWord, unplayableBadge, type CardDef, type GlossaryId } from "../../src/ui/cardface";
+import { GLOSSARY, KEYWORDS, cardFace, cardText, gameNumbers, glossary, starterDeckName, toughnessWord, unplayableBadge, type CardDef, type GlossaryId } from "../../src/ui/cardface";
 import { ICONS } from "../../src/ui/icons";
+import { fr as FR } from "../../src/i18n/fr";
 import { REPO } from "./fixtures";
 
 const CARDS_FILE = JSON.parse(readFileSync(`${REPO}cards.json`, "utf8"));
@@ -12,7 +13,7 @@ const CARDS = CARDS_FILE.cards as CardDef[];
 const CONFIG = JSON.parse(readFileSync(`${REPO}config.default.json`, "utf8"));
 const NUMBERS = gameNumbers(CONFIG, CARDS_FILE.deck_rules);
 const card = (id: string) => CARDS.find((c) => c.id === id)!;
-const tip = (id: GlossaryId, c: CardDef, n = NUMBERS) => GLOSSARY[id].long(c, n);
+const tip = (id: GlossaryId, c: CardDef, n = NUMBERS) => glossary(id).long(c, n);
 
 // Hand-written from cards.json: [keyword, display value] in card order.
 const EXPECTED: Record<string, [string, string][]> = {
@@ -411,8 +412,8 @@ describe("keyword tooltips", () => {
   });
 
   it("card keywords explain themselves, Surplus with the config's supply", () => {
-    expect(GLOSSARY.consumable.name).toBe("Consumable");
-    expect(GLOSSARY.surplus.name).toBe("Surplus");
+    expect(glossary("consumable").name).toBe("Consumable");
+    expect(glossary("surplus").name).toBe("Surplus");
     expect(tip("consumable", card("airstrike"))).toMatch(/^Once played, the card is exiled instead of discarded/);
     expect(tip("tactical", card("airstrike"))).toMatch(/Then the card goes to the exile\.$/);
     expect(tip("tactical", card("grenades"))).toMatch(/Then the card goes to the discard pile\.$/);
@@ -422,7 +423,7 @@ describe("keyword tooltips", () => {
   });
 
   it("toughness words at their boundaries", () => {
-    expect([150, 151, 500, 501, 2000, 2001].map(toughnessWord)).toEqual(["low", "medium", "medium", "high", "high", "very high"]);
+    expect([150, 151, 500, 501, 2000, 2001].map((hp) => toughnessWord(hp))).toEqual(["low", "medium", "medium", "high", "high", "very high"]);
   });
 
   it("numbers come from the config: zombie HP, fence damage, zombie speed, quarantine speed", () => {
@@ -451,7 +452,7 @@ describe("keyword tooltips", () => {
     const ids: GlossaryId[] = [...KEYWORDS, "cost", "prep", "wave", "fortification", "armament", "buff", "tactical", "troop", "trap", "lure", "logistics", "common", "uncommon", "rare", "legendary", "consumable", "surplus"];
     expect(Object.keys(GLOSSARY).sort()).toEqual([...ids].sort());
     for (const id of ids) {
-      const g = GLOSSARY[id];
+      const g = glossary(id);
       expect(g.name, id).not.toBe("");
       expect(ICONS, id).toHaveProperty(g.icon);
       expect(g.short, id).not.toBe("");
@@ -467,5 +468,65 @@ describe("unplayable badge", () => {
     expect(unplayableBadge("prep", "running")).toBe("Prep only");
     expect(unplayableBadge("prep", "prep")).toBe("Needs supply");
     expect(unplayableBadge("wave", "running")).toBe("Needs supply");
+  });
+});
+
+describe("in French", () => {
+  const fr = (id: GlossaryId, c: CardDef, n = NUMBERS) => glossary(id, "fr").long(c, n);
+  const draw = (cards: number): CardDef => ({ id: "x", name: "X", rarity: "common", kind: "logistics", cost: 1, effect: { type: "draw", cards } });
+
+  it("a card face shows its name, stats, line and keywords in French", () => {
+    expect(cardText(card("sniper_nest"), "name", "fr")).toBe("Nid de tireur d'élite");
+    expect(cardText(card("radio_hq"), "text", "fr")).toBe("Piochez 2 cartes.");
+    expect(cardFace(card("sniper_nest"), "fr").line).toBe("Une balle, un mort. Vise le zombie le plus éloigné à portée.");
+    expect(cardFace(card("mortar"), "fr").stats).toEqual([["buildings", "×2"], ["range", "90 m"], ["damage", "60"], ["fire_rate", "0,5/s"], ["dead_zone", "20 m"], ["splash", "8 m"]]);
+    expect(cardFace(card("heavy_stockade"), "fr").stats).toEqual([["length", "100 m"], ["toughness", "2400"]]);
+    expect(cardFace(card("observation_post"), "fr").stats[1][1]).toMatch(/^\+15\s%$/);
+    expect(cardFace(card("napalm"), "fr").line).toBe("Ne se cumule pas : seule la plus forte s'applique.");
+    expect(cardFace(card("gas_trap"), "fr").line).toBe("Blesse tous ceux qui s'y trouvent, humains compris. Ne se cumule pas : seule la plus forte s'applique.");
+    expect(cardFace(card("airstrike"), "fr").keywords).toEqual(["Consommable"]);
+    expect(cardFace(card("barbed_wire"), "fr").keywords).toEqual(["Surplus"]);
+    expect(unplayableBadge("wave", "prep", "fr")).toBe("Vague seulement");
+    expect(starterDeckName("civil_defence_issue", "Civil Defence Issue", "fr")).toBe("Dotation de la Défense civile");
+  });
+
+  it("glossary tooltips read in French with the card's numbers", () => {
+    expect(glossary("fire_rate", "fr").name).toBe("Cadence");
+    expect(glossary("consumable", "fr").short).toBe("Exilée une fois jouée.");
+    expect(fr("damage", card("mortar"))).toBe("60 dégâts par coup. Les zombies ont 100 PV : il en faut 2 coups pour en abattre un.");
+    expect(fr("fire_rate", card("mortar"))).toBe("0,5 tir par seconde : 30 dégâts par seconde, environ un zombie toutes les 4,0 s.");
+    expect(fr("toughness", card("heavy_stockade"))).toBe("Chaque tronçon a 2 400 PV (résistance très élevée). Un zombie griffe à 10 PV par seconde : un zombie seul met ~240 s à passer.");
+    expect(fr("length", card("quarantine_zone"))).toMatch(/avance à ×0,4 ;/);
+    expect(fr("burn", card("fuel_ditch"))).toMatch(/infligeant 25 dégâts chaque seconde à tout ce qui s'y trouve/);
+    expect(fr("range", card("observation_post"))).toMatch(/^Les garnisons de la zone portent 15\s% plus loin\.$/);
+    expect(fr("draw", card("quartermaster"))).toMatch(/^Pioche la première carte fortification /);
+    expect(fr("tactical", card("airstrike"))).toMatch(/La carte part ensuite en exil\.$/);
+    expect(fr("cost", card("rifles"))).toBe(
+      "Coûte 3 de ravitaillement. Gagner une vague rapporte 6 de ravitaillement, plus 1 pour chaque tranche de 150 civils encore en vie (la tranche grandit à chaque vague, jusqu'à 800 à la vague 8). Le ravitaillement non dépensé est conservé.",
+    );
+  });
+
+  it("plurals at 0, 1 and 2: French counts 0 as singular, English does not", () => {
+    expect([0, 1, 2].map((k) => fr("draw", draw(k)).split(" du dessus")[0])).toEqual(["Pioche 0 carte", "Pioche 1 carte", "Pioche 2 cartes"]);
+    expect([0, 1, 2].map((k) => tip("draw", draw(k)).split(" from")[0])).toEqual(["Draws 0 cards", "Draws 1 card", "Draws 2 cards"]);
+    const copies = (k: number) => gameNumbers(CONFIG, { ...CARDS_FILE.deck_rules, max_copies: { ...CARDS_FILE.deck_rules.max_copies, rare: k } });
+    expect([0, 1, 2].map((k) => fr("rare", card("rifles"), copies(k)))).toEqual([0, 1, 2].map((k) => `Rare : jusqu'à ${k} exemplaire${k > 1 ? "s" : ""} dans un deck de 20 cartes.`));
+    expect(fr("damage", card("landmines"))).toMatch(/il en faut 1 coup pour/);
+  });
+
+  it("a card or keyword without a French entry shows its English text", () => {
+    expect(cardText(draw(2), "name", "fr")).toBe("X");
+    expect(cardFace({ ...card("sniper_nest"), id: "unknown" }, "fr").line).toBe("One shot, one kill. Aims at the farthest zombie in range.");
+    expect(starterDeckName("other", "Other deck", "fr")).toBe("Other deck");
+    const saved = { ...FR };
+    delete FR["kw.consumable"];
+    delete FR["tip.surplus"];
+    try {
+      expect(glossary("consumable", "fr").name).toBe("Consumable");
+      expect(cardFace(card("airstrike"), "fr").keywords).toEqual(["Consumable"]);
+      expect(fr("surplus", card("barbed_wire"))).toBe("Discarded unplayed when the next prep opens (not played, not kept), it gives 1 supply.");
+    } finally {
+      Object.assign(FR, saved);
+    }
   });
 });

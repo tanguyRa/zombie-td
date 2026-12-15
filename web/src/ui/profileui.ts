@@ -35,6 +35,7 @@ import {
 import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type IssuedPlace, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
+import { cardText, starterDeckName } from "./cardface";
 import { followLanguage, formatNumber, setLanguage, translate, type Key, type Language } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
 import "./profile.css";
@@ -57,7 +58,12 @@ interface CardText {
   text: string;
 }
 const CARD = new Map<string, CardText>((cardsText as unknown as { cards: CardText[] }).cards.map((c) => [c.id, c]));
-const cardName = (id: string | null) => (id ? (CARD.get(id)?.name ?? id) : "");
+const cardName = (id: string | null) => {
+  const def = id ? CARD.get(id) : undefined;
+  return def ? cardText(def, "name")! : (id ?? "");
+};
+/** A deck's name: the starter deck's in the page's language. */
+const deckName = (d: Deck) => (d.id === STARTER_DECK ? starterDeckName(STARTER_DECK_ID, d.name) : d.name);
 
 export type ScreenName = "deck" | "collection" | "crates" | "history" | "progress";
 const SCREENS: ScreenName[] = ["deck", "collection", "crates", "history", "progress"];
@@ -173,7 +179,7 @@ function cardRow(c: CardInstance): HTMLElement {
   return el(
     "div",
     { class: `coll-card rarity-${def?.rarity ?? "common"}${c.foil ? " is-foil" : ""}`, "data-instance": c.instanceId, "data-card": c.cardId },
-    el("span", { class: "cc-name", text: def?.name ?? c.cardId }),
+    el("span", { class: "cc-name", text: cardName(c.cardId) }),
     el("span", { class: "cc-rarity", text: def?.rarity ?? "" }),
     c.foil ? el("span", { class: "foil", text: "foil" }) : null,
     c.accountBound ? el("span", { class: "bound", text: "account-bound" }) : null,
@@ -403,7 +409,7 @@ export class ProfileUi {
       }
     })();
     const wantDeck = this.deckSel.value || stored.deck || STARTER_DECK;
-    this.deckSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: d.name })));
+    this.deckSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: deckName(d) })));
     this.deckSel.value = decks.some((d) => d.id === wantDeck) ? wantDeck : STARTER_DECK;
     // Only unlocked tiers are offered.
     const wantTier = this.tierSel.value || stored.tier || "recruit";
@@ -439,11 +445,12 @@ export class ProfileUi {
     try {
       deck = await p.deckCardIds(deckId);
     } catch (e) {
-      const deckName = (await p.getDeck(deckId))?.name ?? deckId;
+      const d = await p.getDeck(deckId);
+      const name = d ? deckName(d) : deckId;
       const problems = (await p.getDeck(deckId)) ? await p.checkDeck((await p.getDeck(deckId))!.instanceIds) : [];
       const names = new Map((await p.listCards()).map((c) => [c.instanceId, cardName(c.cardId)]));
       const why = problems.length ? problems.map((x) => deckProblemText(x, names)).join("; ") : errMessage(e);
-      return { ok: false, message: `The deck "${deckName}" is not legal: ${why}. Fix it in the deck builder.` };
+      return { ok: false, message: `The deck "${name}" is not legal: ${why}. Fix it in the deck builder.` };
     }
     const k = populationMultiplier(await p.difficulty(tier));
     if (!(k >= MULTIPLIER_RANGE[0] && k <= MULTIPLIER_RANGE[1])) return { ok: false, message: `The ${tierName(tier)} population multiplier ${k} is outside the accepted range.` };
@@ -599,7 +606,7 @@ export class ProfileUi {
     const [cards, decks] = await Promise.all([p.listCards(), p.listDecks()]);
     if (!this.draft || (this.draft.deckId && !decks.some((d) => d.id === this.draft!.deckId))) {
       const start = decks.find((d) => d.id === this.deckSel.value) ?? decks[0];
-      this.draft = { deckId: start.id, name: start.name, ids: [...start.instanceIds] };
+      this.draft = { deckId: start.id, name: deckName(start), ids: [...start.instanceIds] };
     }
     const draft = this.draft;
     const names = new Map(cards.map((c) => [c.instanceId, cardName(c.cardId)]));
@@ -641,11 +648,11 @@ export class ProfileUi {
     }
 
     const pickSel = el("select", { id: "db-pick", "aria-label": "Deck to edit" });
-    pickSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: d.name })), el("option", { value: "", text: "(new, unsaved)" }));
+    pickSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: deckName(d) })), el("option", { value: "", text: "(new, unsaved)" }));
     pickSel.value = draft.deckId ?? "";
     pickSel.addEventListener("change", () => {
       const d = decks.find((x) => x.id === pickSel.value);
-      if (d) this.draft = { deckId: d.id, name: d.name, ids: [...d.instanceIds] };
+      if (d) this.draft = { deckId: d.id, name: deckName(d), ids: [...d.instanceIds] };
       rerender();
     });
     const nameIn = el("input", { id: "db-name", type: "text", value: draft.name, "aria-label": "Deck name" });
@@ -678,7 +685,7 @@ export class ProfileUi {
     else errors.append(el("li", { text: "Legal deck." }));
     const status = el("p", { id: "db-status", class: "hint" });
     const saved = decks.find((d) => d.id === draft.deckId);
-    const unchanged = !!saved && saved.name === draft.name && saved.instanceIds.length === draft.ids.length && saved.instanceIds.every((x, k) => x === draft.ids[k]);
+    const unchanged = !!saved && deckName(saved) === draft.name && saved.instanceIds.length === draft.ids.length && saved.instanceIds.every((x, k) => x === draft.ids[k]);
     const isStarter = draft.deckId === STARTER_DECK;
     const save = async (asNew: boolean) => {
       const r = await p.saveDeck({ id: asNew ? undefined : (draft.deckId ?? undefined), name: draft.name.trim() || "My deck", instanceIds: draft.ids });

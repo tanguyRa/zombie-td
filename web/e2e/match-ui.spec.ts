@@ -92,9 +92,9 @@ test("HUD and hand show the match state", async ({ page }) => {
     await expect(el).toHaveAttribute("aria-label", `${c.name}, ${c.kind}, cost ${c.cost}`);
     await expect(el.locator(".c-name")).toHaveText(c.name);
     await expect(el.locator(".c-cost")).toHaveText(String(c.cost));
-    await expect(el.locator(".c-kind")).toHaveText(c.kind);
-    await expect(el.locator(".c-rarity")).toHaveText(c.rarity);
-    await expect(el.locator(".c-phase")).toHaveText("prep");
+    await expect(el.locator(".c-kind")).toHaveText(c.kind, { ignoreCase: true });
+    await expect(el.locator(".c-rarity")).toHaveText(c.rarity, { ignoreCase: true });
+    await expect(el.locator(".c-phase")).toHaveText("Prep");
     await expect(el.locator(".c-badge")).toHaveCount(0);
     await expect(el.locator(".c-keywords")).toHaveCount(0);
     await expect(el).toHaveClass(new RegExp(`rarity-${c.rarity}`));
