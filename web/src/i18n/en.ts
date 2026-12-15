@@ -209,7 +209,7 @@ export const en = {
   "tip.area.strike": "Hits everything within {radius} m of the point.",
   "tip.area.mines": "Each mine that bursts hits everyone within {radius} m of it, people included.",
   "tip.area.gas": "Hits everyone within {radius} m of the point {every} while a wave runs, people included, for the rest of the match.",
-  "tip.area.buff": "Reaches the garrisons within {radius} m of its building, more on a big building (it scales with the building's size).",
+  "tip.area.buff": "Reaches the garrisons with any part within {radius} m around the building, more on a big building (it scales with the building's size).",
   "tip.area.broadcast": "While its building stands, civilians up to {radius} m around the building wake and head to the nearest safe zone with room, more on a big building (it scales with the building's size).",
   "tip.area.alert": "Civilians within {radius} m of the point head to the nearest safe zone with room at once, for the rest of the wave.",
   "tip.area.guard": "Each stays within {radius} m of the point you pick, going after the zombies that come near.",

@@ -3821,9 +3821,27 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `StructureKind::Buff {building}`. `structure_of_building` finds
   garrisons and buffs, so a buff and a garrison never share a building,
   and a click on a buff's building selects it for pull-down.
-- **Reach:** a garrison gets a buff when its building's centroid is
-  within `radius_m × the buff building's band scale` of the buff
-  building's centroid (the ticket's "radius scales with the band").
+- **Reach from the walls** (#69, after the garrisons' own reach, #66): a
+  garrison gets a buff when any part of its building is within `radius_m ×
+  the buff building's band scale` of the buff building's walls, or the two
+  polygons overlap. The distance is exact, polygon to polygon
+  (`level::dist2_between_polygons`: 0 when one holds a vertex of the other
+  or two edges cross, else the smallest vertex-to-edge distance), and is
+  taken in `update_garrison_weapons`, so only when a building card comes or
+  goes, never per tick. The garrison's centroid no longer counts: a big
+  garrison next to a buff gets it even when its centre is far.
+- **Rules version 30** (on top of 29, broadcast reach). No buff is in the
+  starter deck, so the golden record's hashes are those of 29
+  (`GOLDEN_HASHES`: final `0c030abec6678c16`); records of 29 holding a
+  buff would replay differently, hence the bump.
+- **UI from the walls:** the targeting preview of a buff over a building is
+  its offset outline (`offsetOutline`, as for garrisons, "Garrison
+  reach"), and a placed buff draws its reach the same way (`buff-ranges`
+  layer, teal; the test hook's `drawn.buffRanges`), where before it drew
+  none. The hover tooltip reads "medium building · radius 60 m around the
+  building" and the card face's area "Reaches the garrisons with any part
+  within 60 m around the building" (catalogue key `tip.area.buff`, in
+  `en.ts` and `fr.ts`).
 - **Weapons are recomputed, not patched:** `update_garrison_weapons`
   sets every garrison's weapon from its card after any building card is
   played or a buff pulled down: range `card range × band scale × (1 +
@@ -3842,7 +3860,7 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   script 8, `match_cli` 3, browser match 14).
 - **UI:** the targeting ring of a buff is its radius scaled by the
   hovered building's band (the card face's `reach`, like a strike's
-  area); the hover tooltip reads "medium building · radius 60 m". The
+  area), drawn from the walls since #69 (above). The
   card face shows `area` (the radius) and `range` "+15%" or `fire_rate`
   "+25%", with their tooltips worded for a buff. Placed buffs are drawn
   as teal buildings (`buffs` layer); the kind colour is teal
@@ -4590,7 +4608,7 @@ never see a language.
   The mask is derived from the building and the range, so it is not in
   the state hash. A landmark under a buffed mortar holds about 15,000
   cells, each checked against every polygon edge once.
-- **Unchanged:** the tower's x, y (the centroid: icon, stats, buff reach),
+- **Unchanged:** the tower's x, y (the centroid: icon, stats),
   unit weapons, a training center's militia, newcomer rings, which wave a
   building belongs to, the bot's building picks, and the sandbox
   `Sim::place_tower` (headless S2, the old single-wave mode), which has no

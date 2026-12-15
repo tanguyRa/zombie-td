@@ -585,7 +585,7 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   await expect.poll(reach).toEqual({ on: false, reach: null });
 });
 
-test("garrison buffs: placing one shows its radius scaled by the building's band, a placed one marks its building", async ({ page }) => {
+test("garrison buffs: placing one shows its radius around the building scaled by its band, a placed one marks its building and its reach", async ({ page }) => {
   test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
   await page.goto("/?test=1");
   await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
@@ -623,7 +623,8 @@ test("garrison buffs: placing one shows its radius scaled by the building's band
   await waitMapIdle(page);
   const reach = () => hook(page, (h) => h.drawn.reach && { radius: h.drawn.reach.radius, deadZone: h.drawn.reach.deadZone });
 
-  // Over a building: Observation post's 60 m × that building's band scale.
+  // Over a building: Observation post's 60 m × that building's band scale,
+  // drawn around its walls.
   const b = (await hook(page, (h) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.area > 50 && x.scale !== 1)?.index))!;
   const bld = (await hookWith(page, (h, i) => h.buildings[i], b))!;
   await clickCard(page, (await hand()).indexOf("observation_post"));
@@ -633,15 +634,23 @@ test("garrison buffs: placing one shows its radius scaled by the building's band
   await page.mouse.move(s.x + 1, s.y);
   await page.mouse.move(s.x, s.y);
   await expect.poll(reach).toEqual({ radius: 60 * bld.scale, deadZone: 0 });
+  const outlines = (await hook(page, (h) => h.drawn.reach?.outlines))!;
+  expect(outlines.length).toBe(1);
+  expectAround(outlines[0], bld.polygon, 60 * bld.scale);
   // The hover tooltip names that radius too.
   const bands = ["small", "medium", "large", "landmark"];
-  await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[bld.band]} building · radius ${(60 * bld.scale).toFixed(0)} m`);
+  await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[bld.band]} building · radius ${(60 * bld.scale).toFixed(0)} m around the building`);
   // Its one pick is its maximum, so the click plays it.
   expect(await uiAction(page, () => clickSim(page, p[0], p[1]))).toBeNull();
   await expect.poll(reach).toBeNull();
-  // Placed: a buff structure on that building, drawn on the map.
+  // Placed: a buff structure on that building, drawn on the map with its
+  // reach around the walls.
   expect(await hook(page, (h) => h.structures.map((x) => x.kind))).toEqual([{ type: "buff", building: b }]);
-  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toContain("buffs");
+  await expect.poll(() => hook(page, (h) => h.drawn.layers)).toEqual(expect.arrayContaining(["buffs", "buff-ranges"]));
+  const placed = await hook(page, (h) => h.drawn.buffRanges);
+  expect(placed.map((r) => r.building)).toEqual([b]);
+  expect(placed[0].rings.length).toBe(1);
+  expectAround(placed[0].rings[0], bld.polygon, 60 * bld.scale);
 });
 
 test("a safe house shows its occupancy on its building, filling as civilians take refuge", async ({ page }) => {

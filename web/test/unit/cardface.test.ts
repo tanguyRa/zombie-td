@@ -342,11 +342,11 @@ const TIPS: Record<string, Record<string, string>> = {
   logistics_officer: {},
   scavenge: {},
   observation_post: {
-    area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
+    area: "Reaches the garrisons with any part within 60 m around the building, more on a big building (it scales with the building's size).",
     range: "Garrisons in the area reach 15% farther.",
   },
   ammo_depot: {
-    area: "Reaches the garrisons within 60 m of its building, more on a big building (it scales with the building's size).",
+    area: "Reaches the garrisons with any part within 60 m around the building, more on a big building (it scales with the building's size).",
     fire_rate: "Garrisons in the area fire 25% faster.",
   },
   police_patrol: {

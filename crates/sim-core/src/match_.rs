@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::cards::{Behaviour, CardDb, CardDef, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, WeaponDef};
 use crate::config::Config;
 use crate::grid::{slow_type, Grid, BUILDING, FENCE, GATE, NO_BUILDING, SLOW_NONE, WALK, WALL, WATER};
-use crate::level::{Barrier, BarrierKind, Building, LevelPack, WaterArea};
+use crate::level::{self, Barrier, BarrierKind, Building, LevelPack, WaterArea};
 use crate::rng::Pcg32;
 use crate::sim::{AreaEffect, Clock, FuelDitch, GamePhase, GasTrap, Lure, Mine, NoClock, Outcome, Sim, SpikeStrip, Tower, Weapon, ABSENT, CIVILIAN, DEAD, NONE, SOLDIER};
 
@@ -1788,8 +1788,8 @@ impl Match {
 
     /// Every garrison's weapon from its card: the range scaled by its
     /// building's band, then range and fire rate raised by the buffs whose
-    /// radius (scaled by their own building's band) reaches its building,
-    /// bonuses adding up; its reach mask is rebuilt when its range changed.
+    /// radius (scaled by their own building's band) reaches its building's
+    /// walls from theirs, bonuses adding up; its reach mask is rebuilt when its range changed.
     /// Run whenever a garrison or a buff comes or goes.
     fn update_garrison_weapons(&mut self) {
         let mc = &self.cfg.match_;
@@ -1801,7 +1801,7 @@ impl Match {
         for st in &self.state.cards.structures {
             match (&st.kind, &self.cards.get(&st.card).expect("known card").effect) {
                 (StructureKind::Buff { building }, Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus }) => {
-                    buffs.push((grid.buildings[*building as usize].centroid, radius_m * scale(*building), *range_bonus, *fire_rate_bonus));
+                    buffs.push((&grid.buildings[*building as usize].polygon, radius_m * scale(*building), *range_bonus, *fire_rate_bonus));
                 }
                 (StructureKind::Garrison { buildings }, Effect::Garrison { weapon, .. }) => garrisons.extend(buildings.iter().map(|&b| (b, *weapon))),
                 _ => {}
@@ -1809,11 +1809,10 @@ impl Match {
         }
         for t in sim.towers.iter_mut() {
             let Some(&(b, def)) = garrisons.iter().find(|g| g.0 == t.building) else { continue };
-            let [x, y] = grid.buildings[b as usize].centroid;
+            let polygon = &grid.buildings[b as usize].polygon;
             let (mut range_bonus, mut rate_bonus) = (0.0f32, 0.0f32);
-            for &([bx, by], r, rb, fb) in &buffs {
-                let (dx, dy) = (x - bx, y - by);
-                if dx * dx + dy * dy <= r * r {
+            for &(buff, r, rb, fb) in &buffs {
+                if level::dist2_between_polygons(polygon, buff) <= r * r {
                     range_bonus += rb;
                     rate_bonus += fb;
                 }

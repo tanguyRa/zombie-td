@@ -225,6 +225,8 @@ Range is measured from the building's walls, not its centre (a mortar's dead zon
 
 ### Buffs (P, building; radius scales)
 
+A garrison gets a buff when any part of its building is within the radius of the buff building's walls.
+
 | Card | Rarity | Cost | Effect |
 |---|---|---|---|
 | Observation post *(existing)* | common | 2 | Garrisons within 60 m: +15% range. |

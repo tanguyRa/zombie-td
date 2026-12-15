@@ -204,7 +204,7 @@ export const fr: Catalogue = {
   "tip.area.strike": "Touche tout à {radius} m au plus du point.",
   "tip.area.mines": "Chaque mine qui explose touche tout le monde à {radius} m au plus, humains compris.",
   "tip.area.gas": "Touche tout le monde à {radius} m au plus du point {every} pendant les vagues, humains compris, jusqu'à la fin de la partie.",
-  "tip.area.buff": "Atteint les garnisons à {radius} m au plus de son bâtiment, davantage autour d'un grand bâtiment (selon sa taille).",
+  "tip.area.buff": "Atteint les garnisons dont une partie est à {radius} m au plus autour du bâtiment, davantage autour d'un grand bâtiment (selon sa taille).",
   "tip.area.broadcast": "Tant que son bâtiment tient, les civils jusqu'à {radius} m autour du bâtiment se réveillent et rejoignent la zone sûre avec de la place la plus proche, davantage autour d'un grand bâtiment (selon sa taille).",
   "tip.area.alert": "Les civils à {radius} m au plus du point rejoignent aussitôt la zone sûre avec de la place la plus proche, pour le reste de la vague.",
   "tip.area.guard": "Chacun reste à {radius} m au plus du point choisi et s'en prend aux zombies qui approchent.",

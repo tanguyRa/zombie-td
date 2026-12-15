@@ -144,6 +144,32 @@ pub fn dist2_to_polygon_edge(x: f32, y: f32, p: &[[f32; 2]]) -> f32 {
     best
 }
 
+/// Squared distance between two polygons, wall to wall (DECISIONS.md,
+/// "Garrison buffs"): 0 when they overlap (one holds a
+/// vertex of the other, or two edges cross), else the smallest distance
+/// from a vertex of one to an edge of the other.
+pub fn dist2_between_polygons(a: &[[f32; 2]], b: &[[f32; 2]]) -> f32 {
+    if point_in_polygon(a[0][0], a[0][1], b) || point_in_polygon(b[0][0], b[0][1], a) {
+        return 0.0;
+    }
+    let cross = |o: [f32; 2], p: [f32; 2], q: [f32; 2]| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+    let mut best = f32::MAX;
+    for i in 0..a.len() {
+        let (p, q) = (a[i], a[(i + 1) % a.len()]);
+        for j in 0..b.len() {
+            let (r, s) = (b[j], b[(j + 1) % b.len()]);
+            if (cross(r, s, p) > 0.0) != (cross(r, s, q) > 0.0) && (cross(p, q, r) > 0.0) != (cross(p, q, s) > 0.0) {
+                return 0.0;
+            }
+        }
+        best = best.min(dist2_to_polygon_edge(p[0], p[1], b));
+    }
+    for &[x, y] in b {
+        best = best.min(dist2_to_polygon_edge(x, y, a));
+    }
+    best
+}
+
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 2]> {
     vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 }

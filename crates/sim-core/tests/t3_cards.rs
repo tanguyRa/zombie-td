@@ -3,7 +3,7 @@
 mod common;
 use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, STARTER_DECK};
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
-use sim_core::level::LevelPack;
+use sim_core::level::{self, LevelPack};
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
 use sim_core::sim::{AreaEffect, FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SHELTERED, SOLDIER, ZOMBIE};
 use sim_core::Config;
@@ -921,27 +921,45 @@ fn dealt(deck: Vec<String>, need: &[(&str, usize)]) -> Match {
 }
 
 #[test]
-fn garrison_buffs_reach_the_garrisons_within_their_radius() {
+fn polygon_distance_is_zero_on_overlap_else_wall_to_wall() {
+    let sq = |x: f32, y: f32, w: f32, h: f32| vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    let d = |a: &[[f32; 2]], b: &[[f32; 2]]| (level::dist2_between_polygons(a, b).sqrt(), level::dist2_between_polygons(b, a).sqrt());
+    // Side by side, 30 m apart: wall to wall, not centroid to centroid (40 m).
+    assert_eq!(d(&sq(0.0, 0.0, 10.0, 10.0), &sq(40.0, 0.0, 10.0, 10.0)), (30.0, 30.0));
+    // Corner to corner: 3-4-5.
+    assert_eq!(d(&sq(0.0, 0.0, 10.0, 10.0), &sq(13.0, 14.0, 10.0, 10.0)), (5.0, 5.0));
+    // A vertex of one inside the other, one inside the other, a cross whose
+    // corners are all outside the other: they overlap.
+    assert_eq!(d(&sq(0.0, 0.0, 10.0, 10.0), &sq(5.0, 5.0, 10.0, 10.0)), (0.0, 0.0));
+    assert_eq!(d(&sq(0.0, 0.0, 10.0, 10.0), &sq(2.0, 2.0, 2.0, 2.0)), (0.0, 0.0));
+    assert_eq!(d(&sq(0.0, 4.0, 20.0, 2.0), &sq(9.0, -5.0, 2.0, 20.0)), (0.0, 0.0));
+}
+
+#[test]
+fn garrison_buffs_reach_the_garrisons_within_their_radius_of_its_walls() {
     let mut m = dealt(ids(&[("rifles", 4), ("observation_post", 8), ("ammo_depot", 8)]), &[("rifles", 1), ("observation_post", 2), ("ammo_depot", 1)]);
     m.debug_edit_cards(DebugCardEdit::Supply(50));
     let cfg = common::cfg();
     let free = free_buildings(&m, 10_000);
-    let pos: Vec<[f32; 2]> = m.sim().grid.buildings.iter().map(|i| i.centroid).collect();
+    let grid = &m.sim().grid;
+    let pos: Vec<[f32; 2]> = grid.buildings.iter().map(|i| i.centroid).collect();
     let scale: Vec<f32> = (0..pos.len() as u32).map(|b| band_scale(&m, b)).collect();
-    let dist = |a: u32, b: u32| ((pos[a as usize][0] - pos[b as usize][0]).powi(2) + (pos[a as usize][1] - pos[b as usize][1]).powi(2)).sqrt();
-    // A buff's radius (60 m) scales with its building's band.
-    let reaches = |buff: u32, g: u32| dist(buff, g) <= 60.0 * scale[buff as usize];
-    // A garrison `near` three buff buildings reach, the first of them a big
-    // building only reaching it thanks to its band, and a garrison `far`
-    // none of them reaches.
+    let centres = |a: u32, b: u32| ((pos[a as usize][0] - pos[b as usize][0]).powi(2) + (pos[a as usize][1] - pos[b as usize][1]).powi(2)).sqrt();
+    let walls = |a: u32, b: u32| level::dist2_between_polygons(&grid.buildings[a as usize].polygon, &grid.buildings[b as usize].polygon).sqrt();
+    // A buff's radius (60 m) is measured from its building's walls to the
+    // garrison's, and scales with the buff building's band.
+    let reaches = |buff: u32, g: u32| walls(buff, g) <= 60.0 * scale[buff as usize];
+    // A garrison `near` three buff buildings reach: the first a big building
+    // only reaching it thanks to its band, the second only from its walls
+    // (the centroids are farther apart than its radius); and a garrison
+    // `far` none of them reaches.
     let (near, buffs, far) = free
         .iter()
         .find_map(|&g| {
             let mut bs: Vec<u32> = free.iter().copied().filter(|&b| b != g && reaches(b, g)).collect();
-            let first = bs.iter().position(|&b| scale[b as usize] > 1.0 && dist(b, g) > 60.0)?;
-            let b0 = bs.remove(first);
-            bs.truncate(2);
-            let buffs = [b0, *bs.first()?, *bs.get(1)?];
+            let b0 = bs.remove(bs.iter().position(|&b| scale[b as usize] > 1.0 && walls(b, g) > 60.0)?);
+            let b1 = bs.remove(bs.iter().position(|&b| centres(b, g) > 60.0 * scale[b as usize])?);
+            let buffs = [b0, b1, *bs.first()?];
             let far = free.iter().copied().find(|&f| f != g && !buffs.contains(&f) && buffs.iter().all(|&b| !reaches(b, f)))?;
             Some((g, buffs, far))
         })

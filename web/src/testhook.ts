@@ -51,6 +51,9 @@ export interface Drawn {
   /** Standing broadcast stations' reach as drawn ("broadcast-reach"): their
    *  building grown by the radius. */
   broadcastRanges: { building: number; ring: number[][] }[];
+  /** Placed garrison buffs' reach as drawn (the "buff-ranges" layer):
+   *  their building grown by the radius. */
+  buffRanges: { building: number; rings: number[][][] }[];
   /** Fuel ditch cells drawn burning (in flame colour). */
   ditchesBurning: number;
   /** The occupancy labels drawn on safe zones ("12/40"), by building. */
