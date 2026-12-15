@@ -16,6 +16,7 @@
 // the second commit sees a newer revision, aborts and the service retries
 // on fresh data, so a match can't be paid twice from two tabs.
 
+import { isLanguage } from "../i18n";
 import { cityKeyOf } from "./coverage";
 import { isCityId } from "./place";
 import { checkSummary } from "./rewards";
@@ -27,7 +28,8 @@ export const DB_NAME = "zt-profile";
 export const IDB_VERSION = 1;
 /// Data schema of ProfileState / MatchRecord / CoverageCell.
 /// 1: first version (T7a).
-export const SCHEMA_VERSION = 1;
+/// 2: the UI's language (`ProfileState.language`, absent until chosen).
+export const SCHEMA_VERSION = 2;
 
 const STATE = "state";
 const MATCHES = "matches";
@@ -63,6 +65,8 @@ export type ProfileErrorCode =
   | "hometown_claimed"
   | "unknown_deck"
   | "illegal_deck"
+  /// Not a language of the UI (i18n's LANGUAGES).
+  | "bad_language"
   /// The server's replay of the run refused it: nothing is paid.
   | "run_refused"
   /// The server's verifier has too many runs waiting.
@@ -315,8 +319,12 @@ export interface Bundle {
 /// Migration from schema n to n + 1, in place.
 export type Migration = (b: Bundle) => void;
 
-/// Real migrations, keyed by the schema they upgrade from. Empty at schema 1.
-export const MIGRATIONS: Record<number, Migration> = {};
+/// Real migrations, keyed by the schema they upgrade from.
+export const MIGRATIONS: Record<number, Migration> = {
+  /// The language is optional: a schema-1 profile has none chosen and keeps
+  /// the browser's language.
+  1: () => {},
+};
 
 /// Throws ProfileError("bad_import") unless `b` has the full shape of a
 /// current-schema bundle. Run on an import after migration and before the
@@ -420,6 +428,8 @@ export function validateBundle(
 
   // ---- every other place-bearing string of the state ----
   const st0 = s as unknown as ProfileState;
+  // A language this game doesn't have is dropped: the browser's is used.
+  if ("language" in st0 && !isLanguage(st0.language)) delete st0.language;
   const okCard = (v: unknown) => v === null || (isStr(v, true) && (!opts.isCard || opts.isCard(v)));
   // Card stamps (the provenance shown on tradeable cards) and tickets (the
   // stamps of the cards they will open): district and city sanitised again.

@@ -4,7 +4,10 @@
 //
 // The page's language is picked once, at load: the choice saved in this
 // browser, else the browser's language when a catalogue has it, else
-// English. Changing it saves the choice and reloads the page.
+// English. Changing it saves the choice and reloads the page. The choice
+// also lives in the profile (so it follows the account), which wins once it
+// has opened: the copy in this browser is its cache, so the page doesn't
+// open in the wrong language first.
 //
 // Adding a language: write one catalogue file next to fr.ts (keyed like
 // en.ts; missing keys show the English text) and register it in LANGUAGES
@@ -25,7 +28,7 @@ export type Language = keyof typeof LANGUAGES;
 
 const LANGUAGE_KEY = "ztd.language";
 
-const isLanguage = (l: string): l is Language => Object.hasOwn(LANGUAGES, l);
+export const isLanguage = (l: unknown): l is Language => typeof l === "string" && Object.hasOwn(LANGUAGES, l);
 
 /** The saved choice if it is a language, else the browser language's
  *  primary subtag ("fr-CA" -> fr) if registered, else English. */
@@ -46,14 +49,27 @@ function savedLanguage(): string | null {
 /** The page's language. Outside a browser (unit tests, the server): English. */
 export const language: Language = typeof window === "undefined" ? "en" : pickLanguage(savedLanguage(), navigator.language);
 
-/** Save the choice in this browser and reload the page in it. */
-export function setLanguage(l: Language) {
+/** Save the choice in this browser; false when it can't be. */
+function saveLanguage(l: Language): boolean {
   try {
     localStorage.setItem(LANGUAGE_KEY, l);
+    return true;
   } catch {
-    /* nothing to remember: the reload keeps the language */
+    return false;
   }
+}
+
+/** Save the choice in this browser and reload the page in it. */
+export function setLanguage(l: Language) {
+  saveLanguage(l);
   location.reload();
+}
+
+/** The profile's language (null: none chosen yet) wins over the page's:
+ *  saved in this browser, then the page reloads in it. Not when it can't
+ *  be saved, or the reload would pick the same language again, forever. */
+export function followLanguage(l: Language | null) {
+  if (l !== null && l !== language && saveLanguage(l)) location.reload();
 }
 
 export function formatNumber(n: number, options?: Intl.NumberFormatOptions, lang: Language = language): string {

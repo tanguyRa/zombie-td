@@ -426,6 +426,37 @@ describe("verified claims", () => {
   }, 600_000);
 });
 
+describe("language", () => {
+  it("is saved in the account's profile: the same recovery code reads it from another browser; a code that isn't a language is refused", async () => {
+    const { account, post } = await start();
+    const a = await account();
+    expect((await a.rpc("info")).language).toBe(null);
+    await a.rpc("setLanguage", "fr");
+    // Another browser on the same account: only the token is shared.
+    const other = await post("/api/rpc/info", [], a.token);
+    expect((await other.json()).language).toBe("fr");
+    await expect(a.rpc("setLanguage", "xx")).rejects.toMatchObject({ status: 400, code: "bad_language" });
+    expect((await a.rpc("info")).language).toBe("fr");
+  });
+
+  it("never changes a claim: a run claimed in French is verified and paid as one in English", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db, now: () => T0, matchSeed: () => 12n });
+    const claimed = async (language: string) => {
+      const a = await account();
+      await a.rpc("setLanguage", language);
+      const m = await a.issue();
+      const out = await a.claim(m.matchId, maraisRun(m, true));
+      const { verdict } = db.prepare("SELECT verdict FROM runs WHERE match_id = ?").get(m.matchId) as { verdict: string };
+      const { matchId, runRecordId, ...summary } = out.summary;
+      return { status: out.status, paid: out.paid, payout: out.payout, summary, verdict };
+    };
+    const en = await claimed("en");
+    expect(en).toMatchObject({ status: 200, paid: true, verdict: "ok" });
+    expect(await claimed("fr")).toEqual(en);
+  });
+});
+
 describe("operations", () => {
   const HOUR = 3_600_000;
   const fromIp = (base: string, ip: string) => fetch(`${base}/api/accounts`, { method: "POST", headers: { "X-Forwarded-For": `10.9.9.9, ${ip}` }, body: "null" });

@@ -23,7 +23,7 @@ import { parseSeed } from "./seed";
 import type { Drawn } from "./testhook";
 import { placeLabel } from "./profile/sanitize";
 import { ProfileUi } from "./ui/profileui";
-import { LANGUAGES, language, setLanguage, translate, type Language } from "./i18n";
+import { LANGUAGES, language, translate, type Language } from "./i18n";
 import type { MatchPlace } from "./ui/profilematch";
 import {
   Action,
@@ -67,7 +67,8 @@ const langSel = document.getElementById("lang") as HTMLSelectElement;
 langSel.setAttribute("aria-label", translate("language"));
 for (const [id, l] of Object.entries(LANGUAGES)) langSel.add(new Option(l.name, id));
 langSel.value = language;
-langSel.addEventListener("change", () => setLanguage(langSel.value as Language));
+// The choice goes to the profile first (ProfileUi.chooseLanguage).
+langSel.addEventListener("change", () => void profileUi.chooseLanguage(langSel.value as Language).then((ok) => ok || (langSel.value = language)));
 
 // Built-in levels (committed level packs, no download needed). `admin`: the
 // fixed district and city the profile stores for them (no geocoder).

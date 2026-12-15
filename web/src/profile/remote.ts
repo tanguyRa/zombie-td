@@ -63,6 +63,7 @@ const RPC: Record<Exclude<keyof ProfileService, "importProfile" | "claimMatch">,
   achievements: true,
   listMatches: true,
   getMatch: true,
+  setLanguage: true,
   exportProfile: true,
 };
 export const RPC_METHODS = new Set<string>(Object.keys(RPC));

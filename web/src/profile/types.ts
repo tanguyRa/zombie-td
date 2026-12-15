@@ -2,6 +2,7 @@
 // bigint or class instance), so it can cross a worker, a network RPC or
 // IndexedDB unchanged: the future server speaks the same shapes.
 
+import type { Language } from "../i18n";
 import type { BlockId, LatLon, LatLonBox } from "../map/blocks";
 
 export type { BlockId, LatLon, LatLonBox };
@@ -286,6 +287,8 @@ export interface ProfileInfo {
   tickets: number;
   cards: number;
   hometownCrateClaimed: boolean;
+  /// The language chosen with the switcher, or null before any choice.
+  language: Language | null;
 }
 
 /// `exportProfile()` output: everything, for debugging and support.
@@ -324,4 +327,7 @@ export interface ProfileState {
   achievements: Achievement[];
   /// Crate RNG (PCG32) state and increment as hex u64 strings.
   rng: { state: string; inc: string };
+  /// The UI's language, once chosen (schema 2; absent before). Presentation
+  /// only: never in a run record, a claim or a payout.
+  language?: Language;
 }

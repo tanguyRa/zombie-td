@@ -4379,10 +4379,24 @@ never see a language.
   French), else English. `<html lang>` follows it. Outside a browser (unit
   tests, the server) it is English.
 - **The switcher** (a select by the title on the map screen, each language
-  under its own name) saves the choice and reloads the page: nothing
-  re-renders live. It is on the map screen only, where no match runs (Back
+  under its own name) saves the choice (in the profile, then in this
+  browser) and reloads the page: nothing re-renders live. A profile that
+  refuses it (the server can't be reached) leaves the page as it is, with a
+  toast. It is on the map screen only, where no match runs (Back
   to the map ends it), so switching never loses a match without a warning:
   it can't be done during one.
+- **The profile keeps the language** (`ProfileState.language`, profile
+  schema 2; `setLanguage`, and `info().language`, null before any choice),
+  so it follows a server account to another browser. Schema 1 migrates
+  with no language: the page keeps the browser's. Once the profile has
+  opened its language wins: when it differs from the page's it is saved in
+  this browser and the page reloads. The browser's copy is a cache that
+  spares the flash of the wrong language on every load; only a browser
+  that has never seen the choice (another device) opens once in its own
+  language, then reloads. When the copy can't be saved there is no reload,
+  so it can't loop. An import keeps the language and drops a code the game
+  doesn't have. It is presentation only: run records, claims, payouts and
+  the verifier never read it.
 - **Translated so far**: the Progress screen (its tabs, tiers, cities,
   achievements and the server account section, with the recovery-code
   messages of `profile/remote.ts`), as the pattern for the other screens.

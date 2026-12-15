@@ -9,6 +9,7 @@
 // (GAMEPLAY.md, "Determinism"), owns the daily counters (UTC or account
 // timezone, not the client clock) and the crate RNG.
 
+import { isLanguage, type Language } from "../i18n";
 import { cellIdsForBox, cellsInBox, cellsInDisc, cityFractions, cityKeyOf, mergeCoverage } from "./coverage";
 import { crateLore, isTier, rebuildLore, rollCrate } from "./crates";
 import { DEFAULT_TABLES, STARTER_DECK_ID, checkTables, difficultyOf, mirrorValidateDeck, starterCardIds, tierIndex, type DifficultyParams, type ProfileTables } from "./data";
@@ -117,6 +118,10 @@ export interface ProfileService {
   // Match history
   listMatches(): Promise<MatchListItem[]>;
   getMatch(matchId: string): Promise<MatchRecord | null>;
+
+  // Settings
+  /// Save the UI's language (the switcher's choice): presentation only.
+  setLanguage(language: Language): Promise<void>;
 
   // Debugging
   exportProfile(): Promise<ProfileExport>;
@@ -326,6 +331,7 @@ export class LocalProfileService implements ProfileService {
       tickets: s.tickets.length,
       cards: s.instances.length,
       hometownCrateClaimed: s.hometownCrateClaimed,
+      language: s.language ?? null,
     }));
   }
 
@@ -719,6 +725,15 @@ export class LocalProfileService implements ProfileService {
 
   getMatch(matchId: string): Promise<MatchRecord | null> {
     return this.serial(async () => (await this.backend.getMatch(matchId)) ?? null);
+  }
+
+  // ---- settings ----------------------------------------------------------------------
+
+  setLanguage(language: Language): Promise<void> {
+    return this.mutate((tx) => {
+      if (!isLanguage(language)) throw new ProfileError("bad_language", `${String(language)} is not a language of the game`);
+      tx.state.language = language;
+    });
   }
 
   // ---- export / import ---------------------------------------------------------------

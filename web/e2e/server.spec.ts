@@ -3,9 +3,10 @@
 // visit creates an anonymous account with the starter deck, and a deck
 // saved through the deck builder survives a page reload and a restart of
 // the server on the same database; the recovery code carries an account to
-// another browser; a match is played with what the server issued (seed,
-// deck, multiplier) and its claim pays once; the server replays a played
-// match before it pays from the replay, and refuses a tampered record.
+// another browser, and so does the language chosen; a match is played
+// with what the server issued (seed, deck, multiplier) and its claim pays
+// once; the server replays a played match before it pays from the replay,
+// and refuses a tampered record.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -150,6 +151,33 @@ test("the recovery code moves the account to another browser; a wrong code or a 
     // The code is never in a URL (of a page or of any request) nor in the server's output.
     expect([page.url(), p2.url(), ...requests.map((r) => r.url())].filter((u) => u.includes(code))).toEqual([]);
     expect(serverLog).not.toContain(code);
+  } finally {
+    await other.close();
+    await stopServer(server);
+  }
+});
+
+test("the language chosen in one browser opens the account in it in another", async ({ page, browser, baseURL, local, requests, handled }) => {
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const other = await browser.newContext();
+  try {
+    await openApp(page);
+    await page.locator("#lang").selectOption("fr");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+    await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+    const code = await page.evaluate(() => localStorage.getItem("ztd.token"));
+
+    // Another (English) browser holding the account's code, and no language of its own.
+    await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
+    other.on("request", (r) => requests.push(r));
+    await other.addInitScript((c) => localStorage.setItem("ztd.token", c), code!);
+    const p2 = await other.newPage();
+    await p2.goto("/?test=1");
+    await expect(p2.locator("html")).toHaveAttribute("lang", "fr", { timeout: LOAD_WAIT_MS });
+    await p2.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+    await expect(p2.locator("#lang")).toHaveValue("fr");
+    expect(await p2.evaluate(() => localStorage.getItem("ztd.token"))).toBe(code);
   } finally {
     await other.close();
     await stopServer(server);

@@ -6,7 +6,7 @@ import { DEFAULT_TABLES } from "../../src/profile/data";
 import { computePayout, localDay } from "../../src/profile/rewards";
 import { looksLikeAddress } from "../../src/profile/sanitize";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
-import { IdbProfileBackend, MemoryProfileBackend, ProfileError, SCHEMA_VERSION, migrateBundle } from "../../src/profile/store";
+import { IdbProfileBackend, MIGRATIONS, MemoryProfileBackend, ProfileError, SCHEMA_VERSION, migrateBundle } from "../../src/profile/store";
 import type { MatchSummary, ProfileExport } from "../../src/profile/types";
 import { DAY, FakeClock, HOUR, PARIS, T0, summary } from "./profile_helpers";
 
@@ -447,25 +447,27 @@ describe("storage", () => {
     await v1.claimMatch(summary({ matchId: "old-match" }), null);
     const tickets = (await v1.listTickets()).length;
     v1.close();
-    // A future schema 2 that renames decks and tags coverage cells.
+    // A future schema that renames decks and tags coverage cells.
+    const next = SCHEMA_VERSION + 1;
     const migrations = {
-      1: (b: { state: { decks: { name: string }[] }; coverage: { areaM2: number }[] }) => {
+      ...MIGRATIONS,
+      [SCHEMA_VERSION]: (b: { state: { decks: { name: string }[] }; coverage: { areaM2: number }[] }) => {
         for (const d of b.state.decks) d.name = d.name.toUpperCase();
         for (const c of b.coverage) c.areaM2 = Math.round(c.areaM2);
       },
     };
-    const v2 = await LocalProfileService.open({ indexedDB: idb, clock: new FakeClock(T0), schema: 2, migrations: migrations as never });
-    expect((await v2.info()).schema).toBe(2);
+    const v2 = await LocalProfileService.open({ indexedDB: idb, clock: new FakeClock(T0), schema: next, migrations: migrations as never });
+    expect((await v2.info()).schema).toBe(next);
     expect((await v2.listDecks())[0].name).toBe("CIVIL DEFENCE ISSUE");
     expect((await v2.listTickets()).length).toBe(tickets);
     expect((await v2.claimMatch(summary({ matchId: "old-match" }), null)).paid).toBe(false);
     const cells = await v2.coverageInBox({ south: -90, west: -180, north: 90, east: 180 });
     expect(cells.every((c) => Number.isInteger(c.areaM2))).toBe(true);
     v2.close();
-    // The old code can't read schema 2: it refuses instead of resetting.
+    // The old code can't read the newer schema: it refuses instead of resetting.
     await expect(LocalProfileService.open({ indexedDB: idb, clock: new FakeClock(T0) })).rejects.toMatchObject({ code: "schema_too_new" });
     // The data is still there.
-    const again = await LocalProfileService.open({ indexedDB: idb, clock: new FakeClock(T0), schema: 2, migrations: migrations as never });
+    const again = await LocalProfileService.open({ indexedDB: idb, clock: new FakeClock(T0), schema: next, migrations: migrations as never });
     expect((await again.listTickets()).length).toBe(tickets);
     again.close();
   });
@@ -488,6 +490,35 @@ describe("storage", () => {
     });
     await expect(IdbProfileBackend.open({ indexedDB: idb })).rejects.toMatchObject({ code: "schema_too_new" });
     await expect(LocalProfileService.open({ indexedDB: idb })).rejects.toMatchObject({ code: "schema_too_new" });
+  });
+});
+
+describe("language", () => {
+  it("a schema-1 profile migrates with no language; the choice is then saved, and a code that isn't a language is refused", async () => {
+    const backend = new MemoryProfileBackend();
+    const v1 = await LocalProfileService.open({ backend, clock: new FakeClock(T0), seed: 1n, schema: 1, migrations: {} });
+    await v1.claimMatch(summary({ matchId: "old-match" }), null);
+    const p = await LocalProfileService.open({ backend, clock: new FakeClock(T0) });
+    expect(await p.info()).toMatchObject({ schema: SCHEMA_VERSION, language: null });
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(await p.listMatches()).toHaveLength(1);
+    await p.setLanguage("fr");
+    expect((await p.info()).language).toBe("fr");
+    await expect(p.setLanguage("xx" as never)).rejects.toMatchObject({ code: "bad_language" });
+    await expect(p.setLanguage("constructor" as never)).rejects.toMatchObject({ code: "bad_language" });
+    expect((await p.info()).language).toBe("fr");
+  });
+
+  it("export and import keep the language; an imported code that isn't a language is dropped", async () => {
+    const { p } = await fresh();
+    await p.setLanguage("fr");
+    const dump: ProfileExport = JSON.parse(JSON.stringify(await p.exportProfile()));
+    const q = await memoryProfile({ clock: new FakeClock(T0), seed: 999n });
+    expect((await q.info()).language).toBe(null);
+    await q.importProfile(dump);
+    expect((await q.info()).language).toBe("fr");
+    await q.importProfile({ ...dump, state: { ...dump.state, language: "xx" as never } });
+    expect((await q.info()).language).toBe(null);
   });
 });
 

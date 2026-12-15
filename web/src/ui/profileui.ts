@@ -35,7 +35,7 @@ import {
 import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type IssuedPlace, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
-import { formatNumber, translate, type Key } from "../i18n";
+import { followLanguage, formatNumber, setLanguage, translate, type Key, type Language } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
 import "./profile.css";
 
@@ -270,6 +270,8 @@ export class ProfileUi {
       else if (import.meta.env.PROD) this.profile = await remoteProfile();
       else this.profile = await LocalProfileService.open({ validateDeck });
       this.error = null;
+      // The profile's language wins over this browser's (reloads when they differ).
+      followLanguage((await this.profile.info()).language);
       if (!this.profile.persistent) console.warn("profile: IndexedDB is not available, the profile is kept in memory only");
     } catch (e) {
       this.profile = null;
@@ -277,6 +279,21 @@ export class ProfileUi {
       console.error("profile: could not open", e);
     }
     await this.refreshBar();
+  }
+
+  /** The switcher's choice: saved in the profile (none open: in this
+   *  browser only), then the page reloads in it. False when the profile
+   *  refused it (a toast says why): the page stays as it is. */
+  async chooseLanguage(l: Language): Promise<boolean> {
+    await this.ready;
+    try {
+      await this.profile?.setLanguage(l);
+    } catch (e) {
+      this.d.toast(errMessage(e));
+      return false;
+    }
+    setLanguage(l);
+    return true;
   }
 
   // ------------------------------------------------------------- DOM
