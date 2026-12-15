@@ -513,6 +513,7 @@ export interface CardFace {
   rarity: CardDef["rarity"];
   cost: number;
   stats: [Keyword, string][];
+  /** The card's sentence, then "Doesn't stack" on a zone card. */
   line: string | null;
   /** The targeting ring, in meters: the weapon's range (garrison, unit),
    *  the strike's, buff's, gas trap's, broadcast station's or megaphone's
@@ -621,7 +622,11 @@ export function cardFace(c: CardDef): CardFace {
     : e.type === "strike" || e.type === "lure" || e.type === "garrison_buff" || e.type === "gas" || e.type === "broadcast" || e.type === "alert" || e.type === "repair" ? { radius: e.radius_m, deadZone: 0 }
     : e.type === "mines" ? { radius: e.scatter_m, deadZone: 0 }
     : { radius: e.weapon.range_m, deadZone: e.weapon.min_range_m ?? 0 };
-  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line: c.line ?? null, reach,
+  // Zones (DECISIONS.md, "Zones don't stack"): spike strips, gas, fuel
+  // ditches and strikes of more than one pulse (napalm).
+  const zone = e.type === "spikes" || e.type === "gas" || e.type === "ditch" || (e.type === "strike" && e.pulses > 1);
+  const line = [c.line, zone ? "Doesn't stack: only the strongest applies." : undefined].filter(Boolean).join(" ") || null;
+  return { phase: c.kind === "tactical" ? "wave" : "prep", kind: c.kind, rarity: c.rarity, cost: c.cost, stats: s, line, reach,
     keywords: (c.keywords ?? []).map((k) => CARD_KEYWORDS[k]) };
 }
 

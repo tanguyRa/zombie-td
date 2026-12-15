@@ -1,9 +1,9 @@
 {
   "format": 1,
   "sim": {
-    "rules": 27,
+    "rules": 28,
     "crate_version": "0.1.0",
-    "git": "3eacc9a31e3d"
+    "git": "5d264e3c659d"
   },
   "config_hash": "e4a860ff7588a0b2",
   "cards_hash": "7db4b51c45c8d60e",
@@ -4466,7 +4466,7 @@
       "start_tick": 4169,
       "end_tick": 5585,
       "prep_hash": "d35545457239bda9",
-      "end_hash": "f4f8d35de3d3be2a"
+      "end_hash": "99954fb07f335d47"
     },
     {
       "wave": 4,
@@ -4506,7 +4506,7 @@
       "start_tick": 12065,
       "end_tick": 13465,
       "prep_hash": "cf8e3d48285d9c4f",
-      "end_hash": "f4901592d5e5a49b"
+      "end_hash": "007b02cda468a742"
     },
     {
       "wave": 7,
@@ -4522,7 +4522,7 @@
       "start_tick": 16984,
       "end_tick": 19017,
       "prep_hash": "1110125b3088a0a9",
-      "end_hash": "d147475d4560dd2e"
+      "end_hash": "30fa991be45bdc0f"
     }
   ],
   "end": {
@@ -4530,7 +4530,7 @@
     "phase": "match_won",
     "wave": 8,
     "abandoned": false,
-    "hash": "c55eaffeb77507e7",
+    "hash": "0c030abec6678c16",
     "prep_hash": "1110125b3088a0a9",
     "attempt_start_tick": 16984,
     "waves_won": 8,

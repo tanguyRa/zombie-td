@@ -3422,7 +3422,7 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   At walker speed a slowed zombie crosses a cell in about half a second,
   so a zombie crossing is hit once; one held on the strip (a fence ahead,
   a crowd) is hit again every 2 s. One strip at a time: a zombie on two
-  overlapping strips is hit by the first placed.
+  overlapping strips is hit by the strongest (see "Zones don't stack").
 - **Slow is a config number, `slow_factor` (0.5)**: a slowed zombie moves at
   half its speed, whatever slowed it. A per-card factor would need a
   factor per zombie; one card slows today.
@@ -4465,3 +4465,42 @@ never see a language.
   browser match scenario still clears on seed 12, in 18,822 ticks (27,623)
   with a pull-down and a repair. The fixture hashes (`native_hash.json`,
   `match_hash.json`, `bot_prep_hash.json`) did not move.
+
+## Zones don't stack
+
+- **Overlapping copies of one zone type don't add up** (#67): an agent
+  inside several zones of one type is hit only by the strongest one's
+  pulses, on that zone's own schedule; zones of different types still
+  combine (gas plus napalm both hurt). Two of the same card doing double
+  damage on one spot was hard to read; "only the strongest applies"
+  keeps the board legible.
+- **The zone types** are the gas trap, the fuel ditch, the spike strip
+  and napalm, a strike of more than one pulse (`AreaEffect::pulses`, new,
+  so a napalm on its last pulse is still told from a grenade). One-shot
+  strikes (grenades, airstrike), mines, lures, troops' guard radii and the
+  cell flags (corridor, quarantine junk, broadcast) are not zones and act
+  as before.
+- **Strongest is the most damage per tick**, `damage / interval`
+  compared by cross-multiplying in integers (`outranks` in `sim.rs`), the
+  older (placed first) on a tie. A spike strip's interval is its slow,
+  since it hits a zombie again only once the slow wears off. Per agent,
+  not per zone: where two zones only partly overlap, each still hits the
+  agents that only it covers.
+- **Only zones that are on count**: a napalm still waiting for its first
+  pulse or burnt out leaves the zombie to the others, and an unlit ditch
+  doesn't outrank a burning one. So a second napalm on the first takes
+  over once the first burns out. Which napalms burn is taken at the start
+  of the tick, so one ending this tick can't let a weaker one hit the
+  same zombie on the same tick. Napalm overlap uses hash-time positions
+  like the strikes; gas and ditches use current positions as before.
+- **Ditches light before any burns**: all ditches with a zombie on them
+  light first, then the lit ones pulse, so which one is strongest does
+  not depend on the order they burn in.
+- **Card faces**: the line of a zone card (napalm, spike strip, gas trap,
+  fuel ditch) ends with "Doesn't stack: only the strongest applies."
+  (`cardFace`, from the effect: no cards.json change).
+- **Hashes**: `AreaEffect::pulses` enters `Match::state_hash`, so the
+  golden record's wave end hashes moved where a strike was still on the
+  map, the last wave's too, so its final hash moved (`0c030abec6678c16`);
+  its ticks and outcomes did not, nor did config, cards or map:
+  `SIM_RULES_VERSION` 28 (`GOLDEN_HASHES` otherwise as in 27).

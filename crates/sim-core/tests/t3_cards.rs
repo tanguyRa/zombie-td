@@ -5,7 +5,7 @@ use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, Targ
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::LevelPack;
 use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
-use sim_core::sim::{FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SHELTERED, SOLDIER, ZOMBIE};
+use sim_core::sim::{AreaEffect, FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SHELTERED, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
 fn marais() -> LevelPack {
@@ -3217,6 +3217,127 @@ fn a_fuel_ditch_lights_on_the_first_zombie_burns_10_s_then_is_gone() {
         sim.step();
     }
     assert_eq!(sim.hp[0], 750, "nothing burns any more");
+}
+
+/// A strike at (x, y), 15 m: `pulses` pulses of `damage` every
+/// `interval_ticks` from tick 0 (napalm; 1 pulse: a one-shot strike).
+fn burning(x: f32, y: f32, damage: u16, interval_ticks: u32, pulses: u32) -> AreaEffect {
+    AreaEffect { x, y, radius_m: 15.0, damage, next_tick: 0, interval_ticks, pulses, pulses_left: pulses, kills: 0 }
+}
+
+#[test]
+fn overlapping_gas_traps_hurt_like_one() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    for _ in 0..2 {
+        sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    }
+    sim.force_zombie(0, x, y);
+    sim.start_without_outbreak();
+    let hp = sim.cfg.zombie_hp;
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], hp - 45, "3 pulses of one trap");
+}
+
+#[test]
+fn of_overlapping_zones_of_one_type_only_the_strongest_hits_the_older_on_a_tie() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    // Stronger (30 per second), placed later: it alone hits zombie 0.
+    sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 30, interval_ticks: 20 });
+    // As strong as the first (15 per second), placed later: the first wins.
+    sim.gas.push(GasTrap { x: x + 30.0, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    sim.gas.push(GasTrap { x: x + 30.0, y, radius_m: 15.0, damage: 30, interval_ticks: 40 });
+    sim.force_zombie(0, x, y);
+    sim.force_zombie(1, x + 30.0, y);
+    // Napalm: the stronger one only, on its own schedule.
+    sim.effects.push(burning(x, y + 30.0, 25, 20, 12));
+    sim.effects.push(burning(x, y + 30.0, 40, 20, 12));
+    sim.force_zombie(2, x, y + 30.0);
+    sim.start_without_outbreak();
+    for i in 0..3 {
+        sim.hp[i] = 1000;
+    }
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], 1000 - 90, "3 pulses of the 30 only");
+    assert_eq!(sim.hp[1], 1000 - 45, "3 pulses of the older 15 only");
+    assert_eq!(sim.hp[2], 1000 - 120, "3 pulses of the 40 only");
+}
+
+#[test]
+fn zones_of_different_types_and_one_shot_strikes_still_add_up() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    sim.gas.push(GasTrap { x, y, radius_m: 15.0, damage: 15, interval_ticks: 20 });
+    sim.effects.push(burning(x, y, 25, 20, 3));
+    // Two one-shot strikes on the same spot: both hit.
+    sim.effects.push(burning(x, y, 7, 20, 1));
+    sim.effects.push(burning(x, y, 7, 20, 1));
+    sim.force_zombie(0, x, y);
+    sim.start_without_outbreak();
+    sim.hp[0] = 1000;
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], 1000 - 3 * 15 - 3 * 25 - 2 * 7, "gas, napalm and both strikes");
+}
+
+#[test]
+fn overlapping_napalm_takes_over_once_the_older_burns_out() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let [x, y] = open_spot(&sim, cx, cy);
+    sim.effects.push(burning(x, y, 25, 20, 2));
+    sim.effects.push(burning(x, y, 25, 20, 4));
+    sim.force_zombie(0, x, y);
+    sim.start_without_outbreak();
+    sim.hp[0] = 1000;
+    for _ in 0..100 {
+        sim.step();
+    }
+    assert_eq!(sim.hp[0], 1000 - 4 * 25, "the older's 2 pulses, then the newer's last 2");
+}
+
+#[test]
+fn overlapping_spike_strips_give_one_hit_and_one_slow() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let p = open_spot(&sim, cx, cy);
+    let c = sim.grid.cell_of(p[0], p[1]) as u32;
+    sim.spikes.push(SpikeStrip { cells: vec![c], damage: 20, slow_ticks: 40 });
+    sim.spikes.push(SpikeStrip { cells: vec![c], damage: 30, slow_ticks: 40 });
+    sim.force_zombie(0, p[0], p[1]);
+    sim.start_without_outbreak();
+    let hp = sim.cfg.zombie_hp;
+    sim.step();
+    assert_eq!((sim.hp[0], sim.slow[0]), (hp - 30, 40), "the stronger strip, once");
+}
+
+#[test]
+fn overlapping_fuel_ditches_burn_like_one() {
+    let mut sim = frozen_sim();
+    let [cx, cy] = sim.to_sim(0.0, 0.0);
+    let p = open_spot(&sim, cx, cy);
+    let c = sim.grid.cell_of(p[0], p[1]) as u32;
+    for _ in 0..2 {
+        sim.ditches.push(FuelDitch { cells: vec![c], damage: 25, interval_ticks: 20, burn_ticks: 200, lit: None });
+    }
+    sim.force_zombie(0, p[0], p[1]);
+    sim.start_without_outbreak();
+    sim.hp[0] = 1000;
+    for _ in 0..60 {
+        sim.step();
+    }
+    assert_eq!(sim.ditches.iter().map(|d| d.lit).collect::<Vec<_>>(), vec![Some(60), Some(60)], "both lit");
+    assert_eq!(sim.hp[0], 1000 - 3 * 25, "3 pulses of one ditch");
 }
 
 #[test]

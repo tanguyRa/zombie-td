@@ -71,10 +71,11 @@ const LINES: Record<string, string> = {
   police_patrol: "Guards its point all wave.",
   infantry_squad: "Hunts the nearest zombie all wave.",
   escort_team: "Follows the fleeing civilians nearby all wave.",
-  spike_strip: "Slows each zombie crossing it for 2 s.",
+  spike_strip: "Slows each zombie crossing it for 2 s. Doesn't stack: only the strongest applies.",
   landmines: "3 mines. Each bursts once, hurting people too.",
-  gas_trap: "Hurts everyone inside, people too.",
-  fuel_ditch: "Lit by the first zombie: burns 10 s.",
+  gas_trap: "Hurts everyone inside, people too. Doesn't stack: only the strongest applies.",
+  fuel_ditch: "Lit by the first zombie: burns 10 s. Doesn't stack: only the strongest applies.",
+  napalm: "Doesn't stack: only the strongest applies.",
   quartermaster: "Draws the first fortification from the top of the deck.",
   logistics_officer: "Puts the top 3 cards of the deck back in your order.",
   scavenge: "Takes a card of your choice back from the discard.",
@@ -173,6 +174,15 @@ describe("card face", () => {
     });
     expect(cardFace(strike(999, 1)).stats).toEqual([["delay", "2 s"], ["area", "10 m"], ["damage", "999"]]);
     expect(cardFace(strike(1000, 4)).stats).toEqual([["delay", "2 s"], ["area", "10 m"], ["damage", "∞"], ["burn", "2 s"]]);
+  });
+
+  it("a strike of more than one pulse is a zone that doesn't stack, a one-shot strike is not", () => {
+    const strike = (pulses: number): CardDef => ({
+      id: "x", name: "X", rarity: "common", kind: "tactical", cost: 1,
+      effect: { type: "strike", delay_s: 2, radius_m: 10, damage: 10, pulses, interval_s: 0.5 },
+    });
+    expect(cardFace(strike(1)).line).toBe(null);
+    expect(cardFace(strike(2)).line).toBe("Doesn't stack: only the strongest applies.");
   });
 
   it("every keyword, kind, phase, supply and rarity has an icon in the sprite", () => {

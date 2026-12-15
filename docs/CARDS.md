@@ -50,6 +50,12 @@ station and the evac bus send civilians to the nearest one.
 
 Two buffs of the same kind on one target both apply.
 
+## Zones don't stack
+
+A zombie inside several zones of one type (gas traps, napalm, fuel ditches,
+spike strips) takes only the strongest one's damage. Zones of different
+types still combine: gas plus napalm both hurt.
+
 ## Human units
 
 Every human unit (troops, militia, evacuees on the move) can be bitten and

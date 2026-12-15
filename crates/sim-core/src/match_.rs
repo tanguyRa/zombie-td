@@ -1534,7 +1534,7 @@ impl Match {
                 let sim = &mut self.state.sim;
                 let next_tick = sim.tick + self.cfg.ticks(*delay_s);
                 let interval_ticks = self.cfg.ticks(*interval_s).max(1);
-                sim.effects.push(AreaEffect { x: *x, y: *y, radius_m: *radius_m, damage: *damage, next_tick, interval_ticks, pulses_left: *pulses, kills: 0 });
+                sim.effects.push(AreaEffect { x: *x, y: *y, radius_m: *radius_m, damage: *damage, next_tick, interval_ticks, pulses: *pulses, pulses_left: *pulses, kills: 0 });
             }
             (Effect::Spikes { length_m, damage, slow_s }, Target::Polyline(pts)) => {
                 let cells = self.trap_cells(pts, *length_m, "spike strip", &def.name)?;
@@ -2777,7 +2777,7 @@ impl Match {
             for v in [e.x, e.y, e.radius_m] {
                 eat(&v.to_bits().to_le_bytes());
             }
-            for v in [e.damage as u32, e.next_tick, e.interval_ticks, e.pulses_left, e.kills] {
+            for v in [e.damage as u32, e.next_tick, e.interval_ticks, e.pulses, e.pulses_left, e.kills] {
                 eat(&v.to_le_bytes());
             }
         }

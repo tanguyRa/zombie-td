@@ -186,9 +186,10 @@ pub struct Tower {
     pub reach: Reach,
 }
 
-/// A timed area attack (airstrike, napalm): `pulses_left` pulses of
-/// `damage` to every zombie within `radius_m`, the first at `next_tick`,
-/// then every `interval_ticks`.
+/// A timed area attack (airstrike, napalm): `pulses` pulses of `damage`
+/// to every zombie within `radius_m`, the first at `next_tick`, then every
+/// `interval_ticks`; `pulses_left` still to come. One of more than one
+/// pulse (napalm) is a zone: overlapping ones don't stack.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaEffect {
     pub x: f32,
@@ -197,6 +198,7 @@ pub struct AreaEffect {
     pub damage: u16,
     pub next_tick: u32,
     pub interval_ticks: u32,
+    pub pulses: u32,
     pub pulses_left: u32,
     pub kills: u32,
 }
@@ -2815,6 +2817,9 @@ impl Sim {
                 }
             }
         }
+        // Napalm burning at the start of the tick (started, pulses left).
+        let burning: Vec<bool> = self.effects.iter().map(|ef| ef.pulses > 1 && ef.pulses_left > 0 && (ef.pulses_left < ef.pulses || self.tick >= ef.next_tick)).collect();
+        let mut outranked = Vec::new();
         for e in 0..self.effects.len() {
             let ef = &self.effects[e];
             if ef.pulses_left == 0 || self.tick < ef.next_tick {
@@ -2822,6 +2827,16 @@ impl Sim {
             }
             let (x, y, r, dmg) = (ef.x, ef.y, ef.radius_m, ef.damage);
             self.zombies_within(x, y, r, &mut hits);
+            if burning[e] {
+                // A zombie also in a stronger burning napalm is left to it.
+                for f in 0..self.effects.len() {
+                    let o = &self.effects[f];
+                    if burning[f] && outranks((f, o.damage, o.interval_ticks), (e, dmg, ef.interval_ticks)) {
+                        self.zombies_within(o.x, o.y, o.radius_m, &mut outranked);
+                        hits.retain(|j| !outranked.contains(j));
+                    }
+                }
+            }
             for k in 0..hits.len() {
                 if self.hit_zombie(hits[k], dmg, dead_ticks) {
                     self.effects[e].kills += 1;
@@ -2835,7 +2850,9 @@ impl Sim {
 
     /// Spike strips hit the zombies on them, then mines burst, gas traps
     /// hurt and fuel ditches light and burn. Agents in index order, traps in
-    /// placement order.
+    /// placement order. Overlapping strips, gas traps or ditches don't
+    /// stack: an agent is hit only by the strongest one it is in
+    /// (`outranks`).
     fn trigger_traps(&mut self) {
         let dead_ticks = (self.cfg.kill_flash_seconds * self.cfg.tick_hz as f32) as u16;
         if !self.spikes.is_empty() {
@@ -2848,7 +2865,8 @@ impl Sim {
                     continue;
                 }
                 let c = self.grid.cell_of(self.x[i], self.y[i]) as u32;
-                if let Some(s) = self.spikes.iter().find(|s| s.cells.binary_search(&c).is_ok()) {
+                let on = self.spikes.iter().enumerate().filter(|(_, s)| s.cells.binary_search(&c).is_ok());
+                if let Some((_, s)) = on.reduce(|a, b| if outranks((b.0, b.1.damage, b.1.slow_ticks as u32), (a.0, a.1.damage, a.1.slow_ticks as u32)) { b } else { a }) {
                     self.slow[i] = s.slow_ticks;
                     let damage = s.damage;
                     self.hit_zombie(i, damage, dead_ticks);
@@ -2867,24 +2885,44 @@ impl Sim {
             self.mines.remove(k);
             self.hit_everyone_within(m.x, m.y, m.radius_m, m.damage, dead_ticks);
         }
-        for g in 0..self.gas.len() {
-            let g = self.gas[g];
-            if self.tick % g.interval_ticks == 0 {
-                self.hit_everyone_within(g.x, g.y, g.radius_m, g.damage, dead_ticks);
+        let gas = std::mem::take(&mut self.gas);
+        let inside = |g: &GasTrap, x: f32, y: f32| (x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) <= g.radius_m * g.radius_m;
+        for (k, g) in gas.iter().enumerate() {
+            if self.tick % g.interval_ticks != 0 {
+                continue;
+            }
+            for i in 0..self.n {
+                let (x, y) = (self.x[i], self.y[i]);
+                if inside(g, x, y) && !gas.iter().enumerate().any(|(h, o)| outranks((h, o.damage, o.interval_ticks), (k, g.damage, g.interval_ticks)) && inside(o, x, y)) {
+                    self.hit_agent(i, g.damage, dead_ticks);
+                }
             }
         }
+        self.gas = gas;
+        if self.ditches.is_empty() {
+            return;
+        }
         let mut ditches = std::mem::take(&mut self.ditches);
-        ditches.retain_mut(|d| {
-            let on: Vec<usize> = (0..self.n).filter(|&i| d.cells.binary_search(&(self.grid.cell_of(self.x[i], self.y[i]) as u32)).is_ok()).collect();
-            if d.lit.is_none() && !on.iter().any(|&i| self.state[i] == ZOMBIE) {
-                return true;
+        let cells: Vec<u32> = (0..self.n).map(|i| self.grid.cell_of(self.x[i], self.y[i]) as u32).collect();
+        let on = |d: &FuelDitch, i: usize| d.cells.binary_search(&cells[i]).is_ok();
+        for d in ditches.iter_mut() {
+            if d.lit.is_none() && (0..self.n).any(|i| self.state[i] == ZOMBIE && on(d, i)) {
+                d.lit = Some(0);
             }
-            let t = d.lit.unwrap_or(0);
-            if t % d.interval_ticks == 0 {
-                for &i in &on {
+        }
+        for (k, d) in ditches.iter().enumerate() {
+            let Some(t) = d.lit else { continue };
+            if t % d.interval_ticks != 0 {
+                continue;
+            }
+            for i in 0..self.n {
+                if on(d, i) && !ditches.iter().enumerate().any(|(h, o)| o.lit.is_some() && outranks((h, o.damage, o.interval_ticks), (k, d.damage, d.interval_ticks)) && on(o, i)) {
                     self.hit_agent(i, d.damage, dead_ticks);
                 }
             }
+        }
+        ditches.retain_mut(|d| {
+            let Some(t) = d.lit else { return true };
             d.lit = Some(t + 1);
             t + 1 < d.burn_ticks
         });
@@ -3248,6 +3286,15 @@ struct Scratch {
     f32s: [Vec<f32>; 5],
     hs: Vec<u8>,
     frozen: [FrozenGrid; 2],
+}
+
+/// Zone `a` outranks zone `b` of the same type over one agent: each is
+/// (placement index, `damage`, every so many ticks). More damage per tick
+/// wins, the older (lower index) on a tie (DECISIONS.md, "Zones don't
+/// stack").
+fn outranks(a: (usize, u16, u32), b: (usize, u16, u32)) -> bool {
+    let (x, y) = (a.1 as u64 * b.2 as u64, b.1 as u64 * a.2 as u64);
+    x > y || (x == y && a.0 < b.0)
 }
 
 #[inline]
