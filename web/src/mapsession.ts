@@ -1,11 +1,13 @@
 // A picked place's streamed map on the page: the shell, the block loader
-// (IndexedDB cache, then Overpass), the chunks handed to the worker, the
-// "Loading the next district…" banner and the map bundle download. main.ts
-// owns one per visit and aborts it when the player leaves.
+// (IndexedDB cache and the server's shared map cache, then Overpass), the
+// chunks handed to the worker, the "Loading the next district…" banner and
+// the map bundle download. main.ts owns one per visit and aborts it when the
+// player leaves.
 
 import type { BuildingChunk } from "./map/chunks";
-import { openBlockCache, type BlockStore } from "./map/cache";
-import { MapLoader, type MapLoaderStats } from "./map/loader";
+import { openBlockCache, type BlockStore, type CachedBlock } from "./map/cache";
+import { MapLoader, type BlockServer, type MapLoaderStats } from "./map/loader";
+import type { RemoteProfile } from "./profile/remote";
 import type { MatchMap } from "./protocol";
 import { DistrictGate, buildShell, mapBundle, shellRingRadii, tooEmpty, type ShellJson } from "./stream";
 
@@ -14,6 +16,45 @@ let cachePromise: Promise<BlockStore> | null = null;
 export function blockCache(): Promise<BlockStore> {
   cachePromise ??= openBlockCache();
   return cachePromise;
+}
+
+/** Bytes per block upload: under the server's cap (`LIMITS.blockBodyBytes`,
+ *  4 MiB), with room for the request's own JSON. */
+const UPLOAD_BYTES = 4 * 1024 * 1024 - 64 * 1024;
+/** A lookup the server doesn't answer in this time counts as a failed one:
+ *  the loader goes on with the local cache and Overpass. */
+const LOOKUP_TIMEOUT_MS = 30_000;
+
+/** The shared map cache through the server's profile. Uploads wait for this
+ *  map's first issued match (the server takes only blocks of a match issued
+ *  to the uploader), then go in requests under `UPLOAD_BYTES`; a refused
+ *  one is only logged. */
+function blockServer(p: RemoteProfile): BlockServer & { matchIssued(): void } {
+  let held: CachedBlock[] | null = [];
+  const send = (blocks: CachedBlock[]) => {
+    let batch: CachedBlock[] = [];
+    let bytes = 0;
+    const flush = () => {
+      if (batch.length) p.uploadBlocks(batch).catch((e) => console.warn("map cache: an upload failed", e));
+      batch = [];
+      bytes = 0;
+    };
+    for (const b of blocks) {
+      const n = JSON.stringify(b).length;
+      if (bytes + n > UPLOAD_BYTES) flush();
+      batch.push(b);
+      bytes += n;
+    }
+    flush();
+  };
+  return {
+    lookup: (blocks, signal) => p.lookupBlocks(blocks, AbortSignal.any([signal, AbortSignal.timeout(LOOKUP_TIMEOUT_MS)])),
+    upload: (blocks) => (held ? held.push(...blocks) : send(blocks)),
+    matchIssued() {
+      if (held) send(held);
+      held = null;
+    },
+  };
 }
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -50,6 +91,8 @@ export interface MapSessionOptions {
    *  them: the E2E holds a "slow" request through whole waves). */
   requestTimeoutMs?: number;
   batchBudgetMs?: number;
+  /** The server's profile: its shared map cache is asked before Overpass. */
+  profile?: RemoteProfile;
 }
 
 export class MapSession {
@@ -66,15 +109,18 @@ export class MapSession {
   /** Waves 1–2 are in: a match can be built on this map. */
   ready = false;
   private toWorker: ((c: BuildingChunk) => void) | null = null;
+  private server: ReturnType<typeof blockServer> | undefined;
   private aborted = false;
 
   private constructor(shell: ShellJson, cache: BlockStore, opts: MapSessionOptions) {
     this.shell = shell;
     this.shellJson = JSON.stringify(shell);
+    this.server = opts.profile && blockServer(opts.profile);
     this.loader = new MapLoader({
       center: { lat: shell.center_lat, lon: shell.center_lon },
       ringRadii: shellRingRadii(shell),
       cache,
+      server: this.server,
       ...(opts.backoffMs !== undefined ? { backoffMs: opts.backoffMs } : {}),
       ...(opts.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
       ...(opts.batchBudgetMs !== undefined ? { batchBudgetMs: opts.batchBudgetMs } : {}),
@@ -115,6 +161,11 @@ export class MapSession {
     } finally {
       clearInterval(timer);
     }
+  }
+
+  /** The server issued a match on this map: the downloaded blocks can be uploaded. */
+  matchIssued() {
+    this.server?.matchIssued();
   }
 
   /** The map for a new match (`init`): every chunk loaded so far. Later

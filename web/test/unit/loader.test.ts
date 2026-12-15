@@ -1,10 +1,10 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { blockAt, blockBoundsLocal, blockDistanceM, blocksForDisc, type BlockId } from "../../src/map/blocks";
-import { IdbBlockCache, MemoryBlockCache, SCHEMA_VERSION, type CachedBlock } from "../../src/map/cache";
+import { IdbBlockCache, MemoryBlockCache, SCHEMA_VERSION, makeCachedBlock, type CachedBlock } from "../../src/map/cache";
 import { OVERPASS_REQUEST_TIMEOUT_MS, OVERPASS_URLS, project, type FetchFn } from "../../src/map/osm";
 import { CLIP_MARGIN_M, snapshotHash, type BuildingChunk } from "../../src/map/chunks";
-import { DEFAULT_BATCH_BUDGET_MS, DEFAULT_COVERAGE_SLACK_M, MapLoader, matchRingRadii } from "../../src/map/loader";
+import { DEFAULT_BATCH_BUDGET_MS, DEFAULT_COVERAGE_SLACK_M, MapLoader, matchRingRadii, type BlockServer } from "../../src/map/loader";
 import { fakeOverpass, loadConfig, loadLevel, parseBboxes, timeoutBody, waysFromLevel, type FakeCall } from "./fixtures";
 
 const cfg = loadConfig();
@@ -604,6 +604,104 @@ describe("MapLoader: cache max age", () => {
     await c.start();
     expect(stale.calls.length).toBeGreaterThan(0);
     expect(c.stats.cacheHits).toBe(0);
+  });
+});
+
+/// A fake shared map cache: the latest upload of each block is its copy.
+function fakeServer(blocks: CachedBlock[] = []) {
+  const stored = new Map(blocks.map((b) => [b.id, b]));
+  const lookups: { id: BlockId; hash?: string }[][] = [];
+  const uploads: BlockId[][] = [];
+  let down = false;
+  const server: BlockServer = {
+    async lookup(asked) {
+      lookups.push(asked);
+      if (down) throw new TypeError("Failed to fetch");
+      return {
+        blocks: asked.flatMap(({ id, hash }) => (stored.has(id) && stored.get(id)!.hash !== hash ? [structuredClone(stored.get(id)!)] : [])),
+        missing: asked.filter(({ id }) => !stored.has(id)).map(({ id }) => id),
+      };
+    },
+    upload(bs) {
+      uploads.push(bs.map((b) => b.id));
+      if (!down) for (const b of bs) stored.set(b.id, structuredClone(b));
+    },
+  };
+  return { server, stored, lookups, uploads, setDown: (d: boolean) => (down = d) };
+}
+
+describe("MapLoader: the server's map cache", () => {
+  it("a warm local cache costs one lookup per load (waves 1–2 asking only for theirs) and no Overpass", async () => {
+    const cache = await warmCache(RINGS);
+    const all = new Map((await cache.getMany(blocksForDisc(CENTER.lat, CENTER.lon, RINGS[7] + MARGIN + SLACK))).entries());
+    const srv = fakeServer([...all.values()]);
+    const fake = fakeOverpass(ways);
+    const l = makeLoader(fake, { cache, server: srv.server });
+    await l.start();
+    const initial = [...l.waveBlocks[0], ...l.waveBlocks[1]];
+    expect(srv.lookups).toHaveLength(1);
+    expect(srv.lookups[0]).toEqual(initial.map((id) => ({ id, hash: all.get(id)!.hash })));
+    await l.done();
+    expect(srv.lookups).toHaveLength(2);
+    expect(srv.lookups[1].map((b) => b.id)).toEqual(l.waveBlocks.slice(2).flat());
+    expect(fake.calls).toHaveLength(0);
+    expect(srv.uploads).toEqual([]);
+    expect(l.stats).toMatchObject({ queries: 0, cacheHits: all.size, serverHits: 0, fetched: 0 });
+  });
+
+  it("downloads from Overpass only what the server doesn't have, uploads it, and the next player loads it all from the server", async () => {
+    const srv = fakeServer();
+    const fake = fakeOverpass(ways);
+    const a = makeLoader(fake, { server: srv.server, ringRadii: [150, 300, 450] });
+    await a.start();
+    await a.done();
+    const blocks = a.waveBlocks.flat();
+    expect(fake.calls.flatMap(blocksOf).sort()).toEqual([...blocks].sort());
+    expect(srv.uploads.flat().sort()).toEqual([...blocks].sort());
+    expect(srv.uploads.every((u) => u.length <= 6)).toBe(true); // one upload per Overpass batch
+
+    // Another player, an empty local cache: everything from the server, kept locally.
+    const cache = new MemoryBlockCache();
+    const fake2 = fakeOverpass(ways);
+    const b = makeLoader(fake2, { cache, server: srv.server, ringRadii: [150, 300, 450] });
+    await b.start();
+    await b.done();
+    expect(fake2.calls).toHaveLength(0);
+    expect(b.stats).toMatchObject({ queries: 0, cacheHits: 0, serverHits: blocks.length });
+    expect(b.snapshotHash()).toBe(a.snapshotHash());
+    expect((await cache.getMany(blocks)).size).toBe(blocks.length);
+    expect(srv.uploads.flat()).toHaveLength(blocks.length); // nothing uploaded again
+  });
+
+  it("the server's copy replaces a different local copy, in the match and in the local cache", async () => {
+    const cache = await warmCache([150]);
+    const id = blockAt(CENTER.lat, CENTER.lon);
+    const local = (await cache.get(id))!;
+    const theirs = { ...local, buildings: local.buildings.slice(1) };
+    theirs.hash = makeCachedBlock(id, theirs.buildings, new Date(), SCHEMA_VERSION, theirs).hash;
+    const srv = fakeServer([theirs]);
+    const l = makeLoader(fakeOverpass(ways), { cache, server: srv.server, ringRadii: [150] });
+    const first = await l.start();
+    expect(first.find((c) => c.block_id === id)!.buildings).toHaveLength(local.buildings.length - 1);
+    expect(l.blockHashes().get(id)).toBe(theirs.hash);
+    expect((await cache.get(id))!.hash).toBe(theirs.hash);
+    // The other cached blocks the server lacked are uploaded from the local cache, not downloaded.
+    expect(srv.uploads.flat().sort()).toEqual(l.waveBlocks.flat().filter((b) => b !== id).sort());
+    expect(l.stats).toMatchObject({ queries: 0, serverHits: 1, cacheHits: l.waveBlocks.flat().length - 1 });
+  });
+
+  it("an unreachable server falls back to the local cache, then Overpass", async () => {
+    const cache = await warmCache([150]);
+    const srv = fakeServer();
+    srv.setDown(true);
+    const fake = fakeOverpass(ways);
+    const l = makeLoader(fake, { cache, server: srv.server, ringRadii: [150, 300, 450] });
+    await l.start();
+    await l.done();
+    expect(srv.lookups).toHaveLength(2);
+    expect(l.stats.cacheHits).toBe(l.waveBlocks[0].length);
+    expect(fake.calls.flatMap(blocksOf).sort()).toEqual([...l.waveBlocks[1], ...l.waveBlocks[2]].sort());
+    expect(l.ringReady(3)).toBe(true);
   });
 });
 

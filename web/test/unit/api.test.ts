@@ -23,6 +23,8 @@ import { computePayout } from "../../src/profile/rewards";
 import { Verifier } from "../../server/verifier";
 import { REPO } from "./fixtures";
 import { CHUNKS, GOLDEN, MARAIS, maraisRun, streamedRun } from "./runs";
+import { blockAt } from "../../src/map/blocks";
+import { makeCachedBlock, SCHEMA_VERSION, type CachedBlock } from "../../src/map/cache";
 
 /// Where a match is issued: the Marais level, or streamed at its centre (streamedRun's).
 const ON_MARAIS = { level: "paris-marais" };
@@ -555,6 +557,109 @@ describe("language", () => {
   });
 });
 
+describe("shared map cache", () => {
+  const AT = STREAMED.center;
+  /// A block of the Marais's centre (or `id`) with one building of `floors` floors.
+  const block = (floors: number, id = blockAt(AT.lat, AT.lon)) =>
+    makeCachedBlock(id, [{ id: 7, kind: "residential", floors, ring: [AT.lat, AT.lon, AT.lat + 1e-4, AT.lon, AT.lat, AT.lon + 1e-4] }], new Date(T0));
+  /// A block about 5 km north of the centre: outside any match there.
+  const FAR = blockAt(AT.lat + 0.045, AT.lon);
+
+  async function setup(opts: Partial<ApiOptions> = {}) {
+    const db = openDb(":memory:");
+    const { post, account } = await start({ db, ...opts });
+    const a = await account();
+    const json = async (r: Response) => ({ status: r.status, ...(await r.json()) });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const lookup = async (blocks: { id: number; hash?: string }[], token = a.token, schema = SCHEMA_VERSION): Promise<any> => json(await post("/api/blocks/lookup", { schema, blocks }, token));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const upload = async (blocks: unknown[], token = a.token): Promise<any> => json(await post("/api/blocks", { blocks }, token));
+    return { db, post, account, a, lookup, upload };
+  }
+
+  it("serves the latest upload to a client that lacks the block or holds another version, and lists the blocks it doesn't have", async () => {
+    const { db, a, account, lookup, upload } = await setup();
+    const id = blockAt(AT.lat, AT.lon);
+    const [v1, v2] = [block(3), block(5)];
+    expect(await lookup([{ id }])).toEqual({ status: 200, blocks: [], missing: [id] });
+    await a.issue(undefined, "recruit", STREAMED);
+    expect(await upload([v1])).toEqual({ status: 200, stored: [id] });
+    // Another account, with nothing or another version: v1. With v1: nothing.
+    const b = await account();
+    expect(await lookup([{ id }, { id: FAR }], b.token)).toEqual({ status: 200, blocks: [v1], missing: [FAR] });
+    expect((await lookup([{ id, hash: v2.hash }], b.token)).blocks).toEqual([v1]);
+    expect(await lookup([{ id, hash: v1.hash }], b.token)).toEqual({ status: 200, blocks: [], missing: [] });
+    // The latest upload wins; an older version uploaded again is current again; both stay stored.
+    await upload([v2]);
+    expect((await lookup([{ id, hash: v1.hash }])).blocks).toEqual([v2]);
+    await upload([v1]);
+    expect((await lookup([{ id, hash: v2.hash }])).blocks).toEqual([v1]);
+    const versions = db.prepare("SELECT hash, account_id FROM map_blocks WHERE block_id = ? ORDER BY uploaded_at, hash").all(id) as { hash: string; account_id: string }[];
+    expect(versions.map((v) => v.hash).sort()).toEqual([v1.hash, v2.hash].sort());
+    expect(new Set(versions.map((v) => v.account_id)).size).toBe(1);
+  });
+
+  it("a lookup asks for a bounded number of blocks under the server's schema, with the account's token", async () => {
+    const { post, lookup } = await setup({ limits: { lookupBlocks: 3 } });
+    const id = blockAt(AT.lat, AT.lon);
+    expect((await lookup([1, 2, 3].map((n) => ({ id: id + n })))).status).toBe(200);
+    expect(await lookup([1, 2, 3, 4].map((n) => ({ id: id + n })))).toMatchObject({ status: 400, code: "too_many" });
+    expect(await lookup([{ id }], undefined, SCHEMA_VERSION - 1)).toMatchObject({ status: 400, code: "bad_schema" });
+    expect((await lookup([{ id: "x" } as never])).status).toBe(400);
+    expect((await post("/api/blocks/lookup", { schema: SCHEMA_VERSION, blocks: [{ id }] })).status).toBe(401);
+    expect((await post("/api/blocks", { blocks: [block(3)] })).status).toBe(401);
+  });
+
+  it("an upload must touch the play area of an unclaimed match issued to the uploader", async () => {
+    const { db, a, account, lookup, upload } = await setup({ matchSeed: () => 12n });
+    const v = block(3);
+    const notInMatch = { status: 403, code: "not_in_match", blocks: [v.id] };
+    // No match yet; a match issued to another account; then a match far away.
+    expect(await upload([v])).toMatchObject(notInMatch);
+    const b = await account();
+    await b.issue(undefined, "recruit", STREAMED);
+    expect(await upload([v])).toMatchObject(notInMatch);
+    const far = await a.issue(undefined, "recruit", { center: { lat: AT.lat + 0.045, lon: AT.lon } });
+    expect(await upload([v])).toMatchObject(notInMatch);
+    // At the far match: its blocks, not the centre's. One block outside refuses the whole upload.
+    expect(await upload([block(3, FAR)])).toMatchObject({ status: 200, stored: [FAR] });
+    expect(await upload([block(4, FAR), v])).toMatchObject(notInMatch);
+    expect((await lookup([{ id: FAR }])).blocks.map((x: CachedBlock) => x.buildings[0].floors)).toEqual([3]);
+    // Once the far match is claimed, its play area is closed.
+    expect((await a.claim(far.matchId, streamedRun(far), summary(), CHUNKS)).status).toBe(400); // refused (played elsewhere): judged all the same
+    expect(await upload([block(4, FAR)])).toMatchObject({ status: 403, code: "not_in_match", blocks: [FAR] });
+    // A match at the centre: the centre's block, and a block at the edge of the wave-8 disc.
+    await a.issue(undefined, "recruit", STREAMED);
+    const edge = blockAt(AT.lat + 1300 / 110_540, AT.lon);
+    expect(await upload([v, block(3, edge)])).toMatchObject({ status: 200, stored: [v.id, edge] });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM map_blocks").get()).toEqual({ n: 3 });
+  });
+
+  it("refuses a block of another schema, one that doesn't hash to its hash, or a malformed one", async () => {
+    const { db, a, upload } = await setup();
+    await a.issue(undefined, "recruit", STREAMED);
+    const v = block(3);
+    expect(await upload([{ ...v, schema: SCHEMA_VERSION + 1 }])).toMatchObject({ status: 400, code: "bad_schema" });
+    expect(await upload([{ ...v, hash: block(4).hash }])).toMatchObject({ status: 400, code: "bad_block" });
+    expect(await upload([{ ...v, buildings: "none" }])).toMatchObject({ status: 400, code: "bad_block" });
+    expect(await upload([{ ...v, id: -1 }])).toMatchObject({ status: 400, code: "bad_block" });
+    expect(await upload([])).toMatchObject({ status: 400 });
+    // Unknown fields are not kept.
+    expect(await upload([{ ...v, extra: "x".repeat(100) }])).toMatchObject({ status: 200 });
+    expect((db.prepare("SELECT block FROM map_blocks").get() as { block: string }).block).not.toContain("extra");
+  });
+
+  it("an upload may be larger than other requests, up to its own cap", async () => {
+    const { base, account } = await start({ limits: { bodyBytes: 1000, blockBodyBytes: 5000 } });
+    const a = await account();
+    const auth = { Authorization: `Bearer ${a.token}`, "Content-Type": "application/json" };
+    const send = (path: string, pad: number) => fetch(`${base}${path}`, { method: "POST", headers: auth, body: JSON.stringify({ blocks: [], pad: " ".repeat(pad) }) });
+    expect((await send("/api/blocks", 3000)).status).toBe(400); // read, then refused for its empty list
+    expect((await send("/api/blocks", 6000)).status).toBe(413);
+    expect((await send("/api/blocks/lookup", 3000)).status).toBe(413);
+  });
+});
+
 describe("operations", () => {
   const HOUR = 3_600_000;
   const fromIp = (base: string, ip: string) => fetch(`${base}/api/accounts`, { method: "POST", headers: { "X-Forwarded-For": `10.9.9.9, ${ip}` }, body: "null" });
@@ -695,7 +800,7 @@ describe("migrations", () => {
   it("a new database has exactly Better Auth's tables and indexes beside the game's, which reference \"user\"", () => {
     const db = openDb(":memory:");
     const names = (type: string) => (db.prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' ORDER BY name").all(type) as { name: string }[]).map((r) => r.name);
-    expect(names("table")).toEqual(["account", "coverage", "issued_matches", "map_chunks", "matches", "passkey", "profile_state", "runs", "session", "twoFactor", "user", "verification"]);
+    expect(names("table")).toEqual(["account", "coverage", "current_blocks", "issued_matches", "map_blocks", "map_chunks", "matches", "passkey", "profile_state", "runs", "session", "twoFactor", "user", "verification"]);
     expect(names("index")).toEqual([
       "account_userId_idx",
       "passkey_credentialID_idx",
@@ -743,7 +848,7 @@ describe("migrations", () => {
     expect(unique("user")).toEqual(["email", "username"]);
     expect(unique("session")).toEqual(["token"]);
     const refs = (t: string) => (db.prepare(`PRAGMA foreign_key_list("${t}")`).all() as { table: string; from: string; on_delete: string }[]).map((f) => `${f.from} -> ${f.table}`);
-    for (const t of ["profile_state", "matches", "coverage", "issued_matches"]) expect(refs(t)).toEqual(["account_id -> user"]);
+    for (const t of ["profile_state", "matches", "coverage", "issued_matches", "map_blocks"]) expect(refs(t)).toEqual(["account_id -> user"]);
     for (const t of ["session", "account", "passkey", "twoFactor"]) expect(refs(t)).toEqual(["userId -> user"]);
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   });

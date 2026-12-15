@@ -2275,6 +2275,7 @@ async function newMatch() {
     return;
   }
   if (setup.issued) {
+    s?.matchIssued();
     seed = matchSeed = setup.issued.seed;
     ($("seed") as HTMLInputElement).value = seed;
   }
@@ -2422,7 +2423,11 @@ function leaveReplay() {
 async function enterStreamed(place: Place, abort: AbortController) {
   let s: MapSession | null = null;
   try {
-    s = await MapSession.open(place.lat, place.lon, TEST_MODE ? { backoffMs: TEST_BACKOFF_MS, requestTimeoutMs: TEST_TIME_LIMIT_MS, batchBudgetMs: TEST_TIME_LIMIT_MS } : {});
+    // The server's profile brings its shared map cache.
+    await profileUi.ready;
+    const p = profileUi.profile;
+    const profile = p && "lookupBlocks" in p ? p : undefined;
+    s = await MapSession.open(place.lat, place.lon, { profile, ...(TEST_MODE ? { backoffMs: TEST_BACKOFF_MS, requestTimeoutMs: TEST_TIME_LIMIT_MS, batchBudgetMs: TEST_TIME_LIMIT_MS } : {}) });
     if (abort.signal.aborted) return s.abort();
     session = s;
     setGeo(s.shell.center_lat, s.shell.center_lon);

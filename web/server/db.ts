@@ -126,6 +126,24 @@ export const MIGRATIONS: Migration[] = [
    CREATE INDEX "twoFactor_secret_idx" ON "twoFactor" ("secret");
    CREATE INDEX "twoFactor_userId_idx" ON "twoFactor" ("userId");`,
   },
+  // The shared map cache: every uploaded version of a block (raw lat/lon,
+  // as the browser's block cache keeps it) with its uploader, and which
+  // version is current (the latest upload).
+  `CREATE TABLE map_blocks (
+     schema      INTEGER NOT NULL,
+     block_id    INTEGER NOT NULL,
+     hash        TEXT NOT NULL,
+     block       TEXT NOT NULL,
+     account_id  TEXT NOT NULL REFERENCES "user" ("id"),
+     uploaded_at INTEGER NOT NULL,
+     PRIMARY KEY (schema, block_id, hash)
+   );
+   CREATE TABLE current_blocks (
+     schema      INTEGER NOT NULL,
+     block_id    INTEGER NOT NULL,
+     hash        TEXT NOT NULL,
+     PRIMARY KEY (schema, block_id)
+   );`,
 ];
 
 /// Apply the migrations the database hasn't had yet, each in its own
@@ -281,6 +299,40 @@ export function storeChunks(db: DatabaseSync, chunks: string[]): string[] {
     put.run(hash, c);
     return hash;
   });
+}
+
+/// The current version (hash and block JSON) of each of `ids` the server has, under `schema`.
+export function currentBlocks(db: DatabaseSync, schema: number, ids: number[]): Map<number, { hash: string; block: string }> {
+  const get = db.prepare("SELECT c.hash, b.block FROM current_blocks c JOIN map_blocks b USING (schema, block_id, hash) WHERE c.schema = ? AND c.block_id = ?");
+  const out = new Map<number, { hash: string; block: string }>();
+  for (const id of ids) {
+    const r = get.get(schema, id) as { hash: string; block: string } | undefined;
+    if (r) out.set(id, r);
+  }
+  return out;
+}
+
+/// Store blocks uploaded by `account`, each as its block's current version:
+/// a new version is kept with its uploader, a version already stored keeps
+/// its first uploader and becomes current again.
+export function storeBlocks(db: DatabaseSync, account: string, blocks: { schema: number; id: number; hash: string; json: string }[], now: number) {
+  const put = db.prepare("INSERT INTO map_blocks (schema, block_id, hash, block, account_id, uploaded_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const current = db.prepare("INSERT INTO current_blocks (schema, block_id, hash) VALUES (?, ?, ?) ON CONFLICT (schema, block_id) DO UPDATE SET hash = excluded.hash");
+  transaction(db, () => {
+    for (const b of blocks) {
+      put.run(b.schema, b.id, b.hash, b.json, account, now);
+      current.run(b.schema, b.id, b.hash);
+    }
+  });
+}
+
+/// The centres of the streamed and built-in matches issued to `account`
+/// whose run was not claimed yet (no stored run).
+export function unclaimedCentres(db: DatabaseSync, account: string): LatLon[] {
+  const rows = db
+    .prepare("SELECT center_lat, center_lon FROM issued_matches WHERE account_id = ? AND center_lat IS NOT NULL AND id NOT IN (SELECT match_id FROM runs)")
+    .all(account) as { center_lat: number; center_lon: number }[];
+  return rows.map((r) => ({ lat: r.center_lat, lon: r.center_lon }));
 }
 
 /// One account's profile (store.ts `ProfileBackend`). Every call is

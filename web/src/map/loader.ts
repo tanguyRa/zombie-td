@@ -19,6 +19,13 @@
 // `listenerError` event. With no `listenerError` listener, or when one of
 // those throws too, the error is rethrown from a microtask so it still shows
 // as an uncaught error in the console.
+//
+// With a `server` (the shared map cache, web/server), each load first asks
+// it for its blocks, sending the hash of each fresh block of the local
+// cache: the server's copy replaces a different local one (it is what the
+// verifier replays), and only the blocks neither has are fetched from
+// Overpass, then uploaded. Blocks only the local cache has are uploaded
+// too. A lookup that fails falls back to the local cache, then Overpass.
 
 import { blocksForDisc, blocksForRing, type BlockId, type LatLon } from "./blocks";
 import { MemoryBlockCache, SCHEMA_VERSION, makeCachedBlock, type BlockStore, type CachedBlock } from "./cache";
@@ -55,6 +62,19 @@ export const DEFAULT_BATCH_BUDGET_MS = 150_000;
 /// Default `coverageSlackM`: one cell diagonal (`cell_size_m × √2`, 2.83 m).
 export const DEFAULT_COVERAGE_SLACK_M = CELL_SIZE_M * Math.SQRT2;
 
+/// Block ids per server lookup (the server's `LIMITS.lookupBlocks`).
+export const LOOKUP_BLOCKS = 256;
+
+/// The shared map cache on the server.
+export interface BlockServer {
+  /// The server's current copy of each block the client lacks or holds with
+  /// another `hash`, and the ids the server doesn't have. Throws when the
+  /// server can't answer.
+  lookup(blocks: { id: BlockId; hash?: string }[], signal: AbortSignal): Promise<{ blocks: CachedBlock[]; missing: BlockId[] }>;
+  /// Hand over blocks the server doesn't have. Best effort: never throws.
+  upload(blocks: CachedBlock[]): void;
+}
+
 export interface MapLoaderOptions {
   center: LatLon;
   /// Each wave's radius in meters (`Match::ring_radii` / `matchRingRadii`).
@@ -69,6 +89,8 @@ export interface MapLoaderOptions {
   /// `ring_ready` needs.
   coverageSlackM?: number;
   cache?: BlockStore;
+  /// The shared map cache, asked before Overpass (default: none).
+  server?: BlockServer;
   fetch?: FetchFn;
   /// Overpass endpoints (default: `OVERPASS_URLS`).
   urls?: string[];
@@ -113,6 +135,8 @@ export interface MapLoaderStats {
   queries: number;
   /// Blocks served from the cache.
   cacheHits: number;
+  /// Blocks served by the server's map cache.
+  serverHits: number;
   /// Blocks downloaded.
   fetched: number;
 }
@@ -158,9 +182,9 @@ export class MapLoader {
   /// Wave w's blocks touch the disc of ringRadii[w-1] + margin + slack but
   /// not the previous wave's disc; the union over waves 1..w covers disc w.
   readonly waveBlocks: BlockId[][];
-  readonly stats: MapLoaderStats = { queries: 0, cacheHits: 0, fetched: 0 };
+  readonly stats: MapLoaderStats = { queries: 0, cacheHits: 0, serverHits: 0, fetched: 0 };
 
-  private opts: Required<Omit<MapLoaderOptions, "fetch" | "urls" | "requestTimeoutMs" | "center" | "ringRadii" | "marginM" | "coverageSlackM">> & Pick<MapLoaderOptions, "fetch" | "urls" | "requestTimeoutMs">;
+  private opts: Required<Omit<MapLoaderOptions, "fetch" | "urls" | "requestTimeoutMs" | "server" | "center" | "ringRadii" | "marginM" | "coverageSlackM">> & Pick<MapLoaderOptions, "fetch" | "urls" | "requestTimeoutMs" | "server">;
   private loaded = new Map<BlockId, BuildingChunk>();
   private hashes = new Map<BlockId, string>();
   /// Blocks claimed by a running `load` (cache read or network).
@@ -192,6 +216,7 @@ export class MapLoader {
     this.opts = {
       cache: o.cache ?? new MemoryBlockCache(),
       fetch: o.fetch,
+      server: o.server,
       urls: o.urls,
       requestTimeoutMs: o.requestTimeoutMs,
       initialWaves: o.initialWaves ?? 2,
@@ -399,7 +424,7 @@ export class MapLoader {
     return age <= max;
   }
 
-  /// Load `ids` in order: cached ones first, then the rest in batches.
+  /// Load `ids` in order: cached and server ones first, then the rest in batches.
   /// `initial`: failures reject instead of being reported as events.
   /// Whatever happens, the blocks it claimed and didn't load are released.
   private async load(ids: BlockId[], initial: boolean): Promise<void> {
@@ -414,12 +439,14 @@ export class MapLoader {
         // Like writes, reads are best effort (closed connection, quota, ...).
         cached = new Map();
       }
+      for (const [id, b] of cached) if (!this.fresh(b)) cached.delete(id);
+      const served = await this.lookup(todo, cached);
       for (const id of todo) {
         // Once aborted nothing more is added (a listener may abort mid-loop).
         if (this.abortCtl.signal.aborted) break;
-        const b = cached.get(id);
-        if (b && this.fresh(b)) {
-          this.stats.cacheHits++;
+        const b = served.get(id) ?? cached.get(id);
+        if (b) {
+          this.stats[served.has(id) ? "serverHits" : "cacheHits"]++;
           this.pending.delete(id);
           this.add(b);
         }
@@ -458,6 +485,39 @@ export class MapLoader {
     } finally {
       for (const id of todo) if (!this.loaded.has(id)) this.pending.delete(id);
     }
+  }
+
+  /// Ask the server for `ids` (with the hashes of the `cached` ones): its
+  /// copies, kept in the local cache, and the cached blocks it lacks are
+  /// uploaded. Nothing when there is no server or it doesn't answer.
+  private async lookup(ids: BlockId[], cached: Map<BlockId, CachedBlock>): Promise<Map<BlockId, CachedBlock>> {
+    const served = new Map<BlockId, CachedBlock>();
+    const server = this.opts.server;
+    if (!server) return served;
+    const missing: BlockId[] = [];
+    try {
+      for (let i = 0; i < ids.length; i += LOOKUP_BLOCKS) {
+        const got = await server.lookup(
+          ids.slice(i, i + LOOKUP_BLOCKS).map((id) => ({ id, hash: cached.get(id)?.hash })),
+          this.abortCtl.signal,
+        );
+        for (const b of got.blocks) if (b.schema === SCHEMA_VERSION && ids.includes(b.id)) served.set(b.id, b);
+        missing.push(...got.missing);
+      }
+    } catch {
+      // Offline or the server is down: the local cache, then Overpass.
+      return served;
+    }
+    for (const b of served.values()) {
+      try {
+        await this.opts.cache.put(b);
+      } catch {
+        // Best effort, as for downloaded blocks.
+      }
+    }
+    const local = missing.flatMap((id) => cached.get(id) ?? []);
+    if (local.length) server.upload(local);
+    return served;
   }
 
   private async fetchBatch(batch: BlockId[]): Promise<void> {
@@ -503,9 +563,11 @@ export class MapLoader {
           // An answer that comes in after the budget ran out is still used.
           if (signal.aborted) throw abortError();
           const now = this.opts.now();
+          const blocks: CachedBlock[] = [];
           for (const id of batch) {
             const raw = got.get(id)!;
             const block = makeCachedBlock(id, raw.buildings, now, SCHEMA_VERSION, raw);
+            blocks.push(block);
             try {
               await this.opts.cache.put(block);
             } catch {
@@ -516,6 +578,7 @@ export class MapLoader {
             this.pending.delete(id);
             this.add(block);
           }
+          this.opts.server?.upload(blocks);
           return;
         } catch (e) {
           if (signal.aborted) throw abortError();

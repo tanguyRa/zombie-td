@@ -7,7 +7,8 @@
 // everywhere) ends the session and starts a fresh guest; a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
-// and refuses a tampered record.
+// and refuses a tampered record; the blocks one player downloaded from
+// Overpass serve the next player's map.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ import golden from "../../crates/sim-core/tests/fixtures/run_record_golden.json"
 import rewards from "../../rewards.json" with { type: "json" };
 import type { Page } from "@playwright/test";
 import { expect, hook, hookWith, isLocal, test } from "./offline";
+import { fixtureOverpass, OVERPASS } from "./streamfixture";
 import { LOAD_WAIT_MS, OPEN_LEVEL_MS, openMenu } from "./ui";
 
 const WEB = fileURLToPath(new URL("..", import.meta.url));
@@ -339,6 +341,50 @@ test("a played match is verified by the server and paid from its replay; a tampe
     const refused = new DatabaseSync(db, { readOnly: true }).prepare("SELECT verdict FROM runs WHERE match_id = ?").get(second) as { verdict: string };
     expect(JSON.parse(refused.verdict)).toMatchObject({ error: "unexpected", what: "seed" });
   } finally {
+    await stopServer(server);
+  }
+});
+
+test("a place one player downloaded is played by another account, with an empty local cache, without any Overpass request", async ({ page, browser, baseURL, local, requests, handled, routeExternal }) => {
+  test.setTimeout(2 * OPEN_LEVEL_MS + 60_000);
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const other = await browser.newContext();
+  const place = { lat: 48.858, lon: 2.358, name: "Marais (fixture)" };
+  /** Open the place picked on the map ("Start here"): wave 1's prep of an issued match. */
+  const playPlace = async (p: Page) => {
+    await openApp(p);
+    await p.evaluate((pl) => localStorage.setItem("ztd.lastPlace", JSON.stringify(pl)), place);
+    await openApp(p);
+    await expect(p.locator("#pick-name")).toHaveText(place.name);
+    await p.locator("#go").click();
+    await expect.poll(() => hook(p, (h) => (h.phase === "prep" && h.profile.match ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+    // The whole map, waves 3–8 included.
+    await expect.poll(() => hook(p, (h) => h.map!.ready.every((r) => r)), { timeout: LOAD_WAIT_MS }).toBe(true);
+    return hook(p, (h) => h.map!);
+  };
+  const stored = () => (new DatabaseSync(db, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM current_blocks").get() as { n: number }).n;
+  try {
+    // The first player downloads every block from Overpass and uploads it.
+    const ov = fixtureOverpass();
+    await ov.install(routeExternal);
+    const first = await playPlace(page);
+    const blocks = first.waveBlocks.flat().length;
+    expect(first.stats).toMatchObject({ serverHits: 0, fetched: blocks });
+    await expect.poll(stored, { timeout: 30_000 }).toBe(blocks);
+
+    // Another account in another browser: no local cache, and every Overpass request counted.
+    let overpass = 0;
+    await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), OVERPASS.test(r.request().url()) && overpass++, r.abort("internetdisconnected")));
+    other.on("request", (r) => requests.push(r));
+    const p2 = await other.newPage();
+    const second = await playPlace(p2);
+    expect(await p2.evaluate(() => localStorage.getItem("ztd.token"))).not.toBe(await page.evaluate(() => localStorage.getItem("ztd.token")));
+    expect(second.stats).toMatchObject({ queries: 0, cacheHits: 0, serverHits: blocks, fetched: 0 });
+    expect(overpass).toBe(0);
+    expect(second.waveBlocks).toEqual(first.waveBlocks);
+  } finally {
+    await other.close();
     await stopServer(server);
   }
 });

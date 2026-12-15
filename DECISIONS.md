@@ -1173,7 +1173,7 @@ Every choice the spec left open, and every simplification, in one place.
   before, whose claims are refused). A claim whose record's shell centre
   is not exactly the issued one is refused (`run_refused`, verdict
   `wrong_centre`) without a replay, and kept as its verdict like any
-  refusal. This is what the shared map cache will check block uploads
+  refusal. This is what the shared map cache checks block uploads
   against (only inside the play area of an unclaimed match issued to the
   uploader).
 - **One claim route pays:** `claimMatch` is off the RPC list (404 there);
@@ -1226,6 +1226,35 @@ Every choice the spec left open, and every simplification, in one place.
   answer 503 `busy`, nothing stored), each under 5 minutes (a 1.3 km match
   replays in minutes): past it the worker is ended, the run refused as
   `timeout`, and the next replay gets a new worker.
+- **The shared map cache** (`POST /api/blocks/lookup`, `POST /api/blocks`,
+  both under the account's token): the server keeps raw lat/lon blocks as
+  the browser's block cache does (schema, content hash), so one copy
+  serves every match centre, and never queries Overpass itself. A lookup
+  (at most 256 ids, `LIMITS.lookupBlocks`) sends the hash of each fresh
+  local block and gets the server's current copy of every block it lacks
+  or holds differently, and the ids the server doesn't have. Every upload
+  of a version is kept in `map_blocks` (schema, block id, hash; the first
+  uploader and time), and `current_blocks` names the current one: **the
+  latest upload wins**, so uploading an older version again makes it
+  current again. The server checks each uploaded block's schema (400
+  `bad_schema`; a lookup on another schema too) and recomputes its hash
+  with the browser's `makeCachedBlock`, keeping only its known fields (400
+  `bad_block`); every block must touch the play area (the blocks the map
+  loader loads: wave-8 radius + block margin + one cell diagonal) of a
+  match issued to the uploader whose run is not stored yet, else the whole
+  upload is refused (403 `not_in_match`). Uploads have their own body cap
+  (4 MiB, `LIMITS.blockBodyBytes`): a dense block alone passes 64 KiB.
+- **The map loader asks the server before Overpass** (`MapLoader`'s
+  `server`): one lookup per load, so waves 1–2 still wait only on their
+  own blocks. **The server's copy wins** over a different local one and
+  replaces it in the local cache, so the player plays what the verifier
+  will replay; blocks only the local cache has are uploaded from it, and
+  only the blocks neither has are downloaded, then uploaded. A lookup that
+  fails or takes over 30 s falls back to today's flow (local cache, then
+  Overpass); the local profile (the Vite dev server) has no server. The
+  page holds its uploads until the server issued a match on that map (the
+  map loads before the match is issued), then sends them in requests under
+  the cap; a refused upload is only logged.
 - **Known gap (v1): the chunks come from the client**, so a modified
   client could replay a run on a made-up map (it must also make the map
   hash match). The fix is the server's own map cache from Overpass,

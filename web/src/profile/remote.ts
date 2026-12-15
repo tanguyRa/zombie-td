@@ -7,7 +7,11 @@
 // multiplier, for the place it is played at), and `claimMatch` claims an issued match
 // (POST /api/matches/<id>/claim, with the record's map chunks): the server
 // replays the run and pays from its replay; the RPC route doesn't pay.
+// The shared map cache's routes are here too (`lookupBlocks`, `uploadBlocks`).
 import { translate } from "../i18n";
+import type { BlockId } from "../map/blocks";
+import type { CachedBlock } from "../map/cache";
+import { SCHEMA_VERSION } from "../map/cache";
 import type { ProfileService } from "./service";
 import { ProfileError, type ProfileErrorCode } from "./store";
 import type { LatLon, MatchClaim, Tier } from "./types";
@@ -37,6 +41,12 @@ export type RemoteProfile = ProfileService & {
   /// its token: the next `remoteProfile` starts a fresh guest. A session
   /// that already ended (401) counts as signed out.
   signOut(everywhere: boolean): Promise<void>;
+  /// The shared map cache: the server's current copy of each block this
+  /// browser lacks or holds with another hash, and the ids it doesn't have.
+  lookupBlocks(blocks: { id: BlockId; hash?: string }[], signal?: AbortSignal): Promise<{ blocks: CachedBlock[]; missing: BlockId[] }>;
+  /// Upload blocks downloaded from Overpass (each must touch the play area
+  /// of an unclaimed match issued to this account).
+  uploadBlocks(blocks: CachedBlock[]): Promise<void>;
 };
 
 export const TOKEN_KEY = "ztd.token";
@@ -76,9 +86,10 @@ export const RPC_METHODS = new Set<string>(Object.keys(RPC));
 /// A refused token (401), as distinct from any other failure.
 class Unauthorized extends Error {}
 
-async function post(path: string, token: string | null, body?: unknown): Promise<unknown> {
+async function post(path: string, token: string | null, body?: unknown, signal?: AbortSignal): Promise<unknown> {
   const r = await fetch(path, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body ?? null),
   });
@@ -126,6 +137,8 @@ export async function remoteProfile(): Promise<RemoteProfile> {
   return {
     ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
     issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
+    lookupBlocks: async (blocks, signal) => (await post("/api/blocks/lookup", token, { schema: SCHEMA_VERSION, blocks }, signal)) as { blocks: CachedBlock[]; missing: BlockId[] },
+    uploadBlocks: async (blocks) => void (await post("/api/blocks", token, { blocks })),
     claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
     signOut: async (everywhere) => {
       // A refused token (401): the session already ended (expired, or
