@@ -282,7 +282,7 @@ test("a picked place streams its map: first blocks, background rings, a slow the
   const m2 = await mapInfo(page);
   expect(m2.ready.every(Boolean)).toBe(true);
   await expect.poll(async () => (await mapInfo(page)).stats.cacheHits).toBe(total);
-  expect((await mapInfo(page)).stats).toEqual({ queries: 0, cacheHits: total, fetched: 0 });
+  expect((await mapInfo(page)).stats).toEqual({ queries: 0, cacheHits: total, serverHits: 0, fetched: 0 });
   expect(ov.calls.length).toBe(before);
   say(`second visit from the cache: prep in ${Date.now() - t1} ms, 0 requests`);
 });
