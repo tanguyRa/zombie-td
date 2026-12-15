@@ -585,17 +585,18 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   await expect.poll(reach).toEqual({ on: false, reach: null });
 });
 
-test("garrison buffs: placing one shows its radius around the building scaled by its band, a placed one marks its building and its reach", async ({ page }) => {
+test("garrison buffs: placing one shows its radius around the building scaled by its band, a placed one marks its building and its reach; a Looting depot is drawn too, with no reach", async ({ page }) => {
   test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
   await page.goto("/?test=1");
   await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
-  // The starter deck with Observation posts and Ammo depots in place of its
-  // fences, imported like a profile export and used for matches.
+  // The starter deck with Observation posts in place of its light fences and
+  // Looting depots in place of its stockades, imported like a profile export
+  // and used for matches.
   await hook(page, async (h) => {
     const x = await h.profile.exportProfile();
     const st = x.state;
     const starter = st.decks[0];
-    const swap: Record<string, string> = { light_fence: "observation_post", barbed_wire: "observation_post", heavy_stockade: "ammo_depot" };
+    const swap: Record<string, string> = { light_fence: "observation_post", barbed_wire: "observation_post", heavy_stockade: "looting_depot" };
     const instanceIds = starter.instanceIds.map((id, k) => {
       const inst = st.instances.find((c) => c.instanceId === id)!;
       const to = swap[inst.cardId];
@@ -612,9 +613,11 @@ test("garrison buffs: placing one shows its radius around the building scaled by
   const hand = () => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.map((c) => c.card) : []));
   await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
   expect(await hook(page, (h) => h.profile.match!.deckId)).toBe("deck-buffs");
-  // The first seed whose opening hand holds an Observation post.
-  for (let seed = 2; !(await hand()).includes("observation_post"); seed++) {
-    expect(seed, "no Observation post in 30 opening hands").toBeLessThan(30);
+  // The first seed whose opening hand holds an Observation post and a
+  // Looting depot.
+  const both = (h: string[]) => h.includes("observation_post") && h.includes("looting_depot");
+  for (let seed = 2; !both(await hand()); seed++) {
+    expect(seed, "no Observation post and Looting depot in 30 opening hands").toBeLessThan(30);
     await openMenu(page);
     await page.locator("#seed").fill(String(seed));
     await page.locator("#seed").press("Enter");
@@ -651,6 +654,13 @@ test("garrison buffs: placing one shows its radius around the building scaled by
   expect(placed.map((r) => r.building)).toEqual([b]);
   expect(placed[0].rings.length).toBe(1);
   expectAround(placed[0].rings[0], bld.polygon, 60 * bld.scale);
+  // A buff that isn't a garrison buff (Looting depot) is drawn as a buff
+  // building too, with no reach.
+  const b2 = (await hookWith(page, (h, i) => h.buildings.find((x) => x.cells > 0 && x.wave === 1 && x.index !== i)?.index, b))!;
+  const loot = (await hand()).indexOf("looting_depot");
+  expect(await hookWith(page, (h, a) => h.playCard(a.loot, { buildings: [a.b2] }), { loot, b2 })).toBeNull();
+  await expect.poll(() => hook(page, (h) => h.drawn.buffs)).toEqual([b, b2]);
+  expect((await hook(page, (h) => h.drawn.buffRanges)).map((r) => r.building)).toEqual([b]);
 });
 
 test("a safe house shows its occupancy on its building, filling as civilians take refuge", async ({ page }) => {

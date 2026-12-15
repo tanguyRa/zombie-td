@@ -3836,9 +3836,11 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   buff would replay differently, hence the bump.
 - **UI from the walls:** the targeting preview of a buff over a building is
   its offset outline (`offsetOutline`, as for garrisons, "Garrison
-  reach"), and a placed buff draws its reach the same way (`buff-ranges`
-  layer, teal; the test hook's `drawn.buffRanges`), where before it drew
-  none. The hover tooltip reads "medium building · radius 60 m around the
+  reach"), and a placed garrison buff draws its reach the same way
+  (`buff-ranges` layer, teal; the test hook's `drawn.buffRanges`), where
+  before it drew none. Every placed buff card, Engineer corps and Looting
+  depot too, is still drawn as a teal building (`drawn.buffs`); only
+  garrison buffs get a reach. The hover tooltip reads "medium building · radius 60 m around the
   building" and the card face's area "Reaches the garrisons with any part
   within 60 m around the building" (catalogue key `tip.area.buff`, in
   `en.ts` and `fr.ts`).

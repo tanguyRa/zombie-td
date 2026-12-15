@@ -51,6 +51,9 @@ export interface Drawn {
   /** Standing broadcast stations' reach as drawn ("broadcast-reach"): their
    *  building grown by the radius. */
   broadcastRanges: { building: number; ring: number[][] }[];
+  /** The buildings drawn as placed buffs (the teal "buffs" layer): every
+   *  buff card, garrison buff or not. */
+  buffs: number[];
   /** Placed garrison buffs' reach as drawn (the "buff-ranges" layer):
    *  their building grown by the radius. */
   buffRanges: { building: number; rings: number[][][] }[];

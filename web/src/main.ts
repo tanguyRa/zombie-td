@@ -1416,9 +1416,10 @@ function placementData() {
     pdCache.corridorData = cellsOf("corridor");
     pdCache.buffData = structures.flatMap((s) => {
       const e = CARDS.get(s.card)?.effect;
-      if (s.kind.type !== "buff" || e?.type !== "garrison_buff") return [];
+      if (s.kind.type !== "buff") return [];
+      // Every buff building is drawn; only a garrison buff has a reach.
       const b = buildings[s.kind.building];
-      return [{ ...b, rings: reachRings(b.polygon, e.radius_m * b.scale, 0) }];
+      return [{ ...b, rings: e?.type === "garrison_buff" ? reachRings(b.polygon, e.radius_m * b.scale, 0) : [] }];
     });
   }
   if (pdCache.f !== fences) {
@@ -1507,6 +1508,7 @@ function renderLayers(pos: F32, col: U8) {
   const { garrisonData, buffData, shelterData, broadcastData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData, corridorData } = placementData();
   // Broadcast stations still standing: their reach is drawn.
   const broadcastReach = broadcastData.filter((d) => hp.get(d.index)![0] > 0);
+  const buffRangeData = buffData.filter((b) => b.rings.length > 0);
   const half = level.cell / 2;
   const g = geoProps;
   const fog = fogPolygons();
@@ -1654,7 +1656,7 @@ function renderLayers(pos: F32, col: U8) {
     new PolygonLayer({
       ...g,
       id: "buff-ranges",
-      data: buffData,
+      data: buffRangeData,
       getPolygon: (d: { rings: number[][][] }) => d.rings,
       stroked: true,
       getFillColor: [63, 184, 176, 18],
@@ -1927,7 +1929,8 @@ function renderLayers(pos: F32, col: U8) {
     reach: reach && { at: reach.at, radius: reach.radius, deadZone: reach.deadZone, outlines: reach.outlines },
     ranges: towerData,
     broadcastRanges: broadcastReach.map((d) => ({ building: d.index, ring: d.ring })),
-    buffRanges: buffData.map((b) => ({ building: b.index, rings: b.rings })),
+    buffs: buffData.map((b) => b.index),
+    buffRanges: buffRangeData.map((b) => ({ building: b.index, rings: b.rings })),
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
@@ -1939,7 +1942,7 @@ function renderLayers(pos: F32, col: U8) {
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], broadcastRanges: [], buffRanges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], broadcastRanges: [], buffs: [], buffRanges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
