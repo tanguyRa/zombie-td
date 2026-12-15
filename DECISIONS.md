@@ -4354,3 +4354,42 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   whole-level record's map hash now takes the level's barriers and gates (it
   left them out, so a record on a level with barriers failed the verifier),
   and agents on a gate cell count as on open ground in `m1_level.rs`.
+
+## Translation
+
+The web UI in English and French: `web/src/i18n/` (`en.ts` the reference
+catalogue, `fr.ts` keyed the same way, `index.ts` the registry and helpers).
+Only the UI translates: the simulation, `cards.json`, run records and hashes
+never see a language.
+
+- **Adding a language** is one catalogue file next to `fr.ts` (typed
+  `Catalogue`, so only `en.ts`'s keys) and one entry in `LANGUAGES` under its
+  language code, with its own name for the switcher. A key a catalogue lacks
+  shows the English text; no test checks a catalogue is complete.
+- **Catalogue entries** are texts with `{name}` placeholders, or plural forms
+  (`{ one, other, … }`, Intl plural categories) chosen by the `n` placeholder
+  with `Intl.PluralRules` of the language, so French counts 0 and 1 as
+  singular; a form the entry lacks (French "many" for millions) takes
+  `other`. Numbers in placeholders, and `formatNumber`, use the language's
+  `Intl` format (French `1 234,5`, `12,3 %`) instead of a forced `en-US`.
+- **The language** is picked once, at page load: the choice saved in this
+  browser (`localStorage` `ztd.language`), else the browser's
+  `navigator.language` when its primary subtag is registered (`fr-CA` is
+  French), else English. `<html lang>` follows it. Outside a browser (unit
+  tests, the server) it is English.
+- **The switcher** (a select by the title on the map screen, each language
+  under its own name) saves the choice and reloads the page: nothing
+  re-renders live. It is on the map screen only, where no match runs (Back
+  to the map ends it), so switching never loses a match without a warning:
+  it can't be done during one.
+- **Translated so far**: the Progress screen (its tabs, tiers, cities,
+  achievements and the server account section, with the recovery-code
+  messages of `profile/remote.ts`), as the pattern for the other screens.
+  The tier names there come from `tier.*` keys; `tierName` stays the
+  English one the lore and the rest of the UI use until they are
+  translated.
+- **Tests pin English**: Playwright's `locale: "en-US"` in
+  `playwright.config.ts` (the server and production configs spread it), and
+  unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale
+  for the French cases and checks the Progress screen holds none of the
+  English catalogue's texts that French does not share.

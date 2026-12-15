@@ -27,6 +27,10 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL: `http://localhost:${PORT}`,
+    // English pinned (the page follows the browser's language, i18n/index.ts):
+    // the text assertions are English. The server and production configs
+    // spread this `use`.
+    locale: "en-US",
     viewport: { width: 1280, height: 800 },
     serviceWorkers: "block",
     trace: "retain-on-failure",

@@ -35,6 +35,7 @@ import {
 import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type IssuedPlace, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
+import { formatNumber, translate, type Key } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
 import "./profile.css";
 
@@ -59,13 +60,11 @@ const CARD = new Map<string, CardText>((cardsText as unknown as { cards: CardTex
 const cardName = (id: string | null) => (id ? (CARD.get(id)?.name ?? id) : "");
 
 export type ScreenName = "deck" | "collection" | "crates" | "history" | "progress";
-const SCREENS: { id: ScreenName; label: string }[] = [
-  { id: "deck", label: "Deck builder" },
-  { id: "collection", label: "Collection" },
-  { id: "crates", label: "Crates" },
-  { id: "history", label: "Match history" },
-  { id: "progress", label: "Progress" },
-];
+const SCREENS: ScreenName[] = ["deck", "collection", "crates", "history", "progress"];
+/** A tier's name in the page's language (tierName is the English one). */
+const tierLabel = (t: Tier) => translate(`tier.${t}` as Key);
+
+const PERCENT: Intl.NumberFormatOptions = { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 };
 
 const TIER_COLORS: Record<Tier, string> = { recruit: "#43a047", veteran: "#1e88e5", elite: "#8e24aa", nightmare: "#e53935" };
 
@@ -334,11 +333,11 @@ export class ProfileUi {
     // The screens: one modal on the map screen.
     const tabs = el("div", { class: "ps-tabs", role: "tablist" });
     for (const s of SCREENS) {
-      const b = button(s.label, { "data-screen": s.id, role: "tab" }, () => void this.openScreen(s.id));
-      this.tabs.set(s.id, b);
+      const b = button(translate(`screen.${s}`), { "data-screen": s, role: "tab" }, () => void this.openScreen(s));
+      this.tabs.set(s, b);
       tabs.append(b);
     }
-    tabs.append(button("Close", { id: "ps-close", class: "ps-close" }, () => this.closeScreen()));
+    tabs.append(button(translate("screen.close"), { id: "ps-close", class: "ps-close" }, () => this.closeScreen()));
     this.body = el("div", { id: "ps-body" });
     this.modal = el("div", { id: "profile-screen", class: "modal", hidden: "" }, el("div", { class: "card ps-card" }, tabs, this.body));
     (document.getElementById("explore") ?? document.body).appendChild(this.modal);
@@ -848,8 +847,8 @@ export class ProfileUi {
         el(
           "li",
           { class: unlocked ? "unlocked" : "locked", "data-tier": t },
-          `${tierName(t)}: ${unlocked ? "unlocked" : "locked"} · ${k.population_multiplier}× population`,
-          el("span", { class: "hint", text: ` (outbreak ${k.outbreak_scale}×, fatigue ${k.fatigue_scale}×: coming soon)` }),
+          translate(unlocked ? "progress.tierUnlocked" : "progress.tierLocked", { tier: tierLabel(t), k: k.population_multiplier }),
+          el("span", { class: "hint", text: translate("progress.tierSoon", { outbreak: k.outbreak_scale, fatigue: k.fatigue_scale }) }),
         ),
       );
     }
@@ -864,23 +863,23 @@ export class ProfileUi {
           "div",
           { class: "city-item", "data-city": pr.cityKey },
           el("strong", { text: pr.city }),
-          pr.provisional ? el("span", { class: "provisional", title: `The city's area is not known yet: ${pr.areaKm2} km² is a placeholder`, text: "provisional" }) : null,
-          el("span", { class: "hint", text: best.length ? best.map((t) => `${tierName(t)} ${(100 * pr.fractionByTier[t]).toFixed(1)}%`).join(" · ") : "nothing defended yet" }),
-          el("span", { class: "hint", text: `of ${pr.areaKm2} km²${pr.clearedTiers.length ? ` · cleared: ${pr.clearedTiers.map(tierName).join(", ")}` : ""}` }),
+          pr.provisional ? el("span", { class: "provisional", title: translate("progress.provisionalTip", { area: pr.areaKm2 }), text: translate("progress.provisional") }) : null,
+          el("span", { class: "hint", text: best.length ? best.map((t) => `${tierLabel(t)} ${formatNumber(pr.fractionByTier[t], PERCENT)}`).join(" · ") : translate("progress.nothingDefended") }),
+          el("span", { class: "hint", text: translate("progress.area", { area: pr.areaKm2 }) + (pr.clearedTiers.length ? translate("progress.cleared", { tiers: pr.clearedTiers.map(tierLabel).join(", ") }) : "") }),
         ),
       );
     }
     const achList = el("ul", { id: "pr-achievements" });
-    for (const a of achievements) achList.append(el("li", { class: "ach-item" }, `${a.city} cleared (${tierName(a.tier)})`, a.provisional ? el("span", { class: "provisional", text: "provisional" }) : null));
-    if (!achievements.length) achList.append(el("li", { class: "hint", text: "None yet: defend 75% of a city's area to clear it." }));
+    for (const a of achievements) achList.append(el("li", { class: "ach-item" }, translate("progress.achievement", { city: a.city, tier: tierLabel(a.tier) }), a.provisional ? el("span", { class: "provisional", text: translate("progress.provisional") }) : null));
+    if (!achievements.length) achList.append(el("li", { class: "hint", text: translate("progress.noAchievement") }));
     return el(
       "div",
       { id: "progress" },
-      el("h3", { text: "Difficulty tiers" }),
+      el("h3", { text: translate("progress.tiers") }),
       tierList,
-      el("h3", { text: "Cities" }),
+      el("h3", { text: translate("progress.cities") }),
       cityList,
-      el("h3", { text: "Achievements" }),
+      el("h3", { text: translate("progress.achievements") }),
       achList,
       this.profile?.recoveryCode ? this.accountView(this.profile.recoveryCode) : null,
     );
@@ -889,25 +888,25 @@ export class ProfileUi {
   // The account on the server: its recovery code to copy, and a field to
   // switch this browser to another account's code.
   private accountView(code: string): HTMLElement {
-    const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": "Recovery code" });
+    const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
     const status = el("p", { id: "pa-status", class: "hint" });
-    const copy = button("Copy", { id: "pa-copy", class: "small" }, () => {
+    const copy = button(translate("account.copy"), { id: "pa-copy", class: "small" }, () => {
       shown.select();
       // No clipboard API outside a secure context: the code stays selected.
       Promise.resolve(code).then((c) => navigator.clipboard.writeText(c)).then(
-        () => (status.textContent = "Recovery code copied."),
-        () => (status.textContent = "Copy it by hand: it is selected."),
+        () => (status.textContent = translate("account.copied")),
+        () => (status.textContent = translate("account.copyByHand")),
       );
     });
-    const other = el("input", { id: "pa-other", type: "text", autocomplete: "off", "aria-label": "Another account's recovery code" });
-    const use = button("Use this account", { id: "pa-use", class: "small" }, () => {
+    const other = el("input", { id: "pa-other", type: "text", autocomplete: "off", "aria-label": translate("account.other") });
+    const use = button(translate("account.use"), { id: "pa-use", class: "small" }, () => {
       void this.track(
         (async () => {
           const next = other.value.trim();
-          if (next === code) return void (status.textContent = "That is already this browser's account.");
-          const problem = await recoveryCodeProblem(next).catch((e) => `The account could not be checked: ${errMessage(e)}`);
+          if (next === code) return void (status.textContent = translate("account.same"));
+          const problem = await recoveryCodeProblem(next).catch((e) => translate("account.checkFailed", { error: errMessage(e) }));
           if (problem) return void (status.textContent = problem);
-          if (!confirm("Switch this browser to the other account? The current account is lost unless you have kept its recovery code.")) return;
+          if (!confirm(translate("account.confirmSwitch"))) return;
           localStorage.setItem(TOKEN_KEY, next);
           this.draft = null;
           await this.open();
@@ -918,10 +917,10 @@ export class ProfileUi {
     return el(
       "section",
       { id: "account" },
-      el("h3", { text: "Account" }),
-      el("p", { class: "hint", text: "Your recovery code moves this account to another browser or device. Keep it private: anyone with it can play as you." }),
+      el("h3", { text: translate("account.title") }),
+      el("p", { class: "hint", text: translate("account.intro") }),
       el("div", { class: "p-row" }, shown, copy),
-      el("p", { class: "hint", text: "Use another account: paste its recovery code." }),
+      el("p", { class: "hint", text: translate("account.useHint") }),
       el("div", { class: "p-row" }, other, use),
       status,
     );

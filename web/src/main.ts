@@ -22,6 +22,7 @@ import { parseSeed } from "./seed";
 import type { Drawn } from "./testhook";
 import { placeLabel } from "./profile/sanitize";
 import { ProfileUi } from "./ui/profileui";
+import { LANGUAGES, language, setLanguage, translate, type Language } from "./i18n";
 import type { MatchPlace } from "./ui/profilematch";
 import {
   Action,
@@ -56,6 +57,16 @@ import {
   structureBuildings,
 } from "./protocol";
 import "./style.css";
+
+// The page's language (i18n/index.ts): <html lang>, and the switcher on the
+// map screen, where no match runs (Back to the map ends it), so the reload
+// that switching costs never loses a match.
+document.documentElement.lang = language;
+const langSel = document.getElementById("lang") as HTMLSelectElement;
+langSel.setAttribute("aria-label", translate("language"));
+for (const [id, l] of Object.entries(LANGUAGES)) langSel.add(new Option(l.name, id));
+langSel.value = language;
+langSel.addEventListener("change", () => setLanguage(langSel.value as Language));
 
 // Built-in levels (committed level packs, no download needed). `admin`: the
 // fixed district and city the profile stores for them (no geocoder).

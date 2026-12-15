@@ -6,6 +6,7 @@
 // multiplier, for the place it is played at), and `claimMatch` claims an issued match
 // (POST /api/matches/<id>/claim, with the record's map chunks): the server
 // replays the run and pays from its replay; the RPC route doesn't pay.
+import { translate } from "../i18n";
 import type { ProfileService } from "./service";
 import { ProfileError, type ProfileErrorCode } from "./store";
 import type { LatLon, MatchClaim, Tier } from "./types";
@@ -93,11 +94,11 @@ async function newAccount(): Promise<string> {
 /// Why a recovery code (an account's token, from another browser) can't be
 /// used, or null when it opens an account. The stored token is not touched.
 export async function recoveryCodeProblem(code: string): Promise<string | null> {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return "That is not a recovery code: it is 43 letters, digits, - and _.";
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return translate("account.badCode");
   try {
     await post("/api/rpc/info", code, []);
   } catch (e) {
-    if (e instanceof Unauthorized) return "No account has this recovery code.";
+    if (e instanceof Unauthorized) return translate("account.unknown");
     throw e;
   }
   return null;
