@@ -22,6 +22,10 @@ import { Verifier } from "../../server/verifier";
 import { REPO } from "./fixtures";
 import { CHUNKS, GOLDEN, MARAIS, maraisRun, streamedRun } from "./runs";
 
+/// Where a match is issued: the Marais level, or streamed at its centre (streamedRun's).
+const ON_MARAIS = { level: "paris-marais" };
+const STREAMED = { center: { lat: 48.858, lon: 2.358 } };
+
 const closers: (() => void)[] = [];
 afterEach(() => closers.splice(0).forEach((c) => c()));
 
@@ -44,10 +48,11 @@ async function start(opts: Partial<ApiOptions> = {}) {
       if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status, code: out.code });
       return out;
     };
-    // Issue a match with the starter deck (or `deck`), then claim it.
+    // Issue a match with the starter deck (or `deck`) on the Marais (or
+    // `where`: a built-in level's name or a streamed match's centre).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const issue = async (deck?: string[], tier = "recruit"): Promise<any> => {
-      const res = await post("/api/matches", { deck: deck ?? (await rpc("listDecks"))[0].instanceIds, tier }, token);
+    const issue = async (deck?: string[], tier = "recruit", where: object = ON_MARAIS): Promise<any> => {
+      const res = await post("/api/matches", { deck: deck ?? (await rpc("listDecks"))[0].instanceIds, tier, ...where }, token);
       return { status: res.status, ...(await res.json()) };
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -249,6 +254,51 @@ describe("issued matches", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM issued_matches").get()).toEqual({ n: 0 });
   });
 
+  it("keeps the match's centre: a streamed match's (as the browser's shell rounds it), a built-in level's own", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db });
+    const a = await account();
+    const centre = (id: string) => db.prepare("SELECT center_lat, center_lon FROM issued_matches WHERE id = ?").get(id);
+    const streamed = await a.issue(undefined, "recruit", { center: { lat: 48.85812345, lon: 2.3581 } });
+    expect(streamed.status).toBe(201);
+    expect(centre(streamed.matchId)).toEqual({ center_lat: 48.858123, center_lon: 2.3581 });
+    // A level's centre is its own, whatever centre the client sends with it.
+    expect(centre((await a.issue(undefined, "recruit", { level: "suburb", center: { lat: 1, lon: 1 } })).matchId)).toEqual({ center_lat: 48.8935, center_lon: 2.133 });
+    expect(centre((await a.issue()).matchId)).toEqual({ center_lat: 48.858, center_lon: 2.358 });
+  });
+
+  it("a streamed match without a valid centre, or an unknown level, is not issued", async () => {
+    const db = openDb(":memory:");
+    const { account } = await start({ db });
+    const a = await account();
+    const refused: object[] = [
+      {},
+      { center: null },
+      { center: { lat: 48.858 } },
+      { center: { lat: "48.858", lon: 2.358 } },
+      { center: { lat: Infinity, lon: 2.358 } }, // JSON sends it as null
+      { center: { lat: 91, lon: 2.358 } },
+      { center: { lat: 48.858, lon: -181 } },
+      { level: "nowhere" },
+      { level: "toString" },
+    ];
+    for (const where of refused) expect((await a.issue(undefined, "recruit", where)).status, JSON.stringify(where)).toBe(400);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM issued_matches").get()).toEqual({ n: 0 });
+  });
+
+  it("a run played elsewhere than its issued centre is refused and pays nothing", async () => {
+    const { account } = await start();
+    const a = await account();
+    // Streamed at the Marais's centre, issued a little further east.
+    const m1 = await a.issue(undefined, "recruit", { center: { lat: 48.858, lon: 2.36 } });
+    expect(await a.claim(m1.matchId, streamedRun(m1), summary(), CHUNKS)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "wrong_centre" } });
+    // Played on the Marais, issued on the suburb.
+    const m2 = await a.issue(undefined, "recruit", { level: "suburb" });
+    expect(await a.claim(m2.matchId, maraisRun(m2))).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "wrong_centre" } });
+    expect(await a.rpc("listTickets")).toEqual([]);
+    expect(await a.rpc("listMatches")).toEqual([]);
+  });
+
   it("needs the account's token", async () => {
     const { post, account } = await start();
     const a = await account();
@@ -293,24 +343,24 @@ describe("verified claims", () => {
     const { account } = await start({ db });
     const a = await account();
     const chunks = () => db.prepare("SELECT hash FROM map_chunks ORDER BY hash").all();
-    const m1 = await a.issue();
+    const m1 = await a.issue(undefined, "recruit", STREAMED);
     const r1 = streamedRun(m1);
     expect(r1.map.source).toBe("chunks");
     expect(await a.claim(m1.matchId, r1, summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
     const stored = chunks();
     expect(stored).toHaveLength(CHUNKS.length);
-    const m2 = await a.issue();
+    const m2 = await a.issue(undefined, "recruit", STREAMED);
     expect(await a.claim(m2.matchId, streamedRun(m2), summary(), CHUNKS)).toMatchObject({ status: 200, paid: true });
     expect(chunks()).toEqual(stored);
     const runChunks = db.prepare("SELECT chunks FROM runs ORDER BY verified_at, rowid").all() as { chunks: string }[];
     expect(new Set(runChunks.map((r) => r.chunks)).size).toBe(1);
 
     // One building fewer in a chunk: not the map the record was played on.
-    const m3 = await a.issue();
+    const m3 = await a.issue(undefined, "recruit", STREAMED);
     const forged = structuredClone(CHUNKS) as { buildings: unknown[] }[];
     forged.find((c) => c.buildings.length)!.buildings.pop();
     expect(await a.claim(m3.matchId, streamedRun(m3), summary(), forged)).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "map_hash" } });
-    const m4 = await a.issue();
+    const m4 = await a.issue(undefined, "recruit", STREAMED);
     expect(await a.claim(m4.matchId, streamedRun(m4), summary(), [])).toMatchObject({ status: 400, code: "run_refused", verdict: { error: "missing_block" } });
     expect(await a.rpc("listTickets")).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE verdict != 'ok'").get()).toEqual({ n: 2 });
@@ -495,6 +545,18 @@ describe("migrations", () => {
     expect(again.prepare("SELECT id FROM accounts").all()).toEqual([{ id: "a" }]);
     expect(again.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     again.close();
+  });
+
+  it("give an existing database's issued matches a centre, null for the ones issued before", () => {
+    const db = new DatabaseSync(":memory:");
+    const before = MIGRATIONS.findIndex((m) => m.includes("center_lat"));
+    expect(before).toBeGreaterThan(0);
+    for (const m of MIGRATIONS.slice(0, before)) db.exec(m);
+    db.exec(`PRAGMA user_version = ${before}`);
+    db.exec("INSERT INTO accounts (id, token_hash, created_at) VALUES ('a', x'00', 1)");
+    db.exec("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, issued_at) VALUES ('m', 'a', '1', '[]', 1, 'recruit', 1)");
+    expect(migrate(db)).toBe(MIGRATIONS.length - before);
+    expect(db.prepare("SELECT id, center_lat, center_lon FROM issued_matches").all()).toEqual([{ id: "m", center_lat: null, center_lon: null }]);
   });
 
   it("refuses a database newer than the server", () => {

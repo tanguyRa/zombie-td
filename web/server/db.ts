@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { IssuedMatch } from "../src/profile/remote";
 import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/store";
-import type { CoverageCell, MatchRecord, ProfileState, Tier } from "../src/profile/types";
+import type { CoverageCell, LatLon, MatchRecord, ProfileState, Tier } from "../src/profile/types";
 import type { ReplaySummary, Verdict } from "./verifier";
 
 /// Schema migrations: entry i takes the database from version i to i + 1
@@ -58,6 +58,10 @@ export const MIGRATIONS: string[] = [
      hash        TEXT PRIMARY KEY,
      chunk       TEXT NOT NULL
    );`,
+  // Where each match is played: a streamed match's centre, a built-in
+  // level's own. Null for the matches issued before (their claims are refused).
+  `ALTER TABLE issued_matches ADD COLUMN center_lat REAL;
+   ALTER TABLE issued_matches ADD COLUMN center_lon REAL;`,
 ];
 
 /// Apply the migrations the database hasn't had yet, each in its own
@@ -111,27 +115,29 @@ export function accountOf(db: DatabaseSync, token: string): string | null {
   return row?.id ?? null;
 }
 
-/// Store a match issued to `account` on `tier`, under a new id.
-export function issueMatch(db: DatabaseSync, account: string, m: Omit<IssuedMatch, "matchId">, tier: Tier, now: number): IssuedMatch {
+/// Store a match issued to `account` on `tier` at `center`, under a new id.
+export function issueMatch(db: DatabaseSync, account: string, m: Omit<IssuedMatch, "matchId">, tier: Tier, center: LatLon, now: number): IssuedMatch {
   const matchId = randomUUID();
-  db.prepare("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+  db.prepare("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, center_lat, center_lon, issued_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
     matchId,
     account,
     m.seed,
     JSON.stringify(m.deck),
     m.populationMultiplier,
     tier,
+    center.lat,
+    center.lon,
     now,
   );
   return { matchId, ...m };
 }
 
 /// Match `id` as it was issued to `account`, or null.
-export function issuedTo(db: DatabaseSync, id: string, account: string): (Omit<IssuedMatch, "matchId"> & { tier: Tier }) | null {
-  const r = db.prepare("SELECT seed, deck, multiplier, tier FROM issued_matches WHERE id = ? AND account_id = ?").get(id, account) as
-    | { seed: string; deck: string; multiplier: number; tier: Tier }
+export function issuedTo(db: DatabaseSync, id: string, account: string): (Omit<IssuedMatch, "matchId"> & { tier: Tier; center: LatLon }) | null {
+  const r = db.prepare("SELECT seed, deck, multiplier, tier, center_lat, center_lon FROM issued_matches WHERE id = ? AND account_id = ?").get(id, account) as
+    | { seed: string; deck: string; multiplier: number; tier: Tier; center_lat: number; center_lon: number }
     | undefined;
-  return r ? { seed: r.seed, deck: JSON.parse(r.deck) as string[], populationMultiplier: r.multiplier, tier: r.tier } : null;
+  return r ? { seed: r.seed, deck: JSON.parse(r.deck) as string[], populationMultiplier: r.multiplier, tier: r.tier, center: { lat: r.center_lat, lon: r.center_lon } } : null;
 }
 
 /// Match `id`'s stored run: its record and the verdict (the replay's

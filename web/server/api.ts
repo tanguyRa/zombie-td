@@ -7,8 +7,12 @@
 //                             header Authorization: Bearer <token>
 //                             -> the method's result as JSON, or
 //                                { error, code } for a ProfileError (400)
-//   POST /api/matches         body { deck: instance ids, tier } -> 201 IssuedMatch
-//                             (the server's seed), or 400 { code: "illegal_deck", problems }
+//   POST /api/matches         body { deck: instance ids, tier, and level: a
+//                             built-in level's name, or center: { lat, lon }
+//                             of a streamed match } -> 201 IssuedMatch (the
+//                             server's seed), or 400 { code: "illegal_deck",
+//                             problems }, or 400 for an unknown level or an
+//                             invalid centre
 //   POST /api/matches/<id>/claim  body { summary, runRecord, chunks } ->
 //                             MatchClaim & { summary }: paid from the replay
 //                             of the record (claimRun); 404 unless <id> was
@@ -31,8 +35,8 @@ import { RPC_METHODS } from "../src/profile/remote";
 import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
-import type { MatchSummary, Tier } from "../src/profile/types";
-import { buildShell, shellRingRadii } from "../src/stream";
+import type { LatLon, MatchSummary, Tier } from "../src/profile/types";
+import { buildShell, shellRingRadii, type ShellJson } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
 import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend, storeChunks, storedRun, storeRun } from "./db";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
@@ -54,8 +58,8 @@ export const LIMITS = {
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
-/// one replays on the server's own copy.
-const LEVELS: Record<string, string> = Object.fromEntries([marais, suburb].map((l) => [l.name, JSON.stringify(l)]));
+/// one replays on the server's own copy, and is issued at its centre.
+const LEVELS = new Map([marais, suburb].map((l) => [l.name, { json: JSON.stringify(l), center: { lat: l.center_lat, lon: l.center_lon } }]));
 
 export interface ApiOptions {
   db: DatabaseSync;
@@ -196,16 +200,31 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
 }
 
 /// Issue a match: the deck must be the account's and legal, the tier
-/// unlocked; the server picks the seed and stores what it handed out.
+/// unlocked, the place a built-in level or a valid centre; the server picks
+/// the seed and stores what it handed out, with the match's centre.
 async function issue(o: ApiOptions, res: http.ServerResponse, service: LocalProfileService, account: string, body: Record<string, unknown>) {
-  const { deck, tier } = body as { deck: unknown; tier: Tier };
+  const { deck, tier, level, center: c } = body as { deck: unknown; tier: Tier; level?: unknown; center?: { lat?: unknown; lon?: unknown } | null };
   if (!Array.isArray(deck) || !deck.every((id) => typeof id === "string")) return json(res, 400, { error: "deck must be a list of card instance ids" });
+  let center: LatLon;
+  if (level !== undefined) {
+    const l = LEVELS.get(level as string);
+    if (!l) return json(res, 400, { error: `no built-in level ${JSON.stringify(level)}` });
+    center = l.center;
+  } else {
+    // A streamed match: its centre as the browser's shell has it (buildShell rounds and checks it).
+    let shell: ShellJson | null = null;
+    try {
+      if (typeof c?.lat === "number" && typeof c.lon === "number") shell = buildShell(c.lat, c.lon);
+    } catch {}
+    if (!shell) return json(res, 400, { error: "a streamed match needs its centre: center { lat, lon }, a latitude and a longitude" });
+    center = { lat: shell.center_lat, lon: shell.center_lon };
+  }
   if (!(await service.tiers()).unlocked.includes(tier)) throw new ProfileError("tier_locked", `${String(tier)} is locked`);
   const problems = await service.checkDeck(deck);
   if (problems.length) return json(res, 400, { error: `the deck is not legal: ${JSON.stringify(problems)}`, code: "illegal_deck", problems });
   const cardOf = new Map((await service.listCards()).map((c) => [c.instanceId, c.cardId]));
   const m = { seed: (o.matchSeed ?? randomSeed)().toString(), deck: deck.map((id) => cardOf.get(id)!), populationMultiplier: populationMultiplier(await service.difficulty(tier)) };
-  json(res, 201, issueMatch(o.db, account, m, tier, (o.now ?? Date.now)()));
+  json(res, 201, issueMatch(o.db, account, m, tier, center, (o.now ?? Date.now)()));
 }
 
 /// What the claim route reads of a run record (the verifier checks the rest).
@@ -228,19 +247,17 @@ async function claimRun(o: ApiOptions, res: http.ServerResponse, open: () => Pro
     const chunks = streamed && Array.isArray(body.chunks) ? body.chunks.map((c) => JSON.stringify(c)) : [];
     const chunkHashes = storeChunks(o.db, chunks);
     let job: VerifyJob | null = null;
-    if (!streamed) {
-      const level = LEVELS[shell?.name ?? ""];
-      if (level) job = { record, level, expected };
-    } else {
-      // The shell is the server's, for the record's centre; the chunks are
-      // the client's (DECISIONS.md, "Verified claims").
-      let shellJson = "{}";
-      try {
-        shellJson = JSON.stringify(buildShell(shell?.center_lat as number, shell?.center_lon as number));
-      } catch {}
-      job = { record, shell: shellJson, chunks: `[${chunks.join(",")}]`, expected };
-    }
     let verdict: Verdict = { ok: false, error: { error: "unknown_level", message: `no built-in level ${JSON.stringify(shell?.name)}` } };
+    if (shell?.center_lat !== issued.center.lat || shell?.center_lon !== issued.center.lon) {
+      verdict = { ok: false, error: { error: "wrong_centre", message: "the run was not played where the match was issued" } };
+    } else if (!streamed) {
+      const level = LEVELS.get(shell.name ?? "");
+      if (level) job = { record, level: level.json, expected };
+    } else {
+      // The shell is the server's, for the issued centre; the chunks are
+      // the client's (DECISIONS.md, "Verified claims").
+      job = { record, shell: JSON.stringify(buildShell(issued.center.lat, issued.center.lon)), chunks: `[${chunks.join(",")}]`, expected };
+    }
     if (job) {
       const pending = o.verifier!.verify(job);
       if (!pending) return json(res, 503, { error: "The server is busy verifying other runs: try again in a few minutes.", code: "busy" });

@@ -32,7 +32,7 @@ import {
   type ProfileService,
   type Tier,
 } from "../profile";
-import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type RemoteProfile } from "../profile/remote";
+import { recoveryCodeProblem, remoteProfile, TOKEN_KEY, type IssuedPlace, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot } from "./profilematch";
@@ -409,9 +409,9 @@ export class ProfileUi {
 
   // ------------------------------------------------------------- match setup
 
-  /** The setup of the next match: the active deck (refused if illegal), the
-   *  tier (only unlocked ones) and its population multiplier. */
-  async matchSetup(): Promise<MatchSetupResult> {
+  /** The setup of the next match at `place`: the active deck (refused if
+   *  illegal), the tier (only unlocked ones) and its population multiplier. */
+  async matchSetup(place: IssuedPlace): Promise<MatchSetupResult> {
     await this.ready;
     const p = this.profile;
     if (!p) return { ok: false, message: `No profile: ${this.error ?? "it could not be opened"}. Go back to the map to use a temporary profile.` };
@@ -435,7 +435,7 @@ export class ProfileUi {
     if (!("issueMatch" in p)) return { ok: true, setup: { deck, population_multiplier: k }, tier, deckId, hometown };
     // On the server: the match is played with what the server issued.
     try {
-      const m = await p.issueMatch((await p.getDeck(deckId))!.instanceIds, tier);
+      const m = await p.issueMatch((await p.getDeck(deckId))!.instanceIds, tier, place);
       return { ok: true, setup: { deck: m.deck, population_multiplier: m.populationMultiplier }, tier, deckId, hometown, issued: { matchId: m.matchId, seed: m.seed } };
     } catch (e) {
       return { ok: false, message: `The server did not start the match: ${errMessage(e)}` };

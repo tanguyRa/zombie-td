@@ -1132,6 +1132,19 @@ Every choice the spec left open, and every simplification, in one place.
   multiplier, and the browser plays exactly those: the seed input shows
   the issued seed, and what was typed in it is ignored. The tier is
   stored too: the claim pays on the issued tier, not the client's.
+- **Matches carry their centre:** the issue request names where the
+  match is played, `level` (a built-in level's name: the server issues
+  it at that level's own centre) or `center` `{ lat, lon }` for a
+  streamed match, checked and rounded by `buildShell` as the browser's
+  shell is (missing, not numbers, out of range, or next to a pole or the
+  antimeridian: 400). `issued_matches` keeps it (`center_lat`,
+  `center_lon`, added by a migration: null for the matches issued
+  before, whose claims are refused). A claim whose record's shell centre
+  is not exactly the issued one is refused (`run_refused`, verdict
+  `wrong_centre`) without a replay, and kept as its verdict like any
+  refusal. This is what the shared map cache will check block uploads
+  against (only inside the play area of an unclaimed match issued to the
+  uploader).
 - **One claim route pays:** `claimMatch` is off the RPC list (404 there);
   `POST /api/matches/<id>/claim` pays only a match issued to this account,
   with the summary's match id replaced by the issued one. `issued_matches`
@@ -1151,11 +1164,11 @@ Every choice the spec left open, and every simplification, in one place.
   the `ExpectedRun` (and refuses a summary whose `setup_checked` is
   false): a built-in level on the server's own copy (by the shell's name,
   bundled into the server), a streamed match on the shell the server
-  builds for the record's centre (`buildShell`) and the client's chunks.
+  builds for the issued centre (`buildShell`) and the client's chunks.
   It pays from the replay: waves won, furthest wave, civilians saved per
   wave and retries come from the `ReplaySummary` through the browser's own
   `buildSummary`, the tier from the issue, the centre from the verified
-  shell, the defended radius from the shell's ring radii. Only the city,
+  shell (the issued one), the defended radius from the shell's ring radii. Only the city,
   district and city id are the client's, and the MVP card if it is a card
   of the issued deck (null otherwise: the replay keeps no per-card kills).
   The answer carries that summary, which the payout panel shows.

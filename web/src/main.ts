@@ -136,6 +136,8 @@ let currentPlace: Place | null = null;
 // The map of the place on screen: a built-in level pack, or a picked
 // place's streamed map (null until it is ready, and after "← Map").
 let currentLevelJson = "";
+/** The built-in level's name (the server issues its matches by it). */
+let currentLevelName = "";
 let session: MapSession | null = null;
 const levelCache = new Map<string, string>();
 let prepAbort: AbortController | null = null;
@@ -2219,7 +2221,7 @@ async function newMatch() {
   session?.gate.cancel();
   const s = session;
   // The active deck (refused if illegal) and the tier's population multiplier.
-  const setup = await profileUi.matchSetup();
+  const setup = await profileUi.matchSetup(s ? { center: { lat: s.shell.center_lat, lon: s.shell.center_lon } } : { level: currentLevelName });
   if (gen !== matchGen || s !== session || !inGame()) return; // left or replaced meanwhile
   if (!setup.ok) {
     prepError(setup.message);
@@ -2287,10 +2289,11 @@ async function enterGame(place: Place) {
       levelCache.set(placeKey(place), json);
     }
     if (abort.signal.aborted) return;
-    const meta = JSON.parse(json) as { radius_m: number; center_lat: number; center_lon: number; buildings: unknown[] };
+    const meta = JSON.parse(json) as { name: string; radius_m: number; center_lat: number; center_lon: number; buildings: unknown[] };
     setGeo(meta.center_lat, meta.center_lon);
     $("place").title = `${place.name} · ${meta.buildings.length} buildings · radius ${meta.radius_m} m`;
     currentLevelJson = json;
+    currentLevelName = meta.name;
     void newMatch();
   } catch (e) {
     if (abort.signal.aborted) return;

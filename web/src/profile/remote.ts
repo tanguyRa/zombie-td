@@ -3,12 +3,12 @@
 // array, under the account's bearer token. The token (the anonymous
 // account) is kept in localStorage; the first visit creates the account.
 // A match is issued by the server (`issueMatch`: its id, seed, deck and
-// multiplier), and `claimMatch` claims an issued match
+// multiplier, for the place it is played at), and `claimMatch` claims an issued match
 // (POST /api/matches/<id>/claim, with the record's map chunks): the server
 // replays the run and pays from its replay; the RPC route doesn't pay.
 import type { ProfileService } from "./service";
 import { ProfileError, type ProfileErrorCode } from "./store";
-import type { MatchClaim, Tier } from "./types";
+import type { LatLon, MatchClaim, Tier } from "./types";
 
 /// A match the server handed out: the match is played with exactly this.
 export interface IssuedMatch {
@@ -20,13 +20,17 @@ export interface IssuedMatch {
   populationMultiplier: number;
 }
 
+/// Where an issued match is played: a built-in level (by name: the server
+/// knows its centre), or a streamed match's centre.
+export type IssuedPlace = { level: string } | { center: LatLon };
+
 /// The profile on the server, plus what only the server does.
 export type RemoteProfile = ProfileService & {
   readonly persistent: boolean;
   /// The account's token, to carry the account to another browser.
   readonly recoveryCode: string;
-  /// Issue a match with this deck (instance ids) on this tier.
-  issueMatch(deck: string[], tier: Tier): Promise<IssuedMatch>;
+  /// Issue a match with this deck (instance ids) on this tier, at this place.
+  issueMatch(deck: string[], tier: Tier, place: IssuedPlace): Promise<IssuedMatch>;
 };
 
 export const TOKEN_KEY = "ztd.token";
@@ -114,7 +118,7 @@ export async function remoteProfile(): Promise<RemoteProfile> {
   const service = Object.fromEntries([...RPC_METHODS].map((m) => [m, (...args: unknown[]) => call(m, args)]));
   return {
     ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
-    issueMatch: async (deck, tier) => (await post("/api/matches", token, { deck, tier })) as IssuedMatch,
+    issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
     claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");

@@ -208,7 +208,8 @@ in the image; migrations run at start-up), behind an anonymous account: the
 first visit creates it (`POST /api/accounts`) and the browser keeps only its
 token. The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
-what the server issues (`POST /api/matches`: seed, deck, multiplier) and
+what the server issues (`POST /api/matches`: seed, deck, multiplier, for
+the match's centre or built-in level) and
 is paid only through `POST /api/matches/<id>/claim`, which carries the run
 record and its map chunks: the server replays the run against what it
 issued (the WASM verifier in a worker thread, `web/server/verifier.ts`) and
