@@ -45,4 +45,9 @@ export const fr: Catalogue = {
   "account.confirmSwitch": "Passer ce navigateur sur l'autre compte ? Le compte actuel est perdu, sauf si vous avez gardé son code de récupération.",
   "account.badCode": "Ce n'est pas un code de récupération : il fait 43 lettres, chiffres, - et _.",
   "account.unknown": "Aucun compte n'a ce code de récupération.",
+  "account.signOut": "Se déconnecter",
+  "account.signOutAll": "Se déconnecter partout",
+  "account.confirmSignOut": "Se déconnecter de ce compte ? Vous êtes invité : son code de récupération cesse de fonctionner, sa progression est donc perdue et ce navigateur démarre un nouvel invité.",
+  "account.confirmSignOutAll": "Se déconnecter de ce compte sur tous les navigateurs ? Vous êtes invité : son code de récupération cesse de fonctionner, sa progression est donc perdue et ce navigateur démarre un nouvel invité.",
+  "account.signOutFailed": "Déconnexion impossible : {error}",
 };

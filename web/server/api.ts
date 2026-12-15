@@ -1,8 +1,13 @@
-// The profile API: anonymous accounts and one RPC route onto each account's
-// `LocalProfileService`, stored in SQLite (db.ts). The browser's side is
-// src/profile/remote.ts.
+// The profile API: guest users with one session per browser, and one RPC
+// route onto each user's `LocalProfileService`, stored in SQLite (db.ts).
+// The browser's side is src/profile/remote.ts.
 //
-//   POST /api/accounts        -> { token }   (no auth)
+//   POST /api/accounts        -> { token }   (no auth): a new guest user
+//                             and its first session
+//   GET  /api/me              -> the user, its sign-in methods and its
+//                             sessions (the current one marked)
+//   POST /api/me/sign-out     ends this session
+//   POST /api/me/sign-out-everywhere  ends every session of the user
 //   POST /api/rpc/<method>    body: the method's arguments as a JSON array,
 //                             header Authorization: Bearer <token>
 //                             -> the method's result as JSON, or
@@ -20,6 +25,8 @@
 //                             verdict } when the replay refuses the run, 503
 //                             { code: "busy" } when the verifier's queue is full
 //
+// Every route but /api/accounts: header Authorization: Bearer <token>, an
+// unknown or expired session answers 401.
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
 // a rate limit (account creation per client IP, issues and claims per
@@ -38,7 +45,7 @@ import { ProfileError } from "../src/profile/store";
 import type { LatLon, MatchSummary, Tier } from "../src/profile/types";
 import { buildShell, shellRingRadii, type ShellJson } from "../src/stream";
 import { buildSummary, type MatchContext, type MatchSnapshot } from "../src/ui/profilematch";
-import { accountOf, createAccount, issueMatch, issuedTo, SqliteProfileBackend, storeChunks, storedRun, storeRun } from "./db";
+import { createGuest, endSessions, issueMatch, issuedTo, sessionOf, sessionsOf, SqliteProfileBackend, storeChunks, storedRun, storeRun } from "./db";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
 
 /// The server's limits (DECISIONS.md, "Rate and size limits").
@@ -138,7 +145,8 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   o.verifier ??= new Verifier();
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
-  if (req.method !== "POST") return false;
+  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere";
+  if (req.method !== (path === "/api/me" ? "GET" : "POST")) return false;
   const limits = { ...LIMITS, ...o.limits };
   const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
   const maxBody = claimId === undefined ? limits.bodyBytes : limits.claimBodyBytes;
@@ -148,21 +156,33 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   }
   if (path === "/api/accounts") {
     if (limited(o, res, `ip ${clientIp(req)}`, limits.accountsPerIp)) return true;
-    const { id, token } = createAccount(o.db);
+    const { id, token } = createGuest(o.db, clock.now(), req.headers["user-agent"] ?? null);
     accountOfRequest.set(req, id);
     await open(id, o.seed?.()); // the new profile: the starter deck and the crate RNG's seed
     json(res, 201, { token });
     return true;
   }
   const method = path.startsWith("/api/rpc/") ? path.slice("/api/rpc/".length) : null;
-  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined) return false;
+  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me) return false;
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-  const account = token ? accountOf(o.db, token) : null;
-  if (!account) {
-    json(res, 401, { error: "unknown or missing token" });
+  const session = token ? sessionOf(o.db, token, clock.now()) : null;
+  if (!session) {
+    json(res, 401, { error: "unknown, expired or missing token" });
     return true;
   }
+  const account = session.userId;
   accountOfRequest.set(req, account);
+  if (path === "/api/me") {
+    const sessions = sessionsOf(o.db, account).map((s) => ({ ...s, current: s.id === session.id }));
+    json(res, 200, { registered: false, displayName: null, methods: { passkeys: 0, password: false, google: false, twoFactor: false }, sessions });
+    return true;
+  }
+  if (me) {
+    if (path === "/api/me/sign-out") endSessions(o.db, "id", session.id);
+    else endSessions(o.db, "userId", account);
+    json(res, 200, { ok: true });
+    return true;
+  }
   if (method === null && limited(o, res, `${claimId === undefined ? "issue" : "claim"} ${account}`, claimId === undefined ? limits.issuesPerAccount : limits.claimsPerAccount)) return true;
   let args: unknown;
   try {

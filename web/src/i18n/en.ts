@@ -47,4 +47,9 @@ export const en = {
   "account.confirmSwitch": "Switch this browser to the other account? The current account is lost unless you have kept its recovery code.",
   "account.badCode": "That is not a recovery code: it is 43 letters, digits, - and _.",
   "account.unknown": "No account has this recovery code.",
+  "account.signOut": "Sign out",
+  "account.signOutAll": "Sign out everywhere",
+  "account.confirmSignOut": "Sign out of this account? You are a guest: its recovery code stops working, so its progress is lost and this browser starts a new guest.",
+  "account.confirmSignOutAll": "Sign out of this account on every browser? You are a guest: its recovery code stops working, so its progress is lost and this browser starts a new guest.",
+  "account.signOutFailed": "Could not sign out: {error}",
 } satisfies Record<string, Template>;

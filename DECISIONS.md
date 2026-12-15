@@ -1077,6 +1077,34 @@ Every choice the spec left open, and every simplification, in one place.
   holds no usable token. The browser keeps the token in `localStorage`
   (`ztd.token`). A stored token the server no longer knows (401) gets a new
   account instead of a profile that never opens.
+- **Accounts on Better Auth's tables:** users, sessions and sign-in
+  methods are Better Auth 1.7's SQLite tables, column for column (core,
+  anonymous, username, passkey, twoFactor), written by our own code, not
+  the library: `DATE` columns hold ISO-8601 text, booleans 0/1, ids text.
+  A guest is a `"user"` with `isAnonymous = 1`, `name` "Guest" and email
+  `<id>@guest.invalid`. The game tables keep their `account_id` column,
+  now referencing `"user"`. The migration renames `accounts` to `"user"`
+  first, so those foreign keys follow, then rebuilds it (SQLite's table
+  rebuild): a migration can run with foreign keys off
+  (`{ sql, foreignKeysOff: true }` in `MIGRATIONS`), checked with
+  `foreign_key_check` before it commits. The other auth tables start empty.
+- **Sessions:** each browser has its own `"session"` row; `POST
+  /api/accounts` creates a guest and its first session, and every route
+  finds its user through the bearer token's session. Unlike Better Auth,
+  `session.token` holds the hex SHA-256 of the bearer token, never the
+  token, so a leaked database still holds no usable token; each old
+  account's token hash became a session, so every player stayed signed in
+  and kept recovery codes work. A session lasts a year (365 days),
+  sliding: used more than a day after its last renewal (`updatedAt`), its
+  `expiresAt` moves to now + 1 year; past it, 401. `GET /api/me` answers
+  the user (a guest: not registered, no display name, no sign-in methods)
+  and its sessions (user agent, created, the current one marked; the IP is
+  not stored). "Sign out" (`POST /api/me/sign-out`) ends this session and
+  "Sign out everywhere" (`POST /api/me/sign-out-everywhere`) all of the
+  user's; the browser then forgets the token and starts a fresh guest
+  through `POST /api/accounts`, under its usual limit. A guest's recovery
+  code is its session's token, so signing out makes it stop working: both
+  buttons warn that the guest's progress is lost.
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
   array: the methods are a fixed list in `src/profile/remote.ts` (a
   `Record` over `ProfileService`'s keys, so the compiler checks it is

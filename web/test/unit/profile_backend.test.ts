@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 import { IdbProfileBackend, MemoryProfileBackend, ProfileError, type Commit, type ProfileBackend } from "../../src/profile/store";
 import type { CoverageCell, MatchRecord, ProfileState } from "../../src/profile/types";
-import { createAccount, openDb, SqliteProfileBackend } from "../../server/db";
+import { createGuest, openDb, SqliteProfileBackend } from "../../server/db";
 import { summary } from "./profile_helpers";
 
 const state = (revision: number, profileId = "p1") => ({ profileId, revision, schema: 1 }) as unknown as ProfileState;
@@ -19,7 +19,7 @@ const BACKENDS: [string, () => Promise<ProfileBackend>][] = [
     "SQLite",
     async () => {
       const db = openDb(":memory:");
-      return new SqliteProfileBackend(db, createAccount(db).id);
+      return new SqliteProfileBackend(db, createGuest(db).id);
     },
   ],
 ];

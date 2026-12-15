@@ -898,13 +898,14 @@ export class ProfileUi {
       cityList,
       el("h3", { text: translate("progress.achievements") }),
       achList,
-      this.profile?.recoveryCode ? this.accountView(this.profile.recoveryCode) : null,
+      this.profile?.recoveryCode ? this.accountView(this.profile) : null,
     );
   }
 
-  // The account on the server: its recovery code to copy, and a field to
-  // switch this browser to another account's code.
-  private accountView(code: string): HTMLElement {
+  // The account on the server: its recovery code to copy, a field to
+  // switch this browser to another account's code, and signing out.
+  private accountView(profile: RemoteProfile): HTMLElement {
+    const code = profile.recoveryCode;
     const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
     const status = el("p", { id: "pa-status", class: "hint" });
     const copy = button(translate("account.copy"), { id: "pa-copy", class: "small" }, () => {
@@ -931,6 +932,18 @@ export class ProfileUi {
         })(),
       );
     });
+    // A guest's session is its only way in: its recovery code is this
+    // session's token, so it stops working too (DECISIONS.md, "Sessions").
+    const signOut = (everywhere: boolean) =>
+      void this.track(
+        (async () => {
+          if (!confirm(translate(everywhere ? "account.confirmSignOutAll" : "account.confirmSignOut"))) return;
+          await profile.signOut(everywhere);
+          this.draft = null;
+          await this.open();
+          if (this.screen) await this.render();
+        })().catch((e) => void (status.textContent = translate("account.signOutFailed", { error: errMessage(e) }))),
+      );
     return el(
       "section",
       { id: "account" },
@@ -939,6 +952,12 @@ export class ProfileUi {
       el("div", { class: "p-row" }, shown, copy),
       el("p", { class: "hint", text: translate("account.useHint") }),
       el("div", { class: "p-row" }, other, use),
+      el(
+        "div",
+        { class: "p-row" },
+        button(translate("account.signOut"), { id: "pa-sign-out", class: "small" }, () => signOut(false)),
+        button(translate("account.signOutAll"), { id: "pa-sign-out-all", class: "small" }, () => signOut(true)),
+      ),
       status,
     );
   }

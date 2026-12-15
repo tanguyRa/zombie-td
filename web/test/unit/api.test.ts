@@ -1,5 +1,6 @@
-// The server's profile API (web/server/api.ts on db.ts): anonymous accounts
-// with a bearer token, the RPC route onto each account's profile, accounts
+// The server's profile API (web/server/api.ts on db.ts): guest users with
+// one session (bearer token) per browser, sign-out, the RPC route onto each
+// account's profile, accounts
 // kept apart, the crate RNG and the daily caps on the server's side, matches
 // issued by the server and paid once through their claim route, the rate
 // and size limits and the request log, and the database migrations.
@@ -11,12 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { MIGRATIONS, migrate, openDb } from "../../server/db";
+import { createHash } from "node:crypto";
+import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBackend } from "../../server/db";
 import { createServer } from "../../server/main";
-import { memoryProfile } from "../../src/profile/service";
+import { LocalProfileService, memoryProfile } from "../../src/profile/service";
 import type { ApiOptions } from "../../server/api";
 import { FakeClock, T0, summary } from "./profile_helpers";
-import { DEFAULT_TABLES } from "../../src/profile/data";
+import { DEFAULT_TABLES, populationMultiplier } from "../../src/profile/data";
 import { computePayout } from "../../src/profile/rewards";
 import { Verifier } from "../../server/verifier";
 import { REPO } from "./fixtures";
@@ -34,10 +36,15 @@ async function start(opts: Partial<ApiOptions> = {}) {
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   closers.push(() => server.close());
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (path: string, body: unknown, token?: string) =>
-    fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
-  const account = async () => {
-    const r = await post("/api/accounts", null);
+  const post = (path: string, body: unknown, token?: string, headers: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }, body: JSON.stringify(body) });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const me = async (token: string): Promise<any> => {
+    const r = await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${token}` } });
+    return { status: r.status, ...(await r.json()) };
+  };
+  const account = async (userAgent?: string) => {
+    const r = await post("/api/accounts", null, undefined, userAgent ? { "User-Agent": userAgent } : {});
     expect(r.status).toBe(201);
     const { token } = (await r.json()) as { token: string };
     // The service's methods, as the browser's remote profile calls them.
@@ -62,7 +69,7 @@ async function start(opts: Partial<ApiOptions> = {}) {
     };
     return { token, rpc, issue, claim };
   };
-  return { base, post, account };
+  return { base, post, me, account };
 }
 
 describe("accounts", () => {
@@ -78,15 +85,26 @@ describe("accounts", () => {
     expect(basic.status).toBe(401);
   });
 
-  it("keeps only the token's SHA-256", async () => {
+  it("creates a guest user and a session that keeps only the token's SHA-256, in hex", async () => {
     const db = openDb(":memory:");
-    const { account } = await start({ db });
-    const { token } = await account();
-    const rows = db.prepare("SELECT * FROM accounts").all() as Record<string, unknown>[];
-    expect(rows).toHaveLength(1);
-    expect(JSON.stringify(rows)).not.toContain(token);
-    const hash = (await import("node:crypto")).createHash("sha256").update(token).digest();
-    expect(Buffer.from(rows[0].token_hash as Uint8Array).equals(hash)).toBe(true);
+    const { account } = await start({ db, now: () => T0 });
+    const { token } = await account("Test Browser/1");
+    const users = db.prepare('SELECT * FROM "user"').all() as Record<string, unknown>[];
+    expect(users).toEqual([
+      expect.objectContaining({ name: "Guest", email: `${users[0].id}@guest.invalid`, emailVerified: 0, isAnonymous: 1, username: null, createdAt: new Date(T0).toISOString() }),
+    ]);
+    const sessions = db.prepare('SELECT * FROM "session"').all() as Record<string, unknown>[];
+    expect(sessions).toEqual([
+      expect.objectContaining({
+        token: createHash("sha256").update(token).digest("hex"),
+        userId: users[0].id,
+        userAgent: "Test Browser/1",
+        ipAddress: null,
+        createdAt: new Date(T0).toISOString(),
+        expiresAt: new Date(T0 + SESSION_MS).toISOString(),
+      }),
+    ]);
+    expect(JSON.stringify([users, sessions])).not.toContain(token);
   });
 
   it("a new account has the starter deck", async () => {
@@ -131,6 +149,86 @@ describe("accounts", () => {
     const exp = await a.rpc("exportProfile");
     for (const m of ["importProfile", "constructor", "mutate", "close", "nope"]) expect((await post(`/api/rpc/${m}`, [exp], a.token)).status).toBe(404);
     expect((await fetch(`${(await start()).base}/api/rpc/info`)).status).toBe(404);
+  });
+});
+
+describe("sessions", () => {
+  const DAY = 86_400_000;
+  const expiresAt = (db: DatabaseSync) => (db.prepare('SELECT expiresAt FROM "session"').get() as { expiresAt: string }).expiresAt;
+
+  it("an expired session answers 401; one used over a day after its last renewal gets another year", async () => {
+    const db = openDb(":memory:");
+    let now = T0;
+    const { post, account } = await start({ db, now: () => now });
+    const a = await account();
+    expect(expiresAt(db)).toBe(new Date(T0 + SESSION_MS).toISOString());
+    now = T0 + DAY; // not over a day yet: unchanged
+    expect((await post("/api/rpc/info", [], a.token)).status).toBe(200);
+    expect(expiresAt(db)).toBe(new Date(T0 + SESSION_MS).toISOString());
+    now = T0 + DAY + 1;
+    expect((await post("/api/rpc/info", [], a.token)).status).toBe(200);
+    expect(expiresAt(db)).toBe(new Date(now + SESSION_MS).toISOString());
+    now += SESSION_MS;
+    expect((await post("/api/rpc/info", [], a.token)).status).toBe(401);
+    expect((await post("/api/matches", { deck: [], tier: "recruit" }, a.token)).status).toBe(401);
+  });
+
+  it("GET /api/me answers a guest with its sessions, the current one marked", async () => {
+    const db = openDb(":memory:");
+    const { me, account } = await start({ db, now: () => T0 });
+    const a = await account("Browser A");
+    // A second browser's session of the same user.
+    const other = "second-browser-token";
+    const userId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+    db.prepare(`INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userAgent, userId) VALUES ('s2', ?, ?, ?, ?, 'Browser B', ?)`).run(
+      new Date(T0 + SESSION_MS).toISOString(),
+      createHash("sha256").update(other).digest("hex"),
+      new Date(T0 + 1).toISOString(),
+      new Date(T0 + 1).toISOString(),
+      userId,
+    );
+    const answer = await me(a.token);
+    expect(answer).toEqual({
+      status: 200,
+      registered: false,
+      displayName: null,
+      methods: { passkeys: 0, password: false, google: false, twoFactor: false },
+      sessions: [
+        { id: expect.any(String), userAgent: "Browser A", createdAt: new Date(T0).toISOString(), current: true },
+        { id: "s2", userAgent: "Browser B", createdAt: new Date(T0 + 1).toISOString(), current: false },
+      ],
+    });
+    expect((await me(other)).sessions.map((s: { current: boolean }) => s.current)).toEqual([false, true]);
+    expect((await me("nope")).status).toBe(401);
+  });
+
+  it("sign out ends only this session; sign out everywhere ends all of the user's", async () => {
+    const db = openDb(":memory:");
+    const { post, me, account } = await start({ db });
+    const a = await account();
+    const b = await account();
+    const userId = (db.prepare('SELECT userId FROM "session" WHERE token = ?').get(createHash("sha256").update(a.token).digest("hex")) as { userId: string }).userId;
+    const second = (token: string) =>
+      db.prepare(`INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userId) VALUES (?, ?, ?, ?, ?, ?)`).run(
+        token,
+        new Date(Date.now() + SESSION_MS).toISOString(),
+        createHash("sha256").update(token).digest("hex"),
+        new Date().toISOString(),
+        new Date().toISOString(),
+        userId,
+      );
+    second("a-second");
+    second("a-third");
+    expect((await post("/api/me/sign-out", null, a.token)).status).toBe(200);
+    expect((await post("/api/rpc/info", [], a.token)).status).toBe(401);
+    expect((await me("a-second")).sessions).toHaveLength(2);
+    expect((await post("/api/me/sign-out-everywhere", null, "a-second")).status).toBe(200);
+    expect((await post("/api/rpc/info", [], "a-second")).status).toBe(401);
+    expect((await post("/api/rpc/info", [], "a-third")).status).toBe(401);
+    // The user and its profile stay; another user's session too.
+    expect(db.prepare('SELECT count(*) AS n FROM "user" WHERE id = ?').get(userId)).toEqual({ n: 1 });
+    expect((await post("/api/rpc/info", [], b.token)).status).toBe(200);
+    expect((await post("/api/me/sign-out", null)).status).toBe(401);
   });
 });
 
@@ -532,16 +630,18 @@ describe("operations", () => {
   it("writes one JSON line per request: time, route, status, duration, account id; never a token or a run record", async () => {
     const lines: string[] = [];
     const db = openDb(":memory:");
-    const { base, account } = await start({ db, log: (l) => lines.push(l), matchSeed: () => 12n });
+    const { base, post, account } = await start({ db, log: (l) => lines.push(l), matchSeed: () => 12n });
     const a = await account();
     const m = await a.issue();
     const run = maraisRun(m, true);
     await a.claim(m.matchId, run);
     await fetch(`${base}/api/health`);
     await fetch(`${base}/api/rpc/info`, { method: "POST", headers: { Authorization: "Bearer wrong" }, body: "[]" });
+    await fetch(`${base}/api/me`, { headers: { Authorization: `Bearer ${a.token}` } });
+    await post("/api/me/sign-out", null, a.token);
     await new Promise((ok) => setTimeout(ok, 50));
     const entries = lines.map((l) => JSON.parse(l));
-    const id = (db.prepare("SELECT id FROM accounts").get() as { id: string }).id;
+    const id = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
     expect(entries.map((e) => [e.route, e.status, e.account])).toEqual([
       ["POST /api/accounts", 201, id],
       ["POST /api/rpc/listDecks", 200, id],
@@ -549,6 +649,8 @@ describe("operations", () => {
       [`POST /api/matches/${m.matchId}/claim`, 200, id],
       ["GET /api/health", 200, undefined],
       ["POST /api/rpc/info", 401, undefined],
+      ["GET /api/me", 200, id],
+      ["POST /api/me/sign-out", 200, id],
     ]);
     for (const e of entries) {
       expect(Object.keys(e).sort()).toEqual(["time", "route", "status", "durationMs", ...(e.account ? ["account"] : [])].sort());
@@ -568,26 +670,120 @@ describe("migrations", () => {
     const fresh = new DatabaseSync(path);
     expect(migrate(fresh)).toBe(MIGRATIONS.length);
     expect(fresh.prepare("PRAGMA user_version").get()).toEqual({ user_version: MIGRATIONS.length });
-    fresh.prepare("INSERT INTO accounts (id, token_hash, created_at) VALUES ('a', x'00', 1)").run();
+    fresh.prepare(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES ('a', 'Guest', 'a@guest.invalid', 0, '', '')`).run();
     expect(migrate(fresh)).toBe(0);
     fresh.close();
     const again = openDb(path);
     expect(migrate(again)).toBe(0);
-    expect(again.prepare("SELECT id FROM accounts").all()).toEqual([{ id: "a" }]);
+    expect(again.prepare('SELECT id FROM "user"').all()).toEqual([{ id: "a" }]);
     expect(again.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     again.close();
   });
 
   it("give an existing database's issued matches a centre, null for the ones issued before", () => {
     const db = new DatabaseSync(":memory:");
-    const before = MIGRATIONS.findIndex((m) => m.includes("center_lat"));
+    const before = MIGRATIONS.findIndex((m) => typeof m === "string" && m.includes("center_lat"));
     expect(before).toBeGreaterThan(0);
-    for (const m of MIGRATIONS.slice(0, before)) db.exec(m);
+    for (const m of MIGRATIONS.slice(0, before)) db.exec(m as string);
     db.exec(`PRAGMA user_version = ${before}`);
     db.exec("INSERT INTO accounts (id, token_hash, created_at) VALUES ('a', x'00', 1)");
     db.exec("INSERT INTO issued_matches (id, account_id, seed, deck, multiplier, tier, issued_at) VALUES ('m', 'a', '1', '[]', 1, 'recruit', 1)");
     expect(migrate(db)).toBe(MIGRATIONS.length - before);
     expect(db.prepare("SELECT id, center_lat, center_lon FROM issued_matches").all()).toEqual([{ id: "m", center_lat: null, center_lon: null }]);
+  });
+
+  it("a new database has exactly Better Auth's tables and indexes beside the game's, which reference \"user\"", () => {
+    const db = openDb(":memory:");
+    const names = (type: string) => (db.prepare("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' ORDER BY name").all(type) as { name: string }[]).map((r) => r.name);
+    expect(names("table")).toEqual(["account", "coverage", "issued_matches", "map_chunks", "matches", "passkey", "profile_state", "runs", "session", "twoFactor", "user", "verification"]);
+    expect(names("index")).toEqual([
+      "account_userId_idx",
+      "passkey_credentialID_idx",
+      "passkey_userId_idx",
+      "session_userId_idx",
+      "twoFactor_secret_idx",
+      "twoFactor_userId_idx",
+      "verification_identifier_idx",
+    ]);
+    const columns = (t: string) =>
+      (db.prepare(`PRAGMA table_info("${t}")`).all() as { name: string; type: string; notnull: number; pk: number }[]).map((c) => `${c.name} ${c.type}${c.notnull ? " NOT NULL" : ""}${c.pk ? " PK" : ""}`);
+    expect(columns("user")).toEqual([
+      "id TEXT NOT NULL PK",
+      "name TEXT NOT NULL",
+      "email TEXT NOT NULL",
+      "emailVerified INTEGER NOT NULL",
+      "image TEXT",
+      "createdAt DATE NOT NULL",
+      "updatedAt DATE NOT NULL",
+      "isAnonymous INTEGER",
+      "username TEXT",
+      "displayUsername TEXT",
+      "twoFactorEnabled INTEGER",
+    ]);
+    expect(columns("session")).toEqual([
+      "id TEXT NOT NULL PK",
+      "expiresAt DATE NOT NULL",
+      "token TEXT NOT NULL",
+      "createdAt DATE NOT NULL",
+      "updatedAt DATE NOT NULL",
+      "ipAddress TEXT",
+      "userAgent TEXT",
+      "userId TEXT NOT NULL",
+    ]);
+    expect(columns("account")).toHaveLength(13);
+    expect(columns("verification")).toHaveLength(6);
+    expect(columns("passkey")).toHaveLength(11);
+    expect(columns("twoFactor")).toHaveLength(7);
+    // UNIQUE columns: user.email, user.username, session.token.
+    const unique = (t: string) =>
+      (db.prepare(`PRAGMA index_list("${t}")`).all() as { name: string; unique: number; origin: string }[])
+        .filter((i) => i.origin === "u")
+        .flatMap((i) => (db.prepare(`PRAGMA index_info("${i.name}")`).all() as { name: string }[]).map((c) => c.name))
+        .sort();
+    expect(unique("user")).toEqual(["email", "username"]);
+    expect(unique("session")).toEqual(["token"]);
+    const refs = (t: string) => (db.prepare(`PRAGMA foreign_key_list("${t}")`).all() as { table: string; from: string; on_delete: string }[]).map((f) => `${f.from} -> ${f.table}`);
+    for (const t of ["profile_state", "matches", "coverage", "issued_matches"]) expect(refs(t)).toEqual(["account_id -> user"]);
+    for (const t of ["session", "account", "passkey", "twoFactor"]) expect(refs(t)).toEqual(["userId -> user"]);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
+  });
+
+  it("a database with accounts migrates: the old token opens the same profile and its issued match, as a guest's session", async () => {
+    // The schema before Better Auth's tables (version 4), with one account.
+    const db = new DatabaseSync(":memory:");
+    for (const m of MIGRATIONS.slice(0, 4)) db.exec(m as string);
+    db.exec("PRAGMA user_version = 4");
+    const token = "old-recovery-code";
+    const created = T0 - 86_400_000 + 123;
+    db.prepare("INSERT INTO accounts (id, token_hash, created_at) VALUES ('acc', ?, ?)").run(createHash("sha256").update(token).digest(), created);
+    const clock = new FakeClock(T0);
+    const old = await LocalProfileService.open({ backend: new SqliteProfileBackend(db, "acc"), clock, seed: 7n });
+    const profileId = (await old.info()).profileId;
+    const [starter] = await old.listDecks();
+    const issued = issueMatch(
+      db,
+      "acc",
+      { seed: "12", deck: await old.deckCardIds(starter.id), populationMultiplier: populationMultiplier(await old.difficulty("recruit")) },
+      "recruit",
+      STREAMED.center,
+      T0,
+    );
+
+    expect(migrate(db)).toBe(MIGRATIONS.length - 4);
+    expect(db.prepare('SELECT id, name, email, emailVerified, isAnonymous, createdAt, updatedAt FROM "user"').all()).toEqual([
+      { id: "acc", name: "Guest", email: "acc@guest.invalid", emailVerified: 0, isAnonymous: 1, createdAt: new Date(created).toISOString(), updatedAt: new Date(created).toISOString() },
+    ]);
+    const [session] = db.prepare('SELECT * FROM "session"').all() as { token: string; userId: string; expiresAt: string; createdAt: string }[];
+    expect(session).toMatchObject({ token: createHash("sha256").update(token).digest("hex"), userId: "acc", createdAt: new Date(created).toISOString() });
+    expect(Date.parse(session.expiresAt) - Date.now()).toBeGreaterThan(SESSION_MS - 60_000);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+
+    const { post } = await start({ db, now: () => T0 });
+    const info = await post("/api/rpc/info", [], token);
+    expect(info.status).toBe(200);
+    expect(((await info.json()) as { profileId: string }).profileId).toBe(profileId);
+    const claim = await post(`/api/matches/${issued.matchId}/claim`, { summary: summary(), runRecord: maraisRun(issued, true) }, token);
+    expect(await claim.json()).toMatchObject({ paid: true });
   });
 
   it("refuses a database newer than the server", () => {

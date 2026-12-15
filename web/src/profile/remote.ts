@@ -1,7 +1,8 @@
 // The profile kept on the server (web/server/): the same `ProfileService`,
 // each method a POST to /api/rpc/<method> with its arguments as a JSON
-// array, under the account's bearer token. The token (the anonymous
-// account) is kept in localStorage; the first visit creates the account.
+// array, under the bearer token of this browser's session. The token is
+// kept in localStorage; the first visit creates a guest user and its
+// session, and signing out ends the session.
 // A match is issued by the server (`issueMatch`: its id, seed, deck and
 // multiplier, for the place it is played at), and `claimMatch` claims an issued match
 // (POST /api/matches/<id>/claim, with the record's map chunks): the server
@@ -32,6 +33,9 @@ export type RemoteProfile = ProfileService & {
   readonly recoveryCode: string;
   /// Issue a match with this deck (instance ids) on this tier, at this place.
   issueMatch(deck: string[], tier: Tier, place: IssuedPlace): Promise<IssuedMatch>;
+  /// End this browser's session (or every session of the user) and forget
+  /// its token: the next `remoteProfile` starts a fresh guest.
+  signOut(everywhere: boolean): Promise<void>;
 };
 
 export const TOKEN_KEY = "ztd.token";
@@ -122,6 +126,10 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     ...(service as unknown as Omit<ProfileService, "importProfile" | "claimMatch">),
     issueMatch: async (deck, tier, place) => (await post("/api/matches", token, { deck, tier, ...place })) as IssuedMatch,
     claimMatch: async (summary, runRecord, chunks) => (await post(`/api/matches/${summary.matchId}/claim`, token, { summary, runRecord, chunks: chunks ?? [] })) as MatchClaim,
+    signOut: async (everywhere) => {
+      await post(everywhere ? "/api/me/sign-out-everywhere" : "/api/me/sign-out", token);
+      localStorage.removeItem(TOKEN_KEY);
+    },
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

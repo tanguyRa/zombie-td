@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { backupDaily, KEEP_DAYS } from "../../server/backup";
-import { createAccount, openDb } from "../../server/db";
+import { createGuest, openDb } from "../../server/db";
 import { createServer } from "../../server/main";
 
 const NOW = Date.UTC(2026, 11, 8, 0, 30);
@@ -18,12 +18,12 @@ describe("backups", () => {
     const dir = scratch();
     const db = openDb(join(dir, "db.sqlite"));
     // Enough pages that the backup takes several steps.
-    for (let i = 0; i < 5000; i++) createAccount(db);
+    for (let i = 0; i < 5000; i++) createGuest(db);
     let done = false;
     let during = 0;
     const writer = (async () => {
       while (!done) {
-        createAccount(db);
+        createGuest(db);
         during++;
         await new Promise((ok) => setImmediate(ok));
       }
@@ -32,15 +32,15 @@ describe("backups", () => {
     done = true;
     await writer;
     expect(during).toBeGreaterThan(0);
-    const total = (db.prepare("SELECT count(*) AS n FROM accounts").get() as { n: number }).n;
+    const total = (db.prepare('SELECT count(*) AS n FROM "user"').get() as { n: number }).n;
 
     const copy = new DatabaseSync(join(dir, "zombie-td-2026-12-08.sqlite"), { readOnly: true });
     expect(copy.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-    const n = (copy.prepare("SELECT count(*) AS n FROM accounts").get() as { n: number }).n;
+    const n = (copy.prepare('SELECT count(*) AS n FROM "user"').get() as { n: number }).n;
     expect(n).toBeGreaterThanOrEqual(5000);
     expect(n).toBeLessThanOrEqual(total);
     // Exactly the accounts committed first: the same rows, in order.
-    const ids = (d: DatabaseSync) => (d.prepare("SELECT id FROM accounts ORDER BY rowid LIMIT ?").all(n) as { id: string }[]).map((r) => r.id);
+    const ids = (d: DatabaseSync) => (d.prepare('SELECT id FROM "user" ORDER BY rowid LIMIT ?').all(n) as { id: string }[]).map((r) => r.id);
     expect(ids(copy)).toEqual(ids(db));
     copy.close();
     db.close();
@@ -60,10 +60,10 @@ describe("backups", () => {
     const dir = scratch();
     const db = openDb(":memory:");
     await backupDaily(db, dir, NOW);
-    createAccount(db);
+    createGuest(db);
     await backupDaily(db, dir, NOW + 3_600_000);
     const copy = new DatabaseSync(join(dir, "zombie-td-2026-12-08.sqlite"), { readOnly: true });
-    expect(copy.prepare("SELECT count(*) AS n FROM accounts").get()).toEqual({ n: 0 });
+    expect(copy.prepare('SELECT count(*) AS n FROM "user"').get()).toEqual({ n: 0 });
     copy.close();
   });
 

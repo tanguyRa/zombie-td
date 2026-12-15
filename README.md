@@ -204,9 +204,11 @@ HTML, answers `GET /api/health` with `{"ok":true}`, an unknown `/api/...`
 path with a JSON 404, and any other unknown path with the game's page.
 
 Profiles live on the server, in SQLite (`DB_PATH`, `/data/zombie-td.sqlite`
-in the image; migrations run at start-up), behind an anonymous account: the
-first visit creates it (`POST /api/accounts`) and the browser keeps only its
-token. The page calls the profile's methods through `POST /api/rpc/<method>`
+in the image; migrations run at start-up), behind a guest user on Better
+Auth's table layout: the first visit creates it and this browser's session
+(`POST /api/accounts`), the browser keeps only the session's token, and
+`GET /api/me` lists the user's sessions; "Sign out" and "Sign out
+everywhere" end them. The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
 what the server issues (`POST /api/matches`: seed, deck, multiplier, for
 the match's centre or built-in level) and

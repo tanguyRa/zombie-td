@@ -1,6 +1,8 @@
-// The server's SQLite database (node:sqlite, one file, WAL): accounts and
-// each account's profile, stored as the profile already is (one state
-// document with its revision, match records, coverage cells), as JSON.
+// The server's SQLite database (node:sqlite, one file, WAL): users and
+// their sessions on Better Auth's tables, and each user's profile, stored
+// as the profile already is (one state document with its revision, match
+// records, coverage cells), as JSON. The game tables call the user
+// `account_id`.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { IssuedMatch } from "../src/profile/remote";
@@ -8,9 +10,17 @@ import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/s
 import type { CoverageCell, LatLon, MatchRecord, ProfileState, Tier } from "../src/profile/types";
 import type { ReplaySummary, Verdict } from "./verifier";
 
+/// An ISO-8601 text date (Better Auth's DATE) from epoch ms, in SQL.
+const isoSql = (ms: string) => `strftime('%Y-%m-%dT%H:%M:%S', ${ms} / 1000, 'unixepoch') || printf('.%03dZ', ${ms} % 1000)`;
+const NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+/// A migration: its SQL, or its SQL to run with foreign keys off (a table
+/// rebuild), checked with `foreign_key_check` before it commits.
+export type Migration = string | { sql: string; foreignKeysOff: true };
+
 /// Schema migrations: entry i takes the database from version i to i + 1
 /// (`PRAGMA user_version`). Only ever append.
-export const MIGRATIONS: string[] = [
+export const MIGRATIONS: Migration[] = [
   `CREATE TABLE accounts (
      id          TEXT PRIMARY KEY,
      token_hash  BLOB NOT NULL UNIQUE,
@@ -62,6 +72,60 @@ export const MIGRATIONS: string[] = [
   // level's own. Null for the matches issued before (their claims are refused).
   `ALTER TABLE issued_matches ADD COLUMN center_lat REAL;
    ALTER TABLE issued_matches ADD COLUMN center_lon REAL;`,
+  // Better Auth 1.7's SQLite tables (core, anonymous, username, passkey,
+  // twoFactor). Accounts become guest users: renamed first, so the game
+  // tables' foreign keys follow, then rebuilt into Better Auth's columns.
+  // Each token hash becomes a session, for a year (session.token is the
+  // hex SHA-256 of the bearer token, unlike Better Auth).
+  {
+    foreignKeysOff: true,
+    sql: `ALTER TABLE accounts RENAME TO "user";
+   CREATE TABLE "session" (
+     "id" TEXT NOT NULL PRIMARY KEY, "expiresAt" DATE NOT NULL, "token" TEXT NOT NULL UNIQUE,
+     "createdAt" DATE NOT NULL, "updatedAt" DATE NOT NULL, "ipAddress" TEXT, "userAgent" TEXT,
+     "userId" TEXT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE
+   );
+   INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId")
+     SELECT lower(hex(randomblob(16))), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+365 days'), lower(hex(token_hash)), ${isoSql("created_at")}, ${NOW_SQL}, id FROM "user";
+   CREATE TABLE "user_new" (
+     "id" TEXT NOT NULL PRIMARY KEY, "name" TEXT NOT NULL, "email" TEXT NOT NULL UNIQUE,
+     "emailVerified" INTEGER NOT NULL, "image" TEXT, "createdAt" DATE NOT NULL, "updatedAt" DATE NOT NULL,
+     "isAnonymous" INTEGER, "username" TEXT UNIQUE, "displayUsername" TEXT, "twoFactorEnabled" INTEGER
+   );
+   INSERT INTO "user_new" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "isAnonymous", "twoFactorEnabled")
+     SELECT id, 'Guest', id || '@guest.invalid', 0, ${isoSql("created_at")}, ${isoSql("created_at")}, 1, 0 FROM "user";
+   DROP TABLE "user";
+   ALTER TABLE "user_new" RENAME TO "user";
+   CREATE TABLE "account" (
+     "id" TEXT NOT NULL PRIMARY KEY, "accountId" TEXT NOT NULL, "providerId" TEXT NOT NULL,
+     "userId" TEXT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
+     "accessToken" TEXT, "refreshToken" TEXT, "idToken" TEXT, "accessTokenExpiresAt" DATE,
+     "refreshTokenExpiresAt" DATE, "scope" TEXT, "password" TEXT,
+     "createdAt" DATE NOT NULL, "updatedAt" DATE NOT NULL
+   );
+   CREATE TABLE "verification" (
+     "id" TEXT NOT NULL PRIMARY KEY, "identifier" TEXT NOT NULL, "value" TEXT NOT NULL,
+     "expiresAt" DATE NOT NULL, "createdAt" DATE NOT NULL, "updatedAt" DATE NOT NULL
+   );
+   CREATE TABLE "passkey" (
+     "id" TEXT NOT NULL PRIMARY KEY, "name" TEXT, "publicKey" TEXT NOT NULL,
+     "userId" TEXT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
+     "credentialID" TEXT NOT NULL, "counter" INTEGER NOT NULL, "deviceType" TEXT NOT NULL,
+     "backedUp" INTEGER NOT NULL, "transports" TEXT, "createdAt" DATE, "aaguid" TEXT
+   );
+   CREATE TABLE "twoFactor" (
+     "id" TEXT NOT NULL PRIMARY KEY, "secret" TEXT NOT NULL, "backupCodes" TEXT NOT NULL,
+     "userId" TEXT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
+     "verified" INTEGER, "failedVerificationCount" INTEGER, "lockedUntil" DATE
+   );
+   CREATE INDEX "session_userId_idx" ON "session" ("userId");
+   CREATE INDEX "account_userId_idx" ON "account" ("userId");
+   CREATE INDEX "verification_identifier_idx" ON "verification" ("identifier");
+   CREATE INDEX "passkey_userId_idx" ON "passkey" ("userId");
+   CREATE INDEX "passkey_credentialID_idx" ON "passkey" ("credentialID");
+   CREATE INDEX "twoFactor_secret_idx" ON "twoFactor" ("secret");
+   CREATE INDEX "twoFactor_userId_idx" ON "twoFactor" ("userId");`,
+  },
 ];
 
 /// Apply the migrations the database hasn't had yet, each in its own
@@ -70,10 +134,19 @@ export function migrate(db: DatabaseSync): number {
   const from = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
   if (from > MIGRATIONS.length) throw new Error(`database schema ${from} is newer than this server (${MIGRATIONS.length})`);
   for (let v = from; v < MIGRATIONS.length; v++) {
-    transaction(db, () => {
-      db.exec(MIGRATIONS[v]);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
-    });
+    const m = MIGRATIONS[v];
+    const fkOff = typeof m !== "string";
+    // Not inside a transaction: SQLite ignores the pragma there.
+    if (fkOff) db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      transaction(db, () => {
+        db.exec(fkOff ? m.sql : m);
+        if (fkOff && db.prepare("PRAGMA foreign_key_check").all().length) throw new Error(`migration ${v + 1} breaks a foreign key`);
+        db.exec(`PRAGMA user_version = ${v + 1}`);
+      });
+    } finally {
+      if (fkOff) db.exec("PRAGMA foreign_keys = ON");
+    }
   }
   return MIGRATIONS.length - from;
 }
@@ -99,20 +172,56 @@ function transaction<T>(db: DatabaseSync, fn: () => T): T {
   }
 }
 
-const sha256 = (token: string) => createHash("sha256").update(token).digest();
+const DAY_MS = 86_400_000;
+/// A session's lifetime, renewed on use (DECISIONS.md, "Sessions").
+export const SESSION_MS = 365 * DAY_MS;
+const iso = (ms: number) => new Date(ms).toISOString();
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 
-/// A new account: a random 256-bit token, of which only the SHA-256 is kept.
-export function createAccount(db: DatabaseSync): { id: string; token: string } {
+/// A new guest user and its first session: a random 256-bit token, of
+/// which only the SHA-256 is kept.
+export function createGuest(db: DatabaseSync, now = Date.now(), userAgent: string | null = null): { id: string; token: string } {
   const id = randomUUID();
   const token = randomBytes(32).toString("base64url");
-  db.prepare("INSERT INTO accounts (id, token_hash, created_at) VALUES (?, ?, ?)").run(id, sha256(token), Date.now());
+  transaction(db, () => {
+    db.prepare(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt, isAnonymous, twoFactorEnabled) VALUES (?, 'Guest', ?, 0, ?, ?, 1, 0)`).run(
+      id,
+      `${id}@guest.invalid`,
+      iso(now),
+      iso(now),
+    );
+    db.prepare(`INSERT INTO "session" (id, expiresAt, token, createdAt, updatedAt, userAgent, userId) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+      randomUUID(),
+      iso(now + SESSION_MS),
+      tokenHash(token),
+      iso(now),
+      iso(now),
+      userAgent,
+      id,
+    );
+  });
   return { id, token };
 }
 
-/// The account a token belongs to, or null.
-export function accountOf(db: DatabaseSync, token: string): string | null {
-  const row = db.prepare("SELECT id FROM accounts WHERE token_hash = ?").get(sha256(token)) as { id: string } | undefined;
-  return row?.id ?? null;
+/// The live session a token opens (its id and user), or null. A session
+/// last renewed over a day ago gets another year.
+export function sessionOf(db: DatabaseSync, token: string, now: number): { id: string; userId: string } | null {
+  const s = db.prepare(`SELECT id, userId, expiresAt, updatedAt FROM "session" WHERE token = ?`).get(tokenHash(token)) as
+    | { id: string; userId: string; expiresAt: string; updatedAt: string }
+    | undefined;
+  if (!s || Date.parse(s.expiresAt) <= now) return null;
+  if (now - Date.parse(s.updatedAt) > DAY_MS) db.prepare(`UPDATE "session" SET expiresAt = ?, updatedAt = ? WHERE id = ?`).run(iso(now + SESSION_MS), iso(now), s.id);
+  return { id: s.id, userId: s.userId };
+}
+
+/// A user's sessions, oldest first.
+export function sessionsOf(db: DatabaseSync, userId: string): { id: string; userAgent: string | null; createdAt: string }[] {
+  return db.prepare(`SELECT id, userAgent, createdAt FROM "session" WHERE userId = ? ORDER BY createdAt, id`).all(userId) as never;
+}
+
+/// End one session (by id), or every session of a user (by userId).
+export function endSessions(db: DatabaseSync, by: "id" | "userId", value: string) {
+  db.prepare(`DELETE FROM "session" WHERE ${by} = ?`).run(value);
 }
 
 /// Store a match issued to `account` on `tier` at `center`, under a new id.

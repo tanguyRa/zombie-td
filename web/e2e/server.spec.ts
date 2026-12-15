@@ -3,7 +3,8 @@
 // visit creates an anonymous account with the starter deck, and a deck
 // saved through the deck builder survives a page reload and a restart of
 // the server on the same database; the recovery code carries an account to
-// another browser, and so does the language chosen; a match is played
+// another browser, and so does the language chosen; signing out (here or
+// everywhere) ends the session and starts a fresh guest; a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record.
@@ -180,6 +181,52 @@ test("the language chosen in one browser opens the account in it in another", as
     expect(await p2.evaluate(() => localStorage.getItem("ztd.token"))).toBe(code);
   } finally {
     await other.close();
+    await stopServer(server);
+  }
+});
+
+test("sign out and sign out everywhere end the session after a warning, and the browser starts a fresh guest", async ({ page, baseURL }) => {
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  try {
+    await openApp(page);
+    await saveDeck(page, "Night Shift");
+    const dialogs: string[] = [];
+    let accept = false;
+    page.on("dialog", (d) => (dialogs.push(d.message()), void (accept ? d.accept() : d.dismiss())));
+    const status = (token: string) => fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.status);
+    const token = () => page.evaluate(() => localStorage.getItem("ztd.token")!);
+
+    for (const [id, everywhere] of [
+      ["#pa-sign-out", false],
+      ["#pa-sign-out-all", true],
+    ] as const) {
+      dialogs.length = 0;
+      const before = await token();
+      await hook(page, (h) => h.profile.openScreen("progress"));
+      // Cancelled: nothing changes.
+      accept = false;
+      await page.locator(id).click();
+      await hook(page, (h) => h.profile.settle());
+      expect(dialogs).toHaveLength(1);
+      expect(dialogs[0]).toContain("its progress is lost");
+      if (everywhere) expect(dialogs[0]).toContain("every browser");
+      expect(await token()).toBe(before);
+      expect(await status(before)).toBe(200);
+      // Confirmed: the old token is refused, and a new guest has only the starter deck.
+      accept = true;
+      await page.locator(id).click();
+      await hook(page, (h) => h.profile.settle());
+      await expect.poll(token).not.toBe(before);
+      expect(await status(before)).toBe(401);
+      expect(await status(await token())).toBe(200);
+      await expect(page.locator("#pa-code")).toHaveValue(await token());
+      expect(await decks(page)).toEqual(["Civil Defence Issue"]);
+      // The new guest's progress, for the next round.
+      await openApp(page);
+      await saveDeck(page, "Night Shift");
+    }
+  } finally {
     await stopServer(server);
   }
 });
