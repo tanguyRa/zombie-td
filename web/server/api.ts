@@ -20,6 +20,17 @@
 //   POST /api/auth/passkey/login/verify   (no auth) body { challengeId,
 //                             response } -> { token }: a new session of the
 //                             passkey's user, or 400 passkey_refused
+//   POST /api/auth/password/set  body { email, password, currentPassword
+//                             (once one is set), displayName (a guest
+//                             registering) } -> sets the sign-in email and
+//                             password; 400 email_taken, bad_email,
+//                             bad_password, or password_refused (the current
+//                             password is wrong)
+//   POST /api/auth/password/login  (no auth) body { email, password } ->
+//                             { token }: a new session, or 400
+//                             password_refused (wrong password or unknown email)
+//   POST /api/me/password/remove  refused (400 last_method) for the user's
+//                             last way to sign in
 //   POST /api/me/sign-out     ends this session
 //   POST /api/me/sign-out-everywhere  ends every session of the user
 //   POST /api/rpc/<method>    body: the method's arguments as a JSON array,
@@ -59,14 +70,15 @@
 //                             the play area of every unclaimed match issued to
 //                             this account (nothing is stored then)
 //
-// Every route but /api/accounts and the passkey sign-in: header
+// Every route but /api/accounts and the passkey and password sign-ins: header
 // Authorization: Bearer <token>, an unknown or expired session answers 401.
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
 // a rate limit (account creation per client IP; issues, claims, block
 // lookups and block uploads per account; failed passkey sign-ins per user
-// and per client IP) 429 { code: "rate_limited", retryAfter } with a
-// Retry-After header, in seconds. The limits are LIMITS unless ApiOptions.limits says.
+// and per client IP; failed password sign-ins per email and per client IP)
+// 429 { code: "rate_limited", retryAfter } with a Retry-After header, in
+// seconds. The limits are LIMITS unless ApiOptions.limits says.
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
@@ -98,12 +110,15 @@ import {
   passkeyByCredential,
   passkeysOf,
   passkeyUsed,
+  passwordOf,
   putChallenge,
   removePasskey,
+  removePassword,
   renamePasskey,
   sessionOf,
   sessionsOf,
   setDisplayName,
+  setPassword,
   SqliteProfileBackend,
   storeBlocks,
   storedRun,
@@ -113,6 +128,7 @@ import {
   userOf,
   type User,
 } from "./db";
+import { hashPassword, verifyPassword } from "./password";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
 
 /// The server's limits (DECISIONS.md, "Rate and size limits").
@@ -152,6 +168,10 @@ export const LIMITS = {
   passkeyFailsPerUser: 10,
   /// Failed passkey sign-ins per client IP per window.
   passkeyFailsPerIp: 50,
+  /// Failed password sign-ins per email (known or not) per window.
+  passwordFailsPerEmail: 10,
+  /// Failed password sign-ins per client IP per window.
+  passwordFailsPerIp: 50,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -209,6 +229,14 @@ function limited(o: ApiOptions, res: http.ServerResponse, key: string, max: numb
   return true;
 }
 
+/// Whether this window's failures under `key` reached `max` (then answered
+/// 429): checked before a sign-in is verified, so only failures count.
+function failedTooOften(o: ApiOptions, res: http.ServerResponse, key: string, max: number): boolean {
+  const { n, wait } = tally(o, key, 0);
+  if (n >= max) rateLimited(res, wait);
+  return n >= max;
+}
+
 /// A refusal of an auth route: answered as `status` { error, code }.
 export class ApiError extends Error {
   constructor(
@@ -233,6 +261,17 @@ function checkDisplayName(name: unknown): string {
 
 const nameTaken = () => new ApiError(400, "name_taken", "That name is taken: pick another.");
 const refused = () => new ApiError(400, "passkey_refused", "That passkey could not sign you in.");
+const passwordRefused = () => new ApiError(400, "password_refused", "Wrong email or password.");
+
+/// An email as it is stored: trimmed and lowercased.
+function checkEmail(email: unknown): string {
+  const e = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+$/.test(e) || e.length > 254) throw new ApiError(400, "bad_email", "That is not an email address.");
+  return e;
+}
+
+/// Run on an unknown email, so it takes as long as a wrong password.
+const NO_HASH = `${"0".repeat(32)}:${"0".repeat(128)}`;
 
 /// The relying party: the page's host (the Host header, which Traefik
 /// keeps) and the origin the browser signs.
@@ -279,9 +318,10 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const clock: Clock = { now: o.now ?? Date.now, utcOffsetMinutes: () => 0 };
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
   const passkeyRoute = /^\/api\/me\/passkeys\/([^/]+)\/(rename|remove)$/.exec(path);
-  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null;
-  const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify";
-  const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify";
+  const removePasswordRoute = path === "/api/me/password/remove";
+  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null || removePasswordRoute;
+  const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify" || path === "/api/auth/password/set";
+  const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify" || path === "/api/auth/password/login";
   if (req.method !== "POST" && !(req.method === "GET" && path === "/api/me")) return false;
   const limits = { ...LIMITS, ...o.limits };
   const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
@@ -311,7 +351,8 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   };
   if (login) {
     try {
-      await passkeyLogin(o, req, res, path.endsWith("/options"), await body());
+      if (path === "/api/auth/password/login") await passwordLogin(o, req, res, await body());
+      else await passkeyLogin(o, req, res, path.endsWith("/options"), await body());
     } catch (e) {
       answerError(res, e, maxBody);
     }
@@ -329,16 +370,23 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     const user = userOf(o.db, account);
     const sessions = sessionsOf(o.db, account).map((s) => ({ ...s, current: s.id === session.id }));
     const passkeys = passkeysOf(o.db, account).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, synced: p.backedUp === 1 }));
-    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, methods: { passkeys, password: false, google: false, twoFactor: false }, sessions });
+    const email = passwordOf(o.db, "id", account)?.email ?? null;
+    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, email, methods: { passkeys, password: email !== null, google: false, twoFactor: false }, sessions });
     return true;
   }
-  if (register || path === "/api/me" || passkeyRoute) {
+  if (register || path === "/api/me" || passkeyRoute || removePasswordRoute) {
     try {
       const user = userOf(o.db, account);
       const b = await body();
       const now = clock.now();
-      if (register) await passkeyRegister(o, req, res, user, path.endsWith("/options"), b);
-      else if (path === "/api/me") {
+      if (path === "/api/auth/password/set") await setPasswordRoute(o, res, user, b);
+      else if (register) await passkeyRegister(o, req, res, user, path.endsWith("/options"), b);
+      else if (removePasswordRoute) {
+        const r = removePassword(o.db, account);
+        if (r === "unknown") throw new ApiError(404, "no_password", "There is no password to remove.");
+        if (r === "last") throw new ApiError(400, "last_method", "This is your last way to sign in: add a passkey before you remove your password.");
+        json(res, 200, { ok: true });
+      } else if (path === "/api/me") {
         requireRegistered(user);
         if (!setDisplayName(o.db, account, checkDisplayName(b.displayName), now)) throw nameTaken();
         json(res, 200, { ok: true });
@@ -465,17 +513,12 @@ async function passkeyLogin(o: ApiOptions, req: http.IncomingMessage, res: http.
   }
   const limits = { ...LIMITS, ...o.limits };
   const ip = `passkey ip ${clientIp(req)}`;
-  const over = (key: string, max: number) => {
-    const { n, wait } = tally(o, key, 0);
-    if (n >= max) rateLimited(res, wait);
-    return n >= max;
-  };
-  if (over(ip, limits.passkeyFailsPerIp)) return;
+  if (failedTooOften(o, res, ip, limits.passkeyFailsPerIp)) return;
   const c = takeChallenge(o.db, String(b.challengeId), now);
   const response = b.response as { id?: unknown } | undefined;
   const pk = typeof response?.id === "string" ? passkeyByCredential(o.db, response.id) : undefined;
   const user = pk && `passkey user ${pk.userId}`;
-  if (user && over(user, limits.passkeyFailsPerUser)) return;
+  if (user && failedTooOften(o, res, user, limits.passkeyFailsPerUser)) return;
   const v =
     c && !c.userId && pk
       ? await verifyAuthenticationResponse({
@@ -495,6 +538,49 @@ async function passkeyLogin(o: ApiOptions, req: http.IncomingMessage, res: http.
   passkeyUsed(o.db, pk!.id, v.authenticationInfo.newCounter, v.authenticationInfo.credentialBackedUp);
   accountOfRequest.set(req, pk!.userId);
   json(res, 200, { token: createSession(o.db, pk!.userId, now, req.headers["user-agent"] ?? null) });
+}
+
+/// Set the user's sign-in email and password (DECISIONS.md, "Email and
+/// password"): a guest registers with its display name; changing a password
+/// asks for the current one, a failure counting against the stored email.
+async function setPasswordRoute(o: ApiOptions, res: http.ServerResponse, user: User, b: Record<string, unknown>) {
+  const email = checkEmail(b.email);
+  if (typeof b.password !== "string" || b.password.length < 10) throw new ApiError(400, "bad_password", "A password is at least 10 characters.");
+  const displayName = user.isAnonymous ? checkDisplayName(b.displayName) : null;
+  const current = passwordOf(o.db, "id", user.id);
+  if (current) {
+    const key = `password email ${current.email}`;
+    if (failedTooOften(o, res, key, { ...LIMITS, ...o.limits }.passwordFailsPerEmail)) return;
+    if (!(await verifyPassword(current.hash, String(b.currentPassword ?? "")))) {
+      tally(o, key, 1);
+      throw passwordRefused();
+    }
+  }
+  const r = setPassword(o.db, user.id, email, await hashPassword(b.password), displayName, (o.now ?? Date.now)());
+  if (r === "email_taken") throw new ApiError(400, "email_taken", "That email is taken.");
+  if (r === "name_taken") throw nameTaken();
+  json(res, 200, { ok: true });
+}
+
+/// Sign in with an email and a password: a new session of its user. A wrong
+/// password and an unknown email answer the same, after the same scrypt;
+/// failures count against the email (known or not) and the client IP.
+async function passwordLogin(o: ApiOptions, req: http.IncomingMessage, res: http.ServerResponse, b: Record<string, unknown>) {
+  const limits = { ...LIMITS, ...o.limits };
+  const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+  const keys: [string, number][] = [
+    [`password ip ${clientIp(req)}`, limits.passwordFailsPerIp],
+    [`password email ${email}`, limits.passwordFailsPerEmail],
+  ];
+  if (keys.some(([key, max]) => failedTooOften(o, res, key, max))) return;
+  const found = passwordOf(o.db, "email", email);
+  const ok = await verifyPassword(found?.hash ?? NO_HASH, String(b.password ?? ""));
+  if (!found || !ok) {
+    for (const [key] of keys) tally(o, key, 1);
+    throw passwordRefused();
+  }
+  accountOfRequest.set(req, found.userId);
+  json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null) });
 }
 
 /// Issue a match: the deck must be the account's and legal, the tier

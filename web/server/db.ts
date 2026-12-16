@@ -319,14 +319,59 @@ export function renamePasskey(db: DatabaseSync, userId: string, id: string, name
   return db.prepare(`UPDATE "passkey" SET name = ? WHERE id = ? AND userId = ?`).run(name, id, userId).changes > 0;
 }
 
+/// How many ways user `userId` has to sign in: its passkeys and its
+/// "account" rows (password or Google).
+function signInMethods(db: DatabaseSync, userId: string): number {
+  const count = (sql: string) => Number((db.prepare(sql).get(userId) as { n: number }).n);
+  return count(`SELECT count(*) AS n FROM "passkey" WHERE userId = ?`) + count(`SELECT count(*) AS n FROM "account" WHERE userId = ?`);
+}
+
 /// Remove passkey `id` of user `userId`, unless it is the user's last way
-/// to sign in (no other passkey, no "account" row: password or Google).
+/// to sign in.
 export function removePasskey(db: DatabaseSync, userId: string, id: string): "removed" | "unknown" | "last" {
   return transaction(db, () => {
-    const count = (sql: string) => Number((db.prepare(sql).get(userId) as { n: number }).n);
     if (!db.prepare(`SELECT 1 FROM "passkey" WHERE id = ? AND userId = ?`).get(id, userId)) return "unknown";
-    if (count(`SELECT count(*) AS n FROM "passkey" WHERE userId = ?`) + count(`SELECT count(*) AS n FROM "account" WHERE userId = ?`) <= 1) return "last";
+    if (signInMethods(db, userId) <= 1) return "last";
     db.prepare(`DELETE FROM "passkey" WHERE id = ?`).run(id);
+    return "removed";
+  });
+}
+
+/// A user's password (Better Auth's "credential" row of "account") and the
+/// email that signs in with it, found by the user or by the email.
+export function passwordOf(db: DatabaseSync, by: "id" | "email", value: string): { userId: string; email: string; hash: string } | undefined {
+  return db.prepare(`SELECT u.id AS userId, u.email, a.password AS hash FROM "account" a JOIN "user" u ON u.id = a.userId WHERE a.providerId = 'credential' AND u.${by} = ?`).get(value) as
+    | { userId: string; email: string; hash: string }
+    | undefined;
+}
+
+/// Set user `userId`'s email (lowercased by the caller) and password hash.
+/// With a display name (a guest registering), the user takes it and is a
+/// guest no more, in the same transaction; nothing is stored when the email
+/// or the name is another user's.
+export function setPassword(db: DatabaseSync, userId: string, email: string, hash: string, displayName: string | null, now: number): "set" | "email_taken" | "name_taken" {
+  return transaction(db, () => {
+    if (db.prepare(`SELECT 1 FROM "user" WHERE email = ? AND id <> ?`).get(email, userId)) return "email_taken";
+    if (displayName !== null) {
+      if (!setDisplayName(db, userId, displayName, now)) return "name_taken";
+      db.prepare(`UPDATE "user" SET isAnonymous = 0 WHERE id = ?`).run(userId);
+    }
+    db.prepare(`UPDATE "user" SET email = ?, emailVerified = 0, updatedAt = ? WHERE id = ?`).run(email, iso(now), userId);
+    const changed = db.prepare(`UPDATE "account" SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'`).run(hash, iso(now), userId).changes;
+    if (!changed) {
+      db.prepare(`INSERT INTO "account" (id, accountId, providerId, userId, password, createdAt, updatedAt) VALUES (?, ?, 'credential', ?, ?, ?, ?)`).run(randomUUID(), userId, userId, hash, iso(now), iso(now));
+    }
+    return "set";
+  });
+}
+
+/// Remove user `userId`'s password, unless it is the user's last way to
+/// sign in. Its email stays the user's.
+export function removePassword(db: DatabaseSync, userId: string): "removed" | "unknown" | "last" {
+  return transaction(db, () => {
+    if (!passwordOf(db, "id", userId)) return "unknown";
+    if (signInMethods(db, userId) <= 1) return "last";
+    db.prepare(`DELETE FROM "account" WHERE userId = ? AND providerId = 'credential'`).run(userId);
     return "removed";
   });
 }

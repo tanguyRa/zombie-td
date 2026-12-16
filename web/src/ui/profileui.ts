@@ -33,7 +33,7 @@ import {
   type Tier,
 } from "../profile";
 import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
-import { DISPLAY_NAME, endSession, recoveryCodeProblem, remoteProfile, signInWithPasskey, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
+import { DISPLAY_NAME, endSession, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
@@ -156,6 +156,10 @@ const ACCOUNT_ERRORS: Record<string, Key> = {
   name_taken: "account.nameTaken",
   passkey_refused: "account.passkeyRefused",
   last_method: "account.lastMethod",
+  bad_email: "account.badEmail",
+  bad_password: "account.badPassword",
+  email_taken: "account.emailTaken",
+  password_refused: "account.passwordRefused",
 };
 
 /// Why a passkey or account action failed, for the player.
@@ -929,10 +933,12 @@ export class ProfileUi {
     );
   }
 
-  // The account on the server (DECISIONS.md, "Passkeys"). A guest: create
-  // an account with a passkey, sign in with one, its recovery code to copy
+  // The account on the server (DECISIONS.md, "Passkeys", "Email and
+  // password"). A guest: create an account with a passkey or an email and
+  // a password, sign in with either, its recovery code to copy
   // and a field to switch to another guest's code. A registered user: its
-  // display name, passkeys and sessions. Both: sign out (here or everywhere).
+  // display name, passkeys, password and sessions. Both: sign out (here or
+  // everywhere).
   private async accountView(profile: RemoteProfile): Promise<HTMLElement> {
     const me = await profile.me();
     const status = el("p", { id: "pa-status", class: "hint" });
@@ -969,10 +975,18 @@ export class ProfileUi {
         await this.render();
       }),
     );
+    const email = el("input", { id: "pa-email", type: "email", autocomplete: "username", placeholder: translate("account.email"), "aria-label": translate("account.email") });
+    const password = el("input", { id: "pa-password", type: "password", autocomplete: "new-password", placeholder: translate("account.password"), "aria-label": translate("account.password") });
+    const createWithPassword = button(translate("account.createWithPassword"), { id: "pa-create-password", class: "small" }, () =>
+      act(async () => {
+        if (!DISPLAY_NAME.test(name.value)) return void (status.textContent = translate("account.badName"));
+        await profile.setPassword({ displayName: name.value, email: email.value, password: password.value });
+        await this.render();
+      }),
+    );
     // Signing in leaves this guest as it is: with progress, its recovery
     // code is shown first, and switching needs a yes.
-    const signIn = async (autofill: boolean) => {
-      const token = await signInWithPasskey(autofill);
+    const signIn = async (token: string) => {
       const [matches, decks, info] = await Promise.all([profile.listMatches(), profile.listDecks(), profile.info()]);
       if ((matches.length > 0 || decks.length > 1 || info.hometownCrateClaimed) && !confirm(translate("account.confirmSignIn", { code: profile.recoveryCode }))) {
         await endSession(token).catch(() => undefined);
@@ -988,9 +1002,11 @@ export class ProfileUi {
     void browserSupportsWebAuthnAutofill()
       .then(async (ok) => {
         await new Promise((r) => setTimeout(r));
-        if (ok && field.isConnected) await signIn(true);
+        if (ok && field.isConnected) await signIn(await signInWithPasskey(true));
       })
       .catch((e) => void (isAbort(e) || (status.textContent = accountError(e))));
+    const loginEmail = el("input", { id: "pa-login-email", type: "email", autocomplete: "username", placeholder: translate("account.email"), "aria-label": translate("account.email") });
+    const loginPassword = el("input", { id: "pa-login-password", type: "password", autocomplete: "current-password", placeholder: translate("account.password"), "aria-label": translate("account.password") });
     const code = profile.recoveryCode;
     const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
     const copy = button(translate("account.copy"), { id: "pa-copy", class: "small" }, () => {
@@ -1021,13 +1037,16 @@ export class ProfileUi {
       el("h3", { text: translate("account.title") }),
       el("p", { class: "hint", text: translate("account.createHint") }),
       el("div", { class: "p-row" }, name, create),
+      el("p", { class: "hint", text: translate("account.passwordHint") }),
+      el("div", { class: "p-row" }, email, password, createWithPassword),
       el("p", { class: "hint", text: translate("account.signInHint") }),
       el(
         "div",
         { class: "p-row" },
         field,
-        button(translate("account.signIn"), { id: "pa-sign-in", class: "small" }, () => act(() => signIn(false))),
+        button(translate("account.signIn"), { id: "pa-sign-in", class: "small" }, () => act(async () => signIn(await signInWithPasskey()))),
       ),
+      el("div", { class: "p-row" }, loginEmail, loginPassword, button(translate("account.signInWithPassword"), { id: "pa-login", class: "small" }, () => act(async () => signIn(await signInWithPassword(loginEmail.value, loginPassword.value))))),
       el("p", { class: "hint", text: translate("account.intro") }),
       el("div", { class: "p-row" }, shown, copy),
       el("p", { class: "hint", text: translate("account.useHint") }),
@@ -1076,6 +1095,9 @@ export class ProfileUi {
         ),
       );
     }
+    const newEmail = el("input", { id: "pa-pw-email", type: "email", autocomplete: "username", value: me.email ?? "", placeholder: translate("account.email"), "aria-label": translate("account.email") });
+    const current = el("input", { id: "pa-pw-current", type: "password", autocomplete: "current-password", placeholder: translate("account.currentPassword"), "aria-label": translate("account.currentPassword") });
+    const newPassword = el("input", { id: "pa-pw-new", type: "password", autocomplete: "new-password", placeholder: translate("account.newPassword"), "aria-label": translate("account.newPassword") });
     const sessions = el("ul", { id: "pa-sessions" });
     for (const s of me.sessions) sessions.append(el("li", { class: s.current ? "current" : undefined, text: translate(s.current ? "account.sessionCurrent" : "account.session", { browser: s.userAgent ?? "?", date: day(s.createdAt) }) }));
     return el(
@@ -1095,6 +1117,28 @@ export class ProfileUi {
             await done();
           }),
         ),
+      ),
+      el("h4", { text: translate("account.passwordTitle") }),
+      el("p", { class: "hint", text: me.email ? translate("account.passwordSet", { email: me.email }) : translate("account.passwordHint") }),
+      el("div", { class: "p-row" }, newEmail, me.email ? current : null, newPassword),
+      el(
+        "div",
+        { class: "p-row" },
+        button(translate(me.email ? "account.changePassword" : "account.setPassword"), { id: "pa-pw-set", class: "small" }, () =>
+          act(async () => {
+            await profile.setPassword({ email: newEmail.value, password: newPassword.value, currentPassword: me.email ? current.value : undefined });
+            await done();
+          }),
+        ),
+        me.email
+          ? button(translate("account.removePassword"), { id: "pa-pw-remove", class: "small" }, () =>
+              act(async () => {
+                if (!confirm(translate("account.confirmRemovePassword"))) return;
+                await profile.removePassword();
+                await done();
+              }),
+            )
+          : null,
       ),
       el("h4", { text: translate("account.sessions") }),
       sessions,

@@ -11,6 +11,7 @@
 // The shared map cache's routes are here too (`lookupBlocks`, `uploadBlocks`).
 // A guest registers with a passkey (`createAccount`), and a passkey signs
 // another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
+// An email and a password do the same (`setPassword`, `signInWithPassword`).
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { translate } from "../i18n";
 import type { BlockId } from "../map/blocks";
@@ -38,6 +39,8 @@ export type IssuedPlace = { level: string } | { center: LatLon };
 export interface Me {
   registered: boolean;
   displayName: string | null;
+  /// The email that signs in with the password, when one is set.
+  email: string | null;
   methods: { passkeys: { id: string; name: string | null; createdAt: string; synced: boolean }[]; password: boolean; google: boolean; twoFactor: boolean };
   sessions: { id: string; userAgent: string | null; createdAt: string; current: boolean }[];
 }
@@ -67,6 +70,10 @@ export type RemoteProfile = ProfileService & {
   rename(displayName: string): Promise<void>;
   renamePasskey(id: string, name: string): Promise<void>;
   removePasskey(id: string): Promise<void>;
+  /// Set the sign-in email and password: a guest registers with
+  /// `displayName`; changing a password needs `currentPassword`.
+  setPassword(p: { email: string; password: string; currentPassword?: string; displayName?: string }): Promise<void>;
+  removePassword(): Promise<void>;
 };
 
 export const TOKEN_KEY = "ztd.token";
@@ -154,6 +161,12 @@ export async function signInWithPasskey(autofill = false): Promise<string> {
   return ((await post("/api/auth/passkey/login/verify", null, { challengeId, response })) as { token: string }).token;
 }
 
+/// Sign in with an email and a password: the token of the new session, not
+/// yet this browser's.
+export async function signInWithPassword(email: string, password: string): Promise<string> {
+  return ((await post("/api/auth/password/login", null, { email, password })) as { token: string }).token;
+}
+
 /// End the session of `token` (a sign-in the player turned down).
 export async function endSession(token: string): Promise<void> {
   await post("/api/me/sign-out", token);
@@ -192,6 +205,8 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     rename: async (displayName) => void (await post("/api/me", token, { displayName })),
     renamePasskey: async (id, name) => void (await post(`/api/me/passkeys/${encodeURIComponent(id)}/rename`, token, { name })),
     removePasskey: async (id) => void (await post(`/api/me/passkeys/${encodeURIComponent(id)}/remove`, token)),
+    setPassword: async (p) => void (await post("/api/auth/password/set", token, p)),
+    removePassword: async () => void (await post("/api/me/password/remove", token)),
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

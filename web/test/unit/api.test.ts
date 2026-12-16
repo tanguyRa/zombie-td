@@ -17,6 +17,7 @@ import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBacke
 import { createServer } from "../../server/main";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
 import { requireRegistered, type ApiOptions } from "../../server/api";
+import { hashPassword, verifyPassword } from "../../server/password";
 import { Authenticator } from "./authenticator";
 import { FakeClock, T0, summary } from "./profile_helpers";
 import { DEFAULT_TABLES, populationMultiplier } from "../../src/profile/data";
@@ -199,6 +200,7 @@ describe("sessions", () => {
       status: 200,
       registered: false,
       displayName: null,
+      email: null,
       methods: { passkeys: [], password: false, google: false, twoFactor: false },
       sessions: [
         { id: expect.any(String), userAgent: "Browser A", createdAt: new Date(T0).toISOString(), current: true },
@@ -952,6 +954,134 @@ describe("passkeys", () => {
     for (let i = 0; i < 3; i++) expect((await signIn(fromIp("4.4.4.4"), stranger)).status).toBe(400);
     expect((await signIn(fromIp("4.4.4.4"), stranger)).status).toBe(429);
     expect((await signIn(fromIp("5.5.5.5"), stranger)).status).toBe(400);
+  });
+});
+
+describe("email and password", () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const answer = async (res: Response): Promise<any> => ({ status: res.status, ...(await res.json()) });
+  const login = async (post: Post, email: string, password: string, headers?: Record<string, string>) => answer(await post("/api/auth/password/login", { email, password }, undefined, headers));
+  const setPassword = async (post: Post, token: string, body: object) => answer(await post("/api/auth/password/set", body, token));
+
+  it("a guest with a played match registers with an email and a password and keeps its user, collection and matches; another browser signs in with them", async () => {
+    const db = openDb(":memory:");
+    const { post, me, account } = await start({ db, now: () => T0, matchSeed: () => 12n });
+    const a = await account();
+    const m = await a.issue();
+    expect(await a.claim(m.matchId, maraisRun(m, true))).toMatchObject({ status: 200, paid: true });
+    const before = { me: await me(a.token), cards: await a.rpc("listCards"), matches: await a.rpc("listMatches") };
+    const userId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+
+    expect(await setPassword(post, a.token, { displayName: "Night_Owl", email: " Night.Owl@Example.com ", password: "ten chars!" })).toMatchObject({ status: 200 });
+    expect(db.prepare('SELECT id, name, email, emailVerified, username, displayUsername, isAnonymous FROM "user"').all()).toEqual([
+      { id: userId, name: "Night_Owl", email: "night.owl@example.com", emailVerified: 0, username: "night_owl", displayUsername: "Night_Owl", isAnonymous: 0 },
+    ]);
+    const row = db.prepare('SELECT accountId, providerId, userId, password FROM "account"').get() as { accountId: string; providerId: string; userId: string; password: string };
+    expect(row).toMatchObject({ accountId: userId, providerId: "credential", userId });
+    expect(row.password).toMatch(/^[0-9a-f]{32}:[0-9a-f]{128}$/);
+    expect(await verifyPassword(row.password, "ten chars!")).toBe(true);
+    const after = await me(a.token);
+    expect(after).toMatchObject({ status: 200, registered: true, displayName: "Night_Owl", email: "night.owl@example.com", methods: { passkeys: [], password: true }, sessions: before.me.sessions });
+    expect(await a.rpc("listCards")).toEqual(before.cards);
+    expect(await a.rpc("listMatches")).toEqual(before.matches);
+
+    // Another browser: a new session of the same user, the same collection; the email in any case.
+    const signedIn = await login(post, "NIGHT.OWL@example.com", "ten chars!");
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.token).not.toBe(a.token);
+    expect(await (await post("/api/rpc/listCards", [], signedIn.token)).json()).toEqual(before.cards);
+    expect((await me(signedIn.token)).sessions).toHaveLength(2);
+  });
+
+  it("a wrong password and an unknown email get the same answer", async () => {
+    const { post, account } = await start();
+    const a = await account();
+    expect((await setPassword(post, a.token, { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" })).status).toBe(200);
+    const wrong = await login(post, "owl@example.com", "eleven chars");
+    const unknown = await login(post, "nobody@example.com", "ten chars!");
+    expect(wrong).toEqual({ status: 400, code: "password_refused", error: "Wrong email or password." });
+    expect(unknown).toEqual(wrong);
+    // A guest's placeholder email signs nothing in.
+    expect((await login(post, "x@guest.invalid", "ten chars!")).status).toBe(400);
+  });
+
+  it("refuses a taken email, a short password, a malformed email and, for a guest, a missing or taken display name", async () => {
+    const { post, me, account } = await start();
+    const a = await account();
+    expect((await setPassword(post, a.token, { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" })).status).toBe(200);
+    const b = await account();
+    expect(await setPassword(post, b.token, { displayName: "Other_One", email: "OWL@example.com", password: "ten chars!" })).toMatchObject({ status: 400, code: "email_taken" });
+    expect(await setPassword(post, b.token, { displayName: "Other_One", email: "b@example.com", password: "nine char" })).toMatchObject({ status: 400, code: "bad_password", error: expect.stringContaining("10") });
+    for (const email of ["", "no-at-sign", "a b@example.com", undefined]) expect(await setPassword(post, b.token, { displayName: "Other_One", email, password: "ten chars!" })).toMatchObject({ status: 400, code: "bad_email" });
+    expect(await setPassword(post, b.token, { email: "b@example.com", password: "ten chars!" })).toMatchObject({ status: 400, code: "bad_name" });
+    expect(await setPassword(post, b.token, { displayName: "NIGHT_OWL", email: "b@example.com", password: "ten chars!" })).toMatchObject({ status: 400, code: "name_taken" });
+    // Nothing was kept of the refused attempts: b is still a guest, and its email is free.
+    expect(await me(b.token)).toMatchObject({ registered: false, email: null, methods: { password: false } });
+    expect((await setPassword(post, b.token, { displayName: "Other_One", email: "b@example.com", password: "ten chars!" })).status).toBe(200);
+  });
+
+  it("a registered user sets a password without a display name, and changing it asks for the current one", async () => {
+    const { base, post, me, account } = await start();
+    const a = await account();
+    const auth = new Authenticator(base);
+    const opts = await (await post("/api/auth/passkey/register/options", { displayName: "Night_Owl" }, a.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: opts.challengeId, response: auth.create(opts.options) }, a.token)).status).toBe(200);
+    expect((await setPassword(post, a.token, { email: "owl@example.com", password: "first password" })).status).toBe(200);
+    expect((await me(a.token)).displayName).toBe("Night_Owl");
+    expect(await setPassword(post, a.token, { email: "owl@example.com", password: "second password" })).toMatchObject({ status: 400, code: "password_refused" });
+    expect(await setPassword(post, a.token, { email: "owl@example.com", password: "second password", currentPassword: "wrong password" })).toMatchObject({ status: 400, code: "password_refused" });
+    expect((await setPassword(post, a.token, { email: "new@example.com", password: "second password", currentPassword: "first password" })).status).toBe(200);
+    expect((await login(post, "owl@example.com", "second password")).status).toBe(400);
+    expect((await login(post, "new@example.com", "first password")).status).toBe(400);
+    expect((await login(post, "new@example.com", "second password")).status).toBe(200);
+  });
+
+  it("removes the password, but never the last way to sign in", async () => {
+    const { base, post, me, account } = await start();
+    const a = await account();
+    expect((await setPassword(post, a.token, { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" })).status).toBe(200);
+    expect(await answer(await post("/api/me/password/remove", null, a.token))).toMatchObject({ status: 400, code: "last_method" });
+    expect((await login(post, "owl@example.com", "ten chars!")).status).toBe(200);
+    // With a passkey too, the password goes, and signs in no more.
+    const opts = await (await post("/api/auth/passkey/register/options", {}, a.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: opts.challengeId, response: new Authenticator(base).create(opts.options) }, a.token)).status).toBe(200);
+    expect((await post("/api/me/password/remove", null, a.token)).status).toBe(200);
+    expect(await me(a.token)).toMatchObject({ email: null, methods: { password: false } });
+    expect((await login(post, "owl@example.com", "ten chars!")).status).toBe(400);
+    expect((await post("/api/me/password/remove", null, a.token)).status).toBe(404);
+    // And the passkey is now the last way in.
+    const [pk] = (await me(a.token)).methods.passkeys;
+    expect((await post(`/api/me/passkeys/${pk.id}/remove`, null, a.token)).status).toBe(400);
+  });
+
+  it("failed sign-ins past their limits, per email and per client IP, answer 429", async () => {
+    const { post, account } = await start({ limits: { passwordFailsPerEmail: 2, passwordFailsPerIp: 3 } });
+    const a = await account();
+    expect((await setPassword(post, a.token, { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" })).status).toBe(200);
+    const ip = (n: number) => ({ "X-Forwarded-For": `${n}.${n}.${n}.${n}` });
+    // Two failures for the email from two IPs: its sign-ins stop, from anywhere, in any case.
+    expect((await login(post, "owl@example.com", "wrong password", ip(1))).status).toBe(400);
+    expect((await login(post, "owl@example.com", "wrong password", ip(2))).status).toBe(400);
+    expect((await login(post, "OWL@example.com", "ten chars!", ip(3))).status).toBe(429);
+    // Unknown emails count the same: one IP stops, others don't.
+    for (let i = 0; i < 3; i++) expect((await login(post, `x${i}@example.com`, "ten chars!", ip(4))).status).toBe(400);
+    expect((await login(post, "y@example.com", "ten chars!", ip(4))).status).toBe(429);
+    expect((await login(post, "y@example.com", "ten chars!", ip(5))).status).toBe(400);
+  });
+});
+
+describe("password hash (Better Auth's format)", () => {
+  it("writes scrypt N=16384 r=16 p=1 over the NFKC password, with the hex salt as the salt, as salt:hexkey", async () => {
+    // The vector from Python's hashlib.scrypt, an independent implementation:
+    // scrypt("first-password-1", salt="000102030405060708090a0b0c0d0e0f", N=16384, r=16, p=1, dkLen=64).
+    const salt = "000102030405060708090a0b0c0d0e0f";
+    const vector = `${salt}:b5270c1c78de4c2361ef0a11101ff9eec53f1ea423e2f4f9c1074565532810ecad01f7f3f0a80749d152b30692afc3dcac173c9c9122312f2af884dd6b40808e`;
+    expect(await hashPassword("ﬁrst-password-1", salt)).toBe(vector);
+    expect(await verifyPassword(vector, "first-password-1")).toBe(true);
+    expect(await verifyPassword(vector, "first-password-2")).toBe(false);
+    const random = await hashPassword("first-password-1");
+    expect(random).toMatch(/^[0-9a-f]{32}:[0-9a-f]{128}$/);
+    expect(await verifyPassword(random, "ﬁrst-password-1")).toBe(true);
   });
 });
 

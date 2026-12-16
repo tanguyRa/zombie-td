@@ -6,7 +6,7 @@
 // another browser, and so does the language chosen; signing out (here or
 // everywhere) ends the session and starts a fresh guest; a guest registers
 // with a passkey and another browser signs in with it (Chromium's virtual
-// authenticator); a match is played
+// authenticator), and so with an email and a password; a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
@@ -328,6 +328,69 @@ test("a guest registers with a passkey and keeps its progress; another browser s
     await expect(p2.locator("#pa-sessions li.current")).toHaveCount(1);
     // The guest left behind is untouched.
     expect((await fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${own}` } })).status).toBe(200);
+  } finally {
+    await other.close();
+    await stopServer(server);
+  }
+});
+
+test("a guest registers with an email and a password and keeps its progress; another browser signs in with them", async ({ page, browser, baseURL, local, requests, handled }) => {
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const other = await browser.newContext();
+  const token = (p: Page) => p.evaluate(() => localStorage.getItem("ztd.token")!);
+  try {
+    // The first browser: a guest with a saved deck creates its account.
+    await openApp(page);
+    await saveDeck(page, "Night Shift");
+    const cards = await hook(page, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId));
+    const guest = await token(page);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await page.locator("#pa-name").fill("Night_Owl");
+    await page.locator("#pa-email").fill("owl@example.com");
+    await page.locator("#pa-password").fill("too short");
+    await page.locator("#pa-create-password").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-status")).toHaveText("A password is at least 10 characters.");
+    await page.locator("#pa-password").fill("ten chars!");
+    await page.locator("#pa-create-password").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+    await expect(page.locator("#pa-pw-email")).toHaveValue("owl@example.com");
+    await expect(page.locator("#pa-pw-remove")).toBeVisible();
+    expect(await token(page)).toBe(guest);
+    expect(await decks(page)).toEqual(["Civil Defence Issue", "Night Shift"]);
+    // Removing the only way to sign in is refused.
+    page.on("dialog", (d) => void d.accept());
+    await page.locator("#pa-pw-remove").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-status")).toContainText("last way to sign in");
+
+    // The second browser: a guest with progress signs in, after a wrong password.
+    await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
+    other.on("request", (r) => requests.push(r));
+    const p2 = await other.newPage();
+    await openApp(p2);
+    await saveDeck(p2, "Second Guest");
+    const own = await token(p2);
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    const dialogs: string[] = [];
+    p2.on("dialog", (d) => (dialogs.push(d.message()), void d.accept()));
+    await p2.locator("#pa-login-email").fill("OWL@example.com");
+    await p2.locator("#pa-login-password").fill("wrong password");
+    await p2.locator("#pa-login").click();
+    await hook(p2, (h) => h.profile.settle());
+    await expect(p2.locator("#pa-status")).toHaveText("Wrong email or password.");
+    await p2.locator("#pa-login-password").fill("ten chars!");
+    await p2.locator("#pa-login").click();
+    await hook(p2, (h) => h.profile.settle());
+    await expect.poll(() => token(p2)).not.toBe(own);
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]).toContain(own);
+    expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift"]);
+    expect(await hook(p2, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId))).toEqual(cards);
+    await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
+    await expect(p2.locator("#pa-sessions li")).toHaveCount(2);
   } finally {
     await other.close();
     await stopServer(server);

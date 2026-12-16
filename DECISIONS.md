@@ -1145,6 +1145,33 @@ Every choice the spec left open, and every simplification, in one place.
   A registration's challenge is bound to its user and is never a sign-in's.
   Every refused sign-in answers the same 400 `passkey_refused`, whatever
   failed (challenge, unknown credential, signature).
+- **Email and password, the other way to register**: `POST
+  /api/auth/password/set { email, password }` stores Better Auth's
+  `"credential"` row in `"account"` (`accountId` the user id) and sets
+  `"user".email` (trimmed, lowercased, `UNIQUE`: 400 `email_taken`;
+  `emailVerified = 0`); a guest also gives its display name and is
+  registered, as with a passkey, in the same transaction. Changing the
+  password (or its email) asks for the current one (400
+  `password_refused`, counted against the stored email's limit). A
+  password is at least 10 characters, no other rule. `POST
+  /api/auth/password/login` answers a new session, through the same
+  recovery-code prompt as a passkey's sign-in; a wrong password and an
+  unknown email answer the same 400 `password_refused`, after the same
+  scrypt (an unknown email runs it on a dummy hash). `POST
+  /api/me/password/remove` refuses the last way to sign in (400
+  `last_method`); the email stays the user's, so nobody else can take it,
+  but `GET /api/me` only shows it while a password is set.
+- **The email is only a sign-in name**: never verified, never mailed,
+  never shown to other players, so there is no reset by email. A player
+  who forgot its password signs in another way (passkey, later Google or
+  backup codes) and sets a new one; the Account section says so.
+- **Password hashes are Better Auth's exact format** (`server/password.ts`,
+  node's `crypto.scrypt`, no dependency): scrypt N=16384, r=16, p=1, a
+  64-byte key, over the NFKC-normalised password, salted with a random
+  16-byte salt written in hex (scrypt takes that hex string as the salt),
+  stored as `salt:hexkey` and compared with `timingSafeEqual`, so a move
+  to Better Auth keeps every password. A unit test checks it against a
+  vector from Python's `hashlib.scrypt`.
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
   array: the methods are a fixed list in `src/profile/remote.ts` (a
   `Record` over `ProfileService`'s keys, so the compiler checks it is
@@ -1173,7 +1200,9 @@ Every choice the spec left open, and every simplification, in one place.
   and 1500 block uploads per account (a load looks up once, and uploads
   once per Overpass batch of 6 blocks: about 25 for a map nobody cached),
   10 failed passkey sign-ins per user (the credential's) and 50 per client
-  IP (only failures count, checked before the answer is verified);
+  IP, and 10 failed password sign-ins per email (known or not, so a 429
+  doesn't tell emails apart) and 50 per client IP (only failures count,
+  checked before the answer is verified);
   past one, 429 `rate_limited` with `Retry-After` (seconds) and
   `retryAfter` in the body. The windows are fixed and aligned on the
   clock, the counts in memory and cleared when the window turns, so they
