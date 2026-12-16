@@ -1172,6 +1172,27 @@ Every choice the spec left open, and every simplification, in one place.
   stored as `salt:hexkey` and compared with `timingSafeEqual`, so a move
   to Better Auth keeps every password. A unit test checks it against a
   vector from Python's `hashlib.scrypt`.
+- **Deleting an account** (`DELETE /api/me`, "Delete account" in a
+  registered player's Account section): only a registered user (a guest
+  answers 403 `registration_required`: "Sign out" already discards one),
+  and only from a session created in the last 5 minutes
+  (`LIMITS.reauthMs`), else 403 `reauth_required` and nothing is deleted;
+  the browser then signs in again, with the password typed beside the
+  button if the user has one and typed it, else with a passkey, and
+  retries under that new session. The UI warns that it can't be undone,
+  then asks for the display name, which the request carries and the server
+  checks (400 `wrong_name`), so a sign-in again with another account's
+  passkey deletes nothing (that session is ended). One transaction
+  (`deleteUser`) deletes the user's game rows (profile state, matches,
+  coverage, issued matches and their stored runs) and its pending passkey
+  challenges, then the user: sessions, sign-in methods (the password's
+  `"credential"` row too), passkeys and two-factor rows go by cascade, so
+  every token answers 401 and the display name and the email (a
+  password's, or `<id>@guest.invalid`) are free. **The map blocks it
+  uploaded stay**: they are shared, and other players' runs name those
+  versions. `map_blocks.account_id` became nullable (`ON DELETE SET NULL`,
+  a table rebuild), so they stay without an uploader. The browser forgets
+  the token and starts a fresh guest.
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
   array: the methods are a fixed list in `src/profile/remote.ts` (a
   `Record` over `ProfileService`'s keys, so the compiler checks it is
@@ -1365,7 +1386,9 @@ Every choice the spec left open, and every simplification, in one place.
   unclaimed), play and claim on it, and later players are served it as
   the current version. Each version records its uploader and upload time
   in `map_blocks`, so an abuser's versions can be purged, making the
-  previous version current again (no tooling for it yet). Built-in levels
+  previous version current again (no tooling for it yet). A deleted
+  account's versions lose their uploader, so deleting the account hides
+  whose they were. Built-in levels
   are not affected.
 
 ## Map screen and live levels

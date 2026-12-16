@@ -97,6 +97,12 @@ export const en = {
   "account.sessionCurrent": "{browser}, since {date} (this browser)",
   "account.confirmSignOutRegistered": "Sign out of this browser? Your passkey or password signs you back in.",
   "account.confirmSignOutAllRegistered": "Sign out of every browser? Your passkey or password signs you back in.",
+  "account.delete": "Delete account",
+  "account.confirmDelete": "Delete your account for good? Your cards, decks, matches and progress are deleted, and this can't be undone.",
+  "account.typeName": "To confirm, type your display name: {name}",
+  "account.wrongName": "That is not your display name: the account was not deleted.",
+  "account.deletePassword": "Your password, if asked to sign in again",
+  "account.reauth": "Sign in again to delete your account: with your passkey, or with your password typed beside \"Delete account\".",
 
   // The card face (ui/cardface.ts). Card names, texts and lines are not
   // here: cards.json holds the English, a catalogue's card section the rest.

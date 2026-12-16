@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBackend } from "../../server/db";
+import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBackend, storeBlocks } from "../../server/db";
 import { createServer } from "../../server/main";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
 import { requireRegistered, type ApiOptions } from "../../server/api";
@@ -955,6 +955,99 @@ describe("passkeys", () => {
     expect((await signIn(fromIp("4.4.4.4"), stranger)).status).toBe(429);
     expect((await signIn(fromIp("5.5.5.5"), stranger)).status).toBe(400);
   });
+
+  describe("account deletion", () => {
+    const MIN = 60_000;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const del = async (base: string, token: string, displayName?: string): Promise<any> => {
+      const r = await fetch(`${base}/api/me`, { method: "DELETE", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ displayName }) });
+      return { status: r.status, ...(await r.json()) };
+    };
+    /// Every row of every table that mentions `text`.
+    const rowsWith = (db: DatabaseSync, text: string) =>
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).flatMap(({ name }) =>
+        (db.prepare(`SELECT * FROM "${name}"`).all() as object[]).filter((r) => JSON.stringify(r).includes(text)).map((r) => ({ table: name, row: r })),
+      );
+
+    it("removes the user's game rows, sessions and passkeys, keeps its uploaded blocks with no uploader, and frees its name", async () => {
+      const db = openDb(":memory:");
+      const { base, post, account } = await start({ db, now: () => T0, matchSeed: () => 12n });
+      const a = await account();
+      const auth = new Authenticator(base);
+      expect((await register(post, a.token, auth, "Night_Owl")).status).toBe(200);
+      const userId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+      const m = await a.issue();
+      expect(await a.claim(m.matchId, maraisRun(m, true))).toMatchObject({ status: 200, paid: true });
+      await a.issue(undefined, "recruit", STREAMED); // issued, never claimed
+      storeBlocks(db, userId, [{ schema: SCHEMA_VERSION, id: 1, hash: "h", json: "{}" }], T0);
+      await post("/api/auth/passkey/register/options", {}, a.token); // a challenge left pending
+      const second = await signIn(post, auth);
+      const b = await account(); // another user, untouched
+      expect(new Set(rowsWith(db, userId).map((r) => r.table))).toEqual(
+        new Set(["user", "session", "passkey", "verification", "profile_state", "matches", "issued_matches", "map_blocks"]),
+      );
+
+      expect(await del(base, second.token, "Night_Owl")).toEqual({ status: 200, ok: true });
+      expect(rowsWith(db, userId)).toEqual([]);
+      expect(db.prepare("SELECT count(*) AS n FROM runs").get()).toEqual({ n: 0 });
+      for (const t of [a.token, second.token]) expect((await post("/api/rpc/info", [], t)).status).toBe(401);
+      expect(db.prepare("SELECT block_id, account_id FROM map_blocks").all()).toEqual([{ block_id: 1, account_id: null }]);
+      expect((await b.rpc("info")).profileId).toBeTruthy();
+      // The name is free (the email was `<id>@guest.invalid`, gone with the id).
+      const c = await account();
+      expect((await register(post, c.token, new Authenticator(base), "night_owl")).status).toBe(200);
+    });
+
+    it("needs a session created in the last 5 minutes (403 reauth_required, nothing deleted); a new passkey sign-in opens one", async () => {
+      const db = openDb(":memory:");
+      let now = T0;
+      const { base, post, me, account } = await start({ db, now: () => now });
+      const a = await account();
+      const auth = new Authenticator(base);
+      expect((await register(post, a.token, auth, "Night_Owl")).status).toBe(200);
+      now = T0 + 5 * MIN + 1;
+      expect(await del(base, a.token, "Night_Owl")).toMatchObject({ status: 403, code: "reauth_required" });
+      expect((await me(a.token)).registered).toBe(true);
+      const fresh = await signIn(post, auth);
+      now += 5 * MIN; // exactly 5 minutes old: still fresh
+      expect((await del(base, fresh.token, "Night_Owl")).status).toBe(200);
+      expect(db.prepare('SELECT count(*) AS n FROM "user"').get()).toEqual({ n: 0 });
+    });
+
+    it("a user with a password signs in again with it when its session is old; deleting leaves no row naming it and frees its email", async () => {
+      const db = openDb(":memory:");
+      let now = T0;
+      const { base, post, account } = await start({ db, now: () => now });
+      const a = await account();
+      const set = await post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, a.token);
+      expect(set.status).toBe(200);
+      const userId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+      expect(new Set(rowsWith(db, userId).map((r) => r.table))).toEqual(new Set(["user", "session", "account", "profile_state"]));
+      now = T0 + 5 * MIN + 1;
+      expect(await del(base, a.token, "Night_Owl")).toMatchObject({ status: 403, code: "reauth_required" });
+      const fresh = (await (await post("/api/auth/password/login", { email: "owl@example.com", password: "ten chars!" })).json()) as { token: string };
+      expect(await del(base, fresh.token, "Night_Owl")).toEqual({ status: 200, ok: true });
+      expect(rowsWith(db, userId)).toEqual([]);
+      expect(rowsWith(db, "owl@example.com")).toEqual([]);
+      expect(db.prepare(`SELECT count(*) AS n FROM "account"`).get()).toEqual({ n: 0 });
+      expect((await post("/api/auth/password/login", { email: "owl@example.com", password: "ten chars!" })).status).toBe(400);
+      const b = await account();
+      expect((await post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, b.token)).status).toBe(200);
+    });
+
+    it("refuses a guest, and a display name that isn't the user's", async () => {
+      const db = openDb(":memory:");
+      const { base, post, me, account } = await start({ db });
+      const g = await account();
+      expect(await del(base, g.token)).toMatchObject({ status: 403, code: "registration_required" });
+      expect((await post("/api/rpc/info", [], g.token)).status).toBe(200);
+      const a = await account();
+      expect((await register(post, a.token, new Authenticator(base), "Night_Owl")).status).toBe(200);
+      for (const name of ["night_owl", "Someone", undefined]) expect(await del(base, a.token, name)).toMatchObject({ status: 400, code: "wrong_name" });
+      expect((await me(a.token)).registered).toBe(true);
+      expect(db.prepare('SELECT count(*) AS n FROM "user"').get()).toEqual({ n: 2 });
+    });
+  });
 });
 
 describe("email and password", () => {
@@ -1336,6 +1429,20 @@ describe("migrations", () => {
     expect(migrate(db)).toBe(MIGRATIONS.length - before);
     expect(db.prepare("SELECT match_id, record, map_hash, blocks, map_schema, verdict FROM runs").all()).toEqual([{ match_id: "m", record: "{}", map_hash: "h", blocks: "[]", map_schema: null, verdict: "ok" }]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'map_chunks'").all()).toEqual([]);
+  });
+
+  it("keep the uploaded blocks, their uploader now nullable and set to null when the user is deleted", () => {
+    const db = new DatabaseSync(":memory:");
+    const before = MIGRATIONS.findIndex((m) => typeof m === "string" && m.includes("map_blocks_new"));
+    expect(before).toBeGreaterThan(0);
+    for (const m of MIGRATIONS.slice(0, before)) db.exec(typeof m === "string" ? m : m.sql);
+    db.exec(`PRAGMA user_version = ${before}`);
+    db.exec(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES ('a', 'Guest', 'a@guest.invalid', 0, '', '')`);
+    db.exec(`INSERT INTO map_blocks (schema, block_id, hash, block, account_id, uploaded_at) VALUES (1, 2, 'h', '{}', 'a', 3)`);
+    expect(migrate(db)).toBe(MIGRATIONS.length - before);
+    expect(db.prepare("SELECT * FROM map_blocks").all()).toEqual([{ schema: 1, block_id: 2, hash: "h", block: "{}", account_id: "a", uploaded_at: 3 }]);
+    db.exec(`DELETE FROM "user" WHERE id = 'a'`);
+    expect(db.prepare("SELECT account_id FROM map_blocks").all()).toEqual([{ account_id: null }]);
   });
 
   it("refuses a database newer than the server", () => {

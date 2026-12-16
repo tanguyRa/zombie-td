@@ -160,6 +160,7 @@ const ACCOUNT_ERRORS: Record<string, Key> = {
   bad_password: "account.badPassword",
   email_taken: "account.emailTaken",
   password_refused: "account.passwordRefused",
+  wrong_name: "account.wrongName",
 };
 
 /// Why a passkey or account action failed, for the player.
@@ -965,7 +966,7 @@ export class ProfileUi {
       button(translate("account.signOut"), { id: "pa-sign-out", class: "small" }, () => signOut(false)),
       button(translate("account.signOutAll"), { id: "pa-sign-out-all", class: "small" }, () => signOut(true)),
     );
-    if (me.registered) return this.registeredView(profile, me, act, signOutRow, status);
+    if (me.registered) return this.registeredView(profile, me, act, signOutRow, status, reopen);
 
     const name = el("input", { id: "pa-name", type: "text", autocomplete: "off", maxlength: "20", value: `Survivor-${1000 + Math.floor(Math.random() * 9000)}`, "aria-label": translate("account.displayName") });
     const create = button(translate("account.create"), { id: "pa-create", class: "small" }, () =>
@@ -1058,8 +1059,8 @@ export class ProfileUi {
 
   // A registered user: its display name (renamable), its passkeys (rename,
   // remove, add another: right after registering the one passkey is the
-  // only way in, so a second is suggested) and its sessions.
-  private registeredView(profile: RemoteProfile, me: Me, act: (fn: () => Promise<void>) => void, signOutRow: HTMLElement, status: HTMLElement): HTMLElement {
+  // only way in, so a second is suggested), its sessions, and deleting it.
+  private registeredView(profile: RemoteProfile, me: Me, act: (fn: () => Promise<void>) => void, signOutRow: HTMLElement, status: HTMLElement, reopen: () => Promise<void>): HTMLElement {
     const done = async () => void (await this.render());
     const display = el("input", { id: "pa-display", type: "text", autocomplete: "off", maxlength: "20", value: me.displayName ?? "", "aria-label": translate("account.displayName") });
     const rename = button(translate("account.rename"), { id: "pa-rename", class: "small" }, () =>
@@ -1098,6 +1099,25 @@ export class ProfileUi {
     const newEmail = el("input", { id: "pa-pw-email", type: "email", autocomplete: "username", value: me.email ?? "", placeholder: translate("account.email"), "aria-label": translate("account.email") });
     const current = el("input", { id: "pa-pw-current", type: "password", autocomplete: "current-password", placeholder: translate("account.currentPassword"), "aria-label": translate("account.currentPassword") });
     const newPassword = el("input", { id: "pa-pw-new", type: "password", autocomplete: "new-password", placeholder: translate("account.newPassword"), "aria-label": translate("account.newPassword") });
+    // Deleting the account (DECISIONS.md, "Deleting an account"): a warning,
+    // then the display name typed; an old session signs in again first, with
+    // the password typed beside the button if there is one, else a passkey.
+    const deletePassword = me.email
+      ? el("input", { id: "pa-delete-password", type: "password", autocomplete: "current-password", placeholder: translate("account.deletePassword"), "aria-label": translate("account.deletePassword") })
+      : null;
+    const remove = button(translate("account.delete"), { id: "pa-delete", class: "small" }, () =>
+      act(async () => {
+        if (!confirm(translate("account.confirmDelete"))) return;
+        const typed = prompt(translate("account.typeName", { name: me.displayName ?? "" }));
+        if (typed === null) return;
+        if (typed !== me.displayName) return void (status.textContent = translate("account.wrongName"));
+        await profile.deleteAccount(typed, () => {
+          status.textContent = translate("account.reauth");
+          return deletePassword?.value ? signInWithPassword(me.email!, deletePassword.value) : signInWithPasskey();
+        });
+        await reopen();
+      }),
+    );
     const sessions = el("ul", { id: "pa-sessions" });
     for (const s of me.sessions) sessions.append(el("li", { class: s.current ? "current" : undefined, text: translate(s.current ? "account.sessionCurrent" : "account.session", { browser: s.userAgent ?? "?", date: day(s.createdAt) }) }));
     return el(
@@ -1143,6 +1163,7 @@ export class ProfileUi {
       el("h4", { text: translate("account.sessions") }),
       sessions,
       signOutRow,
+      el("div", { class: "p-row" }, deletePassword, remove),
       status,
     );
   }

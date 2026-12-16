@@ -95,6 +95,12 @@ export const fr: Catalogue = {
   "account.sessionCurrent": "{browser}, depuis le {date} (ce navigateur)",
   "account.confirmSignOutRegistered": "Vous déconnecter de ce navigateur ? Votre clé d'accès ou votre mot de passe vous reconnecte.",
   "account.confirmSignOutAllRegistered": "Vous déconnecter de tous les navigateurs ? Votre clé d'accès ou votre mot de passe vous reconnecte.",
+  "account.delete": "Supprimer le compte",
+  "account.confirmDelete": "Supprimer votre compte pour de bon ? Vos cartes, decks, parties et votre progression sont supprimés, sans retour possible.",
+  "account.typeName": "Pour confirmer, tapez votre nom affiché : {name}",
+  "account.wrongName": "Ce n'est pas votre nom affiché : le compte n'a pas été supprimé.",
+  "account.deletePassword": "Votre mot de passe, si l'on vous demande de vous reconnecter",
+  "account.reauth": "Reconnectez-vous pour supprimer votre compte : avec votre clé d'accès, ou avec votre mot de passe tapé à côté de « Supprimer le compte ».",
 
   // Game terms follow CONTEXT.md, "French game terms".
   "face.noStack": "Ne se cumule pas : seule la plus forte s'applique.",

@@ -6,7 +6,9 @@
 // another browser, and so does the language chosen; signing out (here or
 // everywhere) ends the session and starts a fresh guest; a guest registers
 // with a passkey and another browser signs in with it (Chromium's virtual
-// authenticator), and so with an email and a password; a match is played
+// authenticator), and so with an email and a password; a registered player
+// deletes its account, signing in again (with its passkey or its password)
+// when its session is old; a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
@@ -67,6 +69,17 @@ async function saveDeck(page: Page, name: string) {
   await page.locator("#db-saveas").click();
   await expect(page.locator("#db-status")).toHaveText(`Saved "${name}".`);
 }
+
+/** A platform authenticator with user verification, as Touch ID or Windows Hello (Chromium only: CDP WebAuthn). */
+async function authenticator(p: Page) {
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send("WebAuthn.enable");
+  const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } as const;
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
+  return { cdp, authenticatorId };
+}
+
+const token = (p: Page) => p.evaluate(() => localStorage.getItem("ztd.token")!);
 
 const decks = (page: Page) => hook(page, async (h) => (await h.profile.settle(), (await h.profile.state()).decks.map((d) => d.name)));
 
@@ -254,15 +267,6 @@ test("a guest registers with a passkey and keeps its progress; another browser s
   const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
   const server = await startServer(baseURL!, db);
   const other = await browser.newContext();
-  /** A platform authenticator with user verification, as Touch ID or Windows Hello. */
-  const authenticator = async (p: Page) => {
-    const cdp = await p.context().newCDPSession(p);
-    await cdp.send("WebAuthn.enable");
-    const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } as const;
-    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
-    return { cdp, authenticatorId };
-  };
-  const token = (p: Page) => p.evaluate(() => localStorage.getItem("ztd.token")!);
   const me = async (p: Page) => (await fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${await token(p)}` } })).json();
   try {
     // The first browser: a guest with a saved deck creates its account.
@@ -393,6 +397,105 @@ test("a guest registers with an email and a password and keeps its progress; ano
     await expect(p2.locator("#pa-sessions li")).toHaveCount(2);
   } finally {
     await other.close();
+    await stopServer(server);
+  }
+});
+
+test("a registered player deletes its account after a warning and its typed display name, signing in again when its session is old; the browser starts a fresh guest", async ({ page, browserName, baseURL }) => {
+  test.skip(browserName !== "chromium", "Playwright's virtual authenticator is Chromium's (CDP WebAuthn)");
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const status = (t: string) => fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${t}` } }).then((r) => r.status);
+  try {
+    await authenticator(page);
+    await openApp(page);
+    await saveDeck(page, "Night Shift");
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await page.locator("#pa-name").fill("Night_Owl");
+    await page.locator("#pa-create").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+    const registered = await token(page);
+    // This browser's session is an hour old: deleting needs a new sign-in.
+    const rw = new DatabaseSync(db);
+    rw.prepare(`UPDATE "session" SET createdAt = ?`).run(new Date(Date.now() - 3_600_000).toISOString());
+    rw.close();
+    // The dialogs' answers, in order: a string accepts (a prompt's text), false dismisses.
+    const dialogs: string[] = [];
+    let answers: (string | false)[] = [];
+    page.on("dialog", (d) => {
+      dialogs.push(d.message());
+      const a = answers.shift() ?? false;
+      void (a === false ? d.dismiss() : d.accept(a));
+    });
+    const users = () => (new DatabaseSync(db, { readOnly: true }).prepare(`SELECT username FROM "user"`).all() as { username: string | null }[]).map((u) => u.username);
+
+    // The warning turned down, then a wrong name: nothing is deleted.
+    answers = [false];
+    await page.locator("#pa-delete").click();
+    await hook(page, (h) => h.profile.settle());
+    expect(dialogs).toEqual([expect.stringContaining("can't be undone")]);
+    answers = ["", "night_owl"];
+    await page.locator("#pa-delete").click();
+    await hook(page, (h) => h.profile.settle());
+    expect(dialogs[2]).toContain("type your display name: Night_Owl");
+    await expect(page.locator("#pa-status")).toHaveText("That is not your display name: the account was not deleted.");
+    expect(await status(registered)).toBe(200);
+
+    // Confirmed: refused as too old, signed in again with the passkey, deleted.
+    answers = ["", "Night_Owl"];
+    await page.locator("#pa-delete").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect.poll(() => token(page)).not.toBe(registered);
+    expect(await status(registered)).toBe(401);
+    expect(await status(await token(page))).toBe(200);
+    await expect(page.locator("#pa-code")).toHaveValue(await token(page));
+    expect(await decks(page)).toEqual(["Civil Defence Issue"]);
+    expect(users()).toEqual([null]); // only the fresh guest
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("a registered player with a password signs in again with it to delete its account when its session is old", async ({ page, baseURL }) => {
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  const status = (t: string) => fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${t}` } }).then((r) => r.status);
+  try {
+    await openApp(page);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await page.locator("#pa-name").fill("Night_Owl");
+    await page.locator("#pa-email").fill("owl@example.com");
+    await page.locator("#pa-password").fill("ten chars!");
+    await page.locator("#pa-create-password").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+    const registered = await token(page);
+    const rw = new DatabaseSync(db);
+    rw.prepare(`UPDATE "session" SET createdAt = ?`).run(new Date(Date.now() - 3_600_000).toISOString());
+    rw.close();
+    // The warning accepted, then the display name typed.
+    page.on("dialog", (d) => void d.accept("Night_Owl"));
+
+    // A wrong password: refused, nothing deleted.
+    await page.locator("#pa-delete-password").fill("wrong password");
+    await page.locator("#pa-delete").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-status")).toHaveText("Wrong email or password.");
+    expect(await status(registered)).toBe(200);
+
+    // The right one: a new session, under which the account is deleted.
+    await page.locator("#pa-delete-password").fill("ten chars!");
+    await page.locator("#pa-delete").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect.poll(() => token(page)).not.toBe(registered);
+    expect(await status(registered)).toBe(401);
+    await expect(page.locator("#pa-code")).toHaveValue(await token(page));
+    const left = new DatabaseSync(db, { readOnly: true });
+    expect(left.prepare(`SELECT username FROM "user"`).all()).toEqual([{ username: null }]); // only the fresh guest
+    expect(left.prepare(`SELECT count(*) AS n FROM "account"`).get()).toEqual({ n: 0 });
+    left.close();
+  } finally {
     await stopServer(server);
   }
 });

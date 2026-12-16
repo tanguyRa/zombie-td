@@ -12,6 +12,8 @@
 // A guest registers with a passkey (`createAccount`), and a passkey signs
 // another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
 // An email and a password do the same (`setPassword`, `signInWithPassword`).
+// A registered user deletes its account (`deleteAccount`), signing in again
+// first when its session is over 5 minutes old.
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { translate } from "../i18n";
 import type { BlockId } from "../map/blocks";
@@ -74,6 +76,11 @@ export type RemoteProfile = ProfileService & {
   /// `displayName`; changing a password needs `currentPassword`.
   setPassword(p: { email: string; password: string; currentPassword?: string; displayName?: string }): Promise<void>;
   removePassword(): Promise<void>;
+  /// Delete this registered user, confirmed by its display name, then forget
+  /// the token: the next `remoteProfile` starts a fresh guest. A session over
+  /// 5 minutes old is refused (`reauth_required`): `signInAgain` opens a new
+  /// one (a passkey or password sign-in's token) and the deletion is retried under it.
+  deleteAccount(displayName: string, signInAgain: () => Promise<string>): Promise<void>;
 };
 
 export const TOKEN_KEY = "ztd.token";
@@ -207,6 +214,19 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     removePasskey: async (id) => void (await post(`/api/me/passkeys/${encodeURIComponent(id)}/remove`, token)),
     setPassword: async (p) => void (await post("/api/auth/password/set", token, p)),
     removePassword: async () => void (await post("/api/me/password/remove", token)),
+    deleteAccount: async (displayName, signInAgain) => {
+      const remove = (t: string) => post("/api/me", t, { displayName }, "DELETE");
+      await remove(token).catch(async (e) => {
+        if (!(e instanceof ProfileError && (e.code as string) === "reauth_required")) throw e;
+        const fresh = await signInAgain();
+        // Refused under the new session too (another user's passkey): end it.
+        await remove(fresh).catch(async (e2) => {
+          await endSession(fresh).catch(() => undefined);
+          throw e2;
+        });
+      });
+      localStorage.removeItem(TOKEN_KEY);
+    },
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

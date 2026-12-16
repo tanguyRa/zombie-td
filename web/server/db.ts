@@ -152,6 +152,20 @@ export const MIGRATIONS: Migration[] = [
    ALTER TABLE runs ADD COLUMN map_schema INTEGER;
    UPDATE runs SET blocks = '[]';
    DROP TABLE map_chunks;`,
+  // A deleted user's uploaded blocks stay, with no uploader: account_id
+  // becomes nullable, set to null when the user goes (a table rebuild).
+  `CREATE TABLE map_blocks_new (
+     schema      INTEGER NOT NULL,
+     block_id    INTEGER NOT NULL,
+     hash        TEXT NOT NULL,
+     block       TEXT NOT NULL,
+     account_id  TEXT REFERENCES "user" ("id") ON DELETE SET NULL,
+     uploaded_at INTEGER NOT NULL,
+     PRIMARY KEY (schema, block_id, hash)
+   );
+   INSERT INTO map_blocks_new SELECT * FROM map_blocks;
+   DROP TABLE map_blocks;
+   ALTER TABLE map_blocks_new RENAME TO map_blocks;`,
 ];
 
 /// Apply the migrations the database hasn't had yet, each in its own
@@ -395,20 +409,34 @@ export function takeChallenge(db: DatabaseSync, id: string, now: number): Record
   return r && Date.parse(r.expiresAt) > now ? (JSON.parse(r.value) as Record<string, unknown>) : null;
 }
 
-/// The live session a token opens (its id and user), or null. A session
-/// last renewed over a day ago gets another year.
-export function sessionOf(db: DatabaseSync, token: string, now: number): { id: string; userId: string } | null {
-  const s = db.prepare(`SELECT id, userId, expiresAt, updatedAt FROM "session" WHERE token = ?`).get(tokenHash(token)) as
-    | { id: string; userId: string; expiresAt: string; updatedAt: string }
+/// The live session a token opens (its id, user and creation date), or
+/// null. A session last renewed over a day ago gets another year.
+export function sessionOf(db: DatabaseSync, token: string, now: number): { id: string; userId: string; createdAt: string } | null {
+  const s = db.prepare(`SELECT id, userId, createdAt, expiresAt, updatedAt FROM "session" WHERE token = ?`).get(tokenHash(token)) as
+    | { id: string; userId: string; createdAt: string; expiresAt: string; updatedAt: string }
     | undefined;
   if (!s || Date.parse(s.expiresAt) <= now) return null;
   if (now - Date.parse(s.updatedAt) > DAY_MS) db.prepare(`UPDATE "session" SET expiresAt = ?, updatedAt = ? WHERE id = ?`).run(iso(now + SESSION_MS), iso(now), s.id);
-  return { id: s.id, userId: s.userId };
+  return { id: s.id, userId: s.userId, createdAt: s.createdAt };
 }
 
 /// A user's sessions, oldest first.
 export function sessionsOf(db: DatabaseSync, userId: string): { id: string; userAgent: string | null; createdAt: string }[] {
   return db.prepare(`SELECT id, userAgent, createdAt FROM "session" WHERE userId = ? ORDER BY createdAt, id`).all(userId) as never;
+}
+
+/// Delete user `userId` (DECISIONS.md, "Deleting an account"), in one
+/// transaction: its game rows (profile, matches, coverage, issued matches
+/// and their runs) and its pending passkey challenges, then the user, whose
+/// sessions and sign-in methods go by cascade. Its uploaded map blocks stay,
+/// with no uploader (ON DELETE SET NULL).
+export function deleteUser(db: DatabaseSync, userId: string) {
+  transaction(db, () => {
+    db.prepare("DELETE FROM runs WHERE match_id IN (SELECT id FROM issued_matches WHERE account_id = ?)").run(userId);
+    for (const t of ["issued_matches", "matches", "coverage", "profile_state"]) db.prepare(`DELETE FROM ${t} WHERE account_id = ?`).run(userId);
+    db.prepare(`DELETE FROM "verification" WHERE identifier LIKE 'passkey:%' AND json_extract(value, '$.userId') = ?`).run(userId);
+    db.prepare(`DELETE FROM "user" WHERE id = ?`).run(userId);
+  });
 }
 
 /// End one session (by id), or every session of a user (by userId).

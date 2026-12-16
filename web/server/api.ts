@@ -8,6 +8,12 @@
 //                             sessions (the current one marked)
 //   POST /api/me              body { displayName } -> renames a registered
 //                             user (403 registration_required for a guest)
+//   DELETE /api/me            body { displayName: the user's, as typed to
+//                             confirm } -> deletes the registered user and its
+//                             game rows (db.ts deleteUser); 403
+//                             registration_required for a guest, 403
+//                             reauth_required unless this session was created
+//                             in the last LIMITS.reauthMs, 400 wrong_name
 //   POST /api/me/passkeys/<id>/rename  body { name }
 //   POST /api/me/passkeys/<id>/remove  refused (400 last_method) for the
 //                             user's last way to sign in
@@ -104,6 +110,7 @@ import {
   createGuest,
   createSession,
   currentBlocks,
+  deleteUser,
   endSessions,
   issuedTo,
   issueMatch,
@@ -172,6 +179,8 @@ export const LIMITS = {
   passwordFailsPerEmail: 10,
   /// Failed password sign-ins per client IP per window.
   passwordFailsPerIp: 50,
+  /// Deleting an account needs a session at most this old (ms).
+  reauthMs: 5 * 60_000,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -322,7 +331,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null || removePasswordRoute;
   const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify" || path === "/api/auth/password/set";
   const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify" || path === "/api/auth/password/login";
-  if (req.method !== "POST" && !(req.method === "GET" && path === "/api/me")) return false;
+  if (req.method !== "POST" && !((req.method === "GET" || req.method === "DELETE") && path === "/api/me")) return false;
   const limits = { ...LIMITS, ...o.limits };
   const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
   const blocks = path === "/api/blocks" || path === "/api/blocks/lookup";
@@ -385,6 +394,12 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
         const r = removePassword(o.db, account);
         if (r === "unknown") throw new ApiError(404, "no_password", "There is no password to remove.");
         if (r === "last") throw new ApiError(400, "last_method", "This is your last way to sign in: add a passkey before you remove your password.");
+        json(res, 200, { ok: true });
+      } else if (req.method === "DELETE") {
+        requireRegistered(user);
+        if (now - Date.parse(session.createdAt) > limits.reauthMs) throw new ApiError(403, "reauth_required", "Sign in again to delete your account.");
+        if (b.displayName !== user.displayUsername) throw new ApiError(400, "wrong_name", "Type your display name to delete your account.");
+        deleteUser(o.db, account);
         json(res, 200, { ok: true });
       } else if (path === "/api/me") {
         requireRegistered(user);
