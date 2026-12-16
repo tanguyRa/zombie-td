@@ -244,7 +244,7 @@ export const en = {
   "deck.too_many_legendaries": "{count} legendary cards: at most {max} per deck",
   "deck.not_owned": "a card that is not in your collection ({id})",
   "deck.duplicate_instance": "the same card twice ({name})",
-  // The map screen (index.html's data-i18n texts, explore.ts) and the map's
+  // The map screen (index.html's data-t texts, explore.ts) and the map's
   // own controls (MapLibre's locale).
   "map.search": "Search an address or place",
   "map.searchButton": "Search",
@@ -377,6 +377,30 @@ export const en = {
   "verify.future_tick": "action {index} at tick {tick} is past the record's end (tick {end_tick})",
   "verify.illegal_action": "action {index} ({action}) at tick {tick} is illegal: {reason}",
   "verify.cancelled": "replay cancelled at tick {tick}",
+  // {phase} is a refusal.phase.* word, {what} a verify.limitWhat.* or
+  // verify.outcomeWhat.* one (the verifier's English when it has none).
+  "verify.too_long": "attempt {attempt} (wave {wave}) stayed in {phase} for {ticks} ticks, the limit is {max}",
+  "verify.unfinished": "the record ends in {phase} at wave {wave} without being marked abandoned",
+  "verify.limit": "{what} {value} is over the verifier's limit {max}",
+  "verify.limitWhat.actions": "actions",
+  "verify.limitWhat.attempts": "attempts",
+  "verify.limitWhat.retries_and_restarts": "retries and restarts",
+  "verify.limitWhat.ticks": "ticks",
+  "verify.limitWhat.waves_in_the_summary": "waves in the summary",
+  "verify.limitWhat.polyline_points": "polyline points",
+  "verify.limitWhat.list_entries": "list entries",
+  "verify.outcome": "outcome {what}: record says {record}, replay gives {replay}",
+  "verify.outcomeWhat.waves_won": "waves won",
+  "verify.outcomeWhat.retries": "retries",
+  "verify.outcomeWhat.restarts": "restarts",
+  "verify.outcomeWhat.wave_count": "wave count",
+  "verify.outcomeWhat.position": "wave number at position {n}",
+  "verify.outcomeWhat.result": "wave {wave} result",
+  "verify.outcomeWhat.start_civilians": "wave {wave} start civilians",
+  "verify.outcomeWhat.end_civilians": "wave {wave} end civilians",
+  "verify.outcomeWhat.share_saved": "wave {wave} share saved",
+  "verify.outcomeValue.won": "won",
+  "verify.outcomeValue.lost": "lost",
 
   // The card face (ui/cardface.ts). Card names, texts and lines are not
   // here: cards.json holds the English, a catalogue's card section the rest.

@@ -47,7 +47,8 @@ const keyOf = (k: string): Key | null => (Object.hasOwn(en, k) ? (k as Key) : nu
 
 /** A rejection in words, naming the attempt (1-based for people) and what
  *  diverged, with both values; any other rejection worded from its tag and
- *  fields, or the verifier's English message for a tag the catalogue lacks. */
+ *  fields (phase, limit and outcome words through their own keys), or the
+ *  verifier's English message for a tag the catalogue lacks. */
 export function rejectionText(e: VerifyErrorJson, rec: RecordView | null, lang: Language = language): string {
   const t = (key: Key, vars: Record<string, string | number> = {}) => translate(key, vars, lang);
   if (e.error === "diverged" && typeof e.attempt === "number") {
@@ -71,6 +72,26 @@ export function rejectionText(e: VerifyErrorJson, rec: RecordView | null, lang: 
   }
   const reasonKey = keyOf(`verify.${e.error}`);
   const fields = Object.fromEntries(Object.entries(e).map(([k, v]) => [k, String(v)]));
+  // A word the catalogue lacks stays the verifier's English.
+  const word = (key: string, english: string, vars: Record<string, string> = {}) => {
+    const k = keyOf(key);
+    return k ? t(k, vars) : english;
+  };
+  if (typeof e.phase === "string") fields.phase = word(`refusal.phase.${e.phase}`, e.phase.replace(/_/g, " "));
+  if (e.error === "limit") fields.what = word(`verify.limitWhat.${fields.what.replace(/ /g, "_")}`, fields.what);
+  if (e.error === "outcome") {
+    // sim-core names a wave's difference "wave <n> <field>" or "wave number
+    // at position <n>"; the others are one tag each.
+    const english = fields.what;
+    const wave = /^wave (\d+) (result|start civilians|end civilians|share saved)$/.exec(english);
+    const pos = /^wave number at position (\d+)$/.exec(english);
+    fields.what = wave
+      ? word(`verify.outcomeWhat.${wave[2].replace(/ /g, "_")}`, english, { wave: wave[1] })
+      : pos
+        ? word("verify.outcomeWhat.position", english, { n: pos[1] })
+        : word(`verify.outcomeWhat.${english.replace(/ /g, "_")}`, english);
+    if (wave?.[2] === "result") for (const k of ["record", "replay"]) fields[k] = word(`verify.outcomeValue.${fields[k]}`, fields[k]);
+  }
   return t("replay.rejected", { reason: reasonKey ? t(reasonKey, fields) : e.message });
 }
 

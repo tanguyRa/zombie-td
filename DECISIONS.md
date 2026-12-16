@@ -4782,7 +4782,12 @@ never see a language.
   `replay.what.<what>` key, the article included, so French can say
   "l'empreinte de fin"); any other rejection from a `verify.<tag>` key
   filled with its fields, an `illegal_action`'s refusal through the
-  refusals' own `actionErrorText`. A tag with no key (those carrying a
+  refusals' own `actionErrorText`. A `phase` field goes through the
+  refusals' `refusal.phase.*` words, a `limit`'s `what` through
+  `verify.limitWhat.*`, and an `outcome`'s `what` (sim-core's English:
+  a tag, or "wave <n> result" and the like, matched by pattern) through
+  `verify.outcomeWhat.*`, a result's won / lost too; a word with no key
+  stays the verifier's English. A tag with no key (those carrying a
   free-text reason: `bad_record`, `setup`, `bad_shell`, …) shows the
   verifier's English message after the translated "Rejected:".
   The check rows' `result` stays the record's word (the test hook reads

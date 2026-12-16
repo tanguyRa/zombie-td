@@ -79,6 +79,33 @@ describe("replay verdicts in words", () => {
     const odd = { ...ill, reason: { error: "something_new" } } as unknown as VerifyErrorJson;
     expect(rejectionText(odd, GOLDEN, "fr")).toBe("Rejetée : l'action 4 (jouer une carte) au tick 120 est refusée : Grenades is a tactical card: it can only be played during a wave, not during prep");
   });
+  it("words a stage that ran too long with its phase", () => {
+    const e = { error: "too_long", attempt: 0, wave: 1, phase: "prep", ticks: 36001, max: 36000, message: "attempt 0 (wave 1) stayed in prep for 36001 ticks, the limit is 36000" } as unknown as VerifyErrorJson;
+    expect(rejectionText(e, GOLDEN, "en")).toBe(`Rejected: ${e.message}`);
+    expect(rejectionText(e, GOLDEN, "fr")).toBe("Rejetée : la tentative 0 (vague 1) est restée dans la préparation pendant 36001 ticks, la limite est de 36000");
+    const run = { ...e, phase: "running", message: "attempt 0 (wave 1) stayed in a wave in progress for 36001 ticks, the limit is 36000" };
+    expect(rejectionText(run, GOLDEN, "en")).toBe(`Rejected: ${run.message}`);
+  });
+  it("words an unfinished record with its phase", () => {
+    const e = { error: "unfinished", phase: "running", wave: 2, message: "the record ends in a wave in progress at wave 2 without being marked abandoned" } as unknown as VerifyErrorJson;
+    expect(rejectionText(e, GOLDEN, "en")).toBe(`Rejected: ${e.message}`);
+    expect(rejectionText(e, GOLDEN, "fr")).toBe("Rejetée : l'enregistrement se termine pendant une vague en cours à la vague 2 sans être marqué abandonné");
+  });
+  it("words a limit with what is over it", () => {
+    const e = { error: "limit", what: "retries and restarts", value: 65, max: 64, message: "retries and restarts 65 is over the verifier's limit 64" } as unknown as VerifyErrorJson;
+    expect(rejectionText(e, GOLDEN, "en")).toBe(`Rejected: ${e.message}`);
+    expect(rejectionText(e, GOLDEN, "fr")).toBe("Rejetée : vagues rejouées et parties recommencées : 65, au-delà de la limite du vérificateur (64)");
+  });
+  it("words an outcome difference, a wave's field and result included", () => {
+    const out = (what: string, record: string, replay: string) => ({ error: "outcome", what, record, replay, message: "x" }) as VerifyErrorJson;
+    expect(rejectionText(out("wave 3 result", "won", "lost"), GOLDEN, "en")).toBe("Rejected: outcome wave 3 result: record says won, replay gives lost");
+    expect(rejectionText(out("wave 3 result", "won", "lost"), GOLDEN, "fr")).toBe("Rejetée : bilan, résultat de la vague 3 : l'enregistrement indique gagnée, la relecture donne perdue");
+    expect(rejectionText(out("waves_won", "5", "4"), GOLDEN, "fr")).toBe("Rejetée : bilan, vagues gagnées : l'enregistrement indique 5, la relecture donne 4");
+    expect(rejectionText(out("wave number at position 2", "3", "2"), GOLDEN, "fr")).toBe("Rejetée : bilan, numéro de la vague en position 2 : l'enregistrement indique 3, la relecture donne 2");
+    expect(rejectionText(out("wave 4 share saved", "0.5", "0.25"), GOLDEN, "fr")).toBe("Rejetée : bilan, part de civils sauvés à la vague 4 : l'enregistrement indique 0.5, la relecture donne 0.25");
+    // A what the catalogue lacks stays the verifier's English.
+    expect(rejectionText(out("something new", "a", "b"), GOLDEN, "fr")).toBe("Rejetée : bilan, something new : l'enregistrement indique a, la relecture donne b");
+  });
   it("shows the verifier's English message for a tag the catalogue lacks", () => {
     const bad: VerifyErrorJson = { error: "bad_record", reason: "abandoned yet won", message: "bad record: abandoned yet won" };
     expect(rejectionText(bad, GOLDEN, "fr")).toBe("Rejetée : bad record: abandoned yet won");
