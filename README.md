@@ -218,6 +218,11 @@ the VPS, in a `.env` beside `deploy/compose.yml`), "Continue with Google"
 registers a guest or signs in to the user linked to that Google account,
 and a registered user links or unlinks Google
 (`POST /api/auth/google/start`, `GET /api/auth/google/callback`, `POST /api/auth/google/finish`).
+With `AUTH_SECRET` set (any long random string, e.g. `openssl rand -base64
+32`, in the same `.env`; never changed once in use, as the authenticator
+secrets are sealed under it), a player with a password turns on an
+authenticator app, and a password sign-in then also asks for its 6-digit
+code or a backup code (`POST /api/auth/totp/{setup,enable,backup-codes,disable}`).
 A guest with progress signing in is asked whether to merge into the
 account (`POST /api/me/merge`). The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from

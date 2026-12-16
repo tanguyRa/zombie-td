@@ -1210,8 +1210,8 @@ Every choice the spec left open, and every simplification, in one place.
   but `GET /api/me` only shows it while a password is set.
 - **The email is only a sign-in name**: never verified, never mailed,
   never shown to other players, so there is no reset by email. A player
-  who forgot its password signs in another way (a passkey, Google, later
-  backup codes) and sets a new one; the Account section says so.
+  who forgot its password signs in another way (a passkey or Google) and
+  sets a new one; the Account section says so.
 - **Password hashes are Better Auth's exact format** (`server/password.ts`,
   node's `crypto.scrypt`, no dependency): scrypt N=16384, r=16, p=1, a
   64-byte key, over the NFKC-normalised password, salted with a random
@@ -1219,13 +1219,49 @@ Every choice the spec left open, and every simplification, in one place.
   stored as `salt:hexkey` and compared with `timingSafeEqual`, so a move
   to Better Auth keeps every password. A unit test checks it against a
   vector from Python's `hashlib.scrypt`.
+- **Authenticator codes are a second factor on the password sign-in
+  only** (`web/server/totp.ts`, routes in `api.ts`): a passkey is already
+  two factors, and Google's sign-in is Google's, so neither asks. TOTP per
+  RFC 6238 on `node:crypto`, no library: HMAC-SHA1, 6 digits, 30 s, one
+  step of drift either side, a 20-byte secret in base32. `POST
+  /api/auth/totp/setup` (a user with a password) writes an unverified
+  `"twoFactor"` row and answers the secret and its `otpauth://` URI
+  (issuer "Zombie TD", the display name as the account); `enable { code }`
+  checks a first code, marks the row `verified`, sets
+  `"user".twoFactorEnabled` and answers 10 backup codes (`xxxxx-xxxxx`,
+  hex), shown once. Setting up again while on is refused (400
+  `two_factor_on`), so a stolen session can't swap the secret.
+  `/api/auth/password/login` then answers `{ twoFactorRequired: true }`
+  (no session) to a right password without `otp`, and the browser asks for
+  the code or a backup code and sends it with the email and password again
+  (the delete-account re-sign-in asks with a prompt). A backup code
+  counts wherever a code is asked (case and dash ignored) and is then
+  removed from the list. Turning it off (`disable`) and regenerating the
+  backup codes (`backup-codes`) need a current code too. Every code check
+  shares one lockout: 5 wrong codes in a row (`LIMITS.twoFactorFails`) set
+  `lockedUntil` 15 minutes ahead (`LIMITS.twoFactorLockMs`, 429
+  `two_factor_locked`, even for a right code), in the row's
+  `failedVerificationCount` and `lockedUntil`, so a restart keeps it; a
+  right code resets the run. A code is not refused for being used twice
+  within its window (no replay list): the lockout bounds guessing.
+  Removing the password leaves the authenticator as it is, for when one is
+  set again.
+- **The authenticator's secret and backup codes are sealed under
+  `AUTH_SECRET`**: AES-256-GCM, the key the SHA-256 of `AUTH_SECRET`, each
+  value stored as base64url of a random 12-byte IV, the ciphertext and the
+  16-byte tag, in Better Auth's `secret` and `backupCodes` columns (the
+  codes as a sealed JSON list) but in our own format, so a leaked database
+  holds no usable secret or code. Without `AUTH_SECRET` the routes are off
+  (404) and `GET /api/me`'s `twoFactorOffered` is false; it must never
+  change once in use, or no stored secret opens and every code is refused.
 - **Deleting an account** (`DELETE /api/me`, "Delete account" in a
   registered player's Account section): only a registered user (a guest
   answers 403 `registration_required`: "Sign out" already discards one),
   and only from a session created in the last 5 minutes
   (`LIMITS.reauthMs`), else 403 `reauth_required` and nothing is deleted;
   the browser then signs in again, with the password typed beside the
-  button if the user has one and typed it, else with a passkey, and
+  button if the user has one and typed it (and its authenticator code,
+  asked for when it is on), else with a passkey, and
   retries under that new session. The UI warns that it can't be undone,
   then asks for the display name, which the request carries and the server
   checks (400 `wrong_name`), so a sign-in again with another account's

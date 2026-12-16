@@ -14,7 +14,8 @@
 // "Continue with Google" (`startGoogle`) leaves for Google's page; the
 // server's callback page hands Google's code and state back under
 // GOOGLE_RESULT_KEY, and the game finishes with them (`finishGoogle`).
-// An email and a password do the same (`setPassword`, `signInWithPassword`).
+// An email and a password do the same (`setPassword`, `signInWithPassword`),
+// and an authenticator app protects that password (`setupAuthenticator`).
 // The guest left there may be merged into the account (`mergeGuest`).
 // A registered user deletes its account (`deleteAccount`), signing in again
 // first when its session is over 5 minutes old.
@@ -53,6 +54,8 @@ export interface Me {
   name: string;
   /// Whether the server offers sign-in with Google.
   googleSignIn: boolean;
+  /// Whether the server offers authenticator codes (it has AUTH_SECRET).
+  twoFactorOffered: boolean;
   methods: { passkeys: { id: string; name: string | null; createdAt: string; synced: boolean }[]; password: boolean; google: boolean; twoFactor: boolean };
   sessions: { id: string; userAgent: string | null; createdAt: string; current: boolean }[];
 }
@@ -98,6 +101,14 @@ export type RemoteProfile = ProfileService & {
   /// this browser's user. Refused (ProfileError) unless this session started it.
   finishGoogle(back: GoogleResult): Promise<{ token: string; displayName: string } | { linked: true }>;
   unlinkGoogle(): Promise<void>;
+  /// An authenticator app on the password sign-in (DECISIONS.md,
+  /// "Authenticator codes"): a new secret and its otpauth URI, on once
+  /// `enableAuthenticator` gets a first code; both answer the 10 backup
+  /// codes, as does `newBackupCodes`. The last three need a current code.
+  setupAuthenticator(): Promise<{ secret: string; uri: string }>;
+  enableAuthenticator(code: string): Promise<string[]>;
+  newBackupCodes(code: string): Promise<string[]>;
+  disableAuthenticator(code: string): Promise<void>;
 };
 
 /// What Google's callback page leaves in localStorage for the game: what
@@ -202,10 +213,12 @@ export async function signInWithPasskey(autofill = false): Promise<{ token: stri
   return (await post("/api/auth/passkey/login/verify", null, { challengeId, response })) as { token: string; displayName: string };
 }
 
-/// Sign in with an email and a password: the token of the new session, not
-/// yet this browser's, and the account's display name.
-export async function signInWithPassword(email: string, password: string): Promise<{ token: string; displayName: string }> {
-  return (await post("/api/auth/password/login", null, { email, password })) as { token: string; displayName: string };
+/// Sign in with an email and a password (and `otp`, an authenticator or
+/// backup code, once the account asks for one): the token of the new
+/// session, not yet this browser's, and the account's display name; or
+/// twoFactorRequired, when the password is right but a code is needed.
+export async function signInWithPassword(email: string, password: string, otp?: string): Promise<{ token: string; displayName: string } | { twoFactorRequired: true }> {
+  return (await post("/api/auth/password/login", null, { email, password, otp })) as { token: string; displayName: string } | { twoFactorRequired: true };
 }
 
 /// End the session of `token` (a sign-in the player turned down).
@@ -270,6 +283,10 @@ export async function remoteProfile(): Promise<RemoteProfile> {
     startGoogle: async () => location.assign(((await post("/api/auth/google/start", token)) as { url: string }).url),
     finishGoogle: async (back) => (await post("/api/auth/google/finish", token, back)) as { token: string; displayName: string } | { linked: true },
     unlinkGoogle: async () => void (await post("/api/me/google/unlink", token)),
+    setupAuthenticator: async () => (await post("/api/auth/totp/setup", token)) as { secret: string; uri: string },
+    enableAuthenticator: async (code) => ((await post("/api/auth/totp/enable", token, { code })) as { backupCodes: string[] }).backupCodes,
+    newBackupCodes: async (code) => ((await post("/api/auth/totp/backup-codes", token, { code })) as { backupCodes: string[] }).backupCodes,
+    disableAuthenticator: async (code) => void (await post("/api/auth/totp/disable", token, { code })),
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

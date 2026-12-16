@@ -33,9 +33,24 @@
 //                             password; 400 email_taken, bad_email,
 //                             bad_password, or password_refused (the current
 //                             password is wrong)
-//   POST /api/auth/password/login  (no auth) body { email, password } ->
-//                             { token, displayName }: a new session, or 400
-//                             password_refused (wrong password or unknown email)
+//   POST /api/auth/password/login  (no auth) body { email, password, otp
+//                             (an authenticator or backup code) } -> { token,
+//                             displayName }: a new session, or 400
+//                             password_refused (wrong password or unknown
+//                             email); with an authenticator on, a right
+//                             password without otp answers
+//                             { twoFactorRequired: true } (no session), and a
+//                             wrong otp 400 code_refused
+//   POST /api/auth/totp/setup  -> { secret, uri }: a new authenticator
+//                             secret, not on yet (DECISIONS.md,
+//                             "Authenticator codes"); 400 no_password,
+//                             two_factor_on
+//   POST /api/auth/totp/enable  body { code } -> { backupCodes }: turned on
+//   POST /api/auth/totp/backup-codes  body { code } -> { backupCodes }: new ones
+//   POST /api/auth/totp/disable  body { code } -> turned off
+//                             (the last three: 400 code_refused, and 429
+//                             two_factor_locked after LIMITS.twoFactorFails
+//                             wrong codes in a row; off without AUTH_SECRET)
 //   POST /api/me/password/remove  refused (400 last_method) for the user's
 //                             last way to sign in
 //   POST /api/auth/google/start  -> { url }: Google's sign-in page, for this
@@ -143,6 +158,7 @@ import {
   passkeyUsed,
   passwordOf,
   putChallenge,
+  putTwoFactor,
   putVerification,
   removePasskey,
   removePassword,
@@ -157,12 +173,15 @@ import {
   storeRun,
   takeChallenge,
   takeVerification,
+  twoFactorOf,
   unclaimedCentres,
   unlinkGoogle,
+  updateTwoFactor,
   userOf,
   type User,
 } from "./db";
 import { hashPassword, verifyPassword } from "./password";
+import { base32, checkTotp, open as unseal, seal } from "./totp";
 import { Verifier, type Verdict, type VerifyJob } from "./verifier";
 
 /// The server's limits (DECISIONS.md, "Rate and size limits").
@@ -210,6 +229,11 @@ export const LIMITS = {
   reauthMs: 5 * 60_000,
   /// Guests one user may merge into its profile per window.
   mergesPerUser: 5,
+  /// Wrong authenticator or backup codes in a row that lock a user's code
+  /// check (DECISIONS.md, "Authenticator codes").
+  twoFactorFails: 5,
+  /// How long that lock lasts (ms).
+  twoFactorLockMs: 15 * 60_000,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -236,6 +260,8 @@ export interface ApiOptions {
   /// Sign in with Google (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET); off
   /// without it. `tokenUrl` is Google's token endpoint unless a test fakes it.
   google?: { clientId: string; clientSecret: string; tokenUrl?: string };
+  /// AUTH_SECRET: authenticator codes are sealed under it; off without it.
+  authSecret?: string;
 }
 
 /// Google's OAuth endpoints (authorization code with PKCE).
@@ -371,6 +397,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify" || path === "/api/auth/password/set";
   const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify" || path === "/api/auth/password/login";
   const callback = path === "/api/auth/google/callback";
+  const totp = o.authSecret ? /^\/api\/auth\/totp\/(setup|enable|disable|backup-codes)$/.exec(path)?.[1] : undefined;
   if (req.method !== "POST" && !((req.method === "GET" || req.method === "DELETE") && path === "/api/me") && !(req.method === "GET" && callback)) return false;
   if (callback) {
     if (!o.google) return false;
@@ -394,7 +421,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     return true;
   }
   const method = path.startsWith("/api/rpc/") ? path.slice("/api/rpc/".length) : null;
-  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks && !register && !login && !((path === "/api/auth/google/start" || path === "/api/auth/google/finish") && o.google)) return false;
+  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks && !register && !login && !totp && !((path === "/api/auth/google/start" || path === "/api/auth/google/finish") && o.google)) return false;
   const body = async () => {
     try {
       return ((await readJson(req, maxBody)) ?? {}) as Record<string, unknown>;
@@ -426,10 +453,19 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     const passkeys = passkeysOf(o.db, account).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, synced: p.backedUp === 1 }));
     const email = passwordOf(o.db, "id", account)?.email ?? null;
     const google = o.db.prepare(`SELECT 1 FROM "account" WHERE providerId = 'google' AND userId = ?`).get(account) !== undefined;
-    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, name: user.name, email, googleSignIn: !!o.google, methods: { passkeys, password: email !== null, google, twoFactor: false }, sessions });
+    json(res, 200, {
+      registered: !user.isAnonymous,
+      displayName: user.displayUsername,
+      name: user.name,
+      email,
+      googleSignIn: !!o.google,
+      twoFactorOffered: !!o.authSecret,
+      methods: { passkeys, password: email !== null, google, twoFactor: user.twoFactorEnabled === 1 },
+      sessions,
+    });
     return true;
   }
-  if (register || path === "/api/me" || passkeyRoute || removePasswordRoute || merge) {
+  if (register || path === "/api/me" || passkeyRoute || removePasswordRoute || merge || totp) {
     try {
       const user = userOf(o.db, account);
       const b = await body();
@@ -443,7 +479,8 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
         await open(guest.userId); // both profiles exist and are on the current schema
         mergeGuest(o.db, account, guest.userId);
         json(res, 200, { ok: true });
-      } else if (path === "/api/auth/password/set") await setPasswordRoute(o, res, user, b);
+      } else if (totp) authenticatorRoute(o, o.authSecret!, res, user, totp, b);
+      else if (path === "/api/auth/password/set") await setPasswordRoute(o, res, user, b);
       else if (register) await passkeyRegister(o, req, res, user, path.endsWith("/options"), b);
       else if (removePasswordRoute) {
         const r = removePassword(o.db, account);
@@ -670,7 +707,70 @@ async function passwordLogin(o: ApiOptions, req: http.IncomingMessage, res: http
     throw passwordRefused();
   }
   accountOfRequest.set(req, found.userId);
-  json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null), displayName: userOf(o.db, found.userId).displayUsername });
+  const user = userOf(o.db, found.userId);
+  if (user.twoFactorEnabled) {
+    if (!b.otp) return json(res, 200, { twoFactorRequired: true });
+    checkCode(o, user.id, b.otp);
+  }
+  json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null), displayName: user.displayUsername });
+}
+
+const codeRefused = () => new ApiError(400, "code_refused", "Wrong code.");
+const newBackupCodes = () => Array.from({ length: 10 }, () => randomBytes(5).toString("hex").replace(/^.{5}/, "$&-"));
+const normCode = (c: string) => c.toLowerCase().replace(/[\s-]/g, "");
+
+/// Check `code` against user `userId`'s authenticator (DECISIONS.md,
+/// "Authenticator codes"): a code of its secret, or one of its backup codes,
+/// then used up. A wrong one answers 400 code_refused; LIMITS.twoFactorFails
+/// in a row lock the check for LIMITS.twoFactorLockMs (429
+/// two_factor_locked), kept in the row so a restart keeps it.
+function checkCode(o: ApiOptions, userId: string, code: unknown) {
+  const limits = { ...LIMITS, ...o.limits };
+  const now = (o.now ?? Date.now)();
+  const row = twoFactorOf(o.db, userId);
+  if (!row || !o.authSecret) throw codeRefused();
+  const locked = row.lockedUntil ? Date.parse(row.lockedUntil) - now : 0;
+  if (locked > 0) throw new ApiError(429, "two_factor_locked", `Too many wrong codes: try again in ${Math.ceil(locked / 60_000)} min.`);
+  const typed = typeof code === "string" ? code : "";
+  const codes = JSON.parse(unseal(o.authSecret, row.backupCodes)) as string[];
+  const left = codes.filter((c) => normCode(c) !== normCode(typed));
+  const ok = checkTotp(unseal(o.authSecret, row.secret), typed, now) || left.length < codes.length;
+  const fails = ok ? 0 : (row.failedVerificationCount ?? 0) + 1;
+  const lock = fails >= limits.twoFactorFails;
+  updateTwoFactor(o.db, userId, {
+    backupCodes: left.length < codes.length ? seal(o.authSecret, JSON.stringify(left)) : row.backupCodes,
+    failedVerificationCount: lock ? 0 : fails,
+    lockedUntil: lock ? new Date(now + limits.twoFactorLockMs).toISOString() : null,
+  });
+  if (!ok) throw codeRefused();
+}
+
+/// The authenticator routes of a user with a password (DECISIONS.md,
+/// "Authenticator codes"): set up a secret (not on until a first code), turn
+/// it on, regenerate the backup codes, turn it off; the last three need a
+/// current code.
+function authenticatorRoute(o: ApiOptions, authSecret: string, res: http.ServerResponse, user: User, route: string, b: Record<string, unknown>) {
+  if (route === "setup") {
+    if (!passwordOf(o.db, "id", user.id)) throw new ApiError(400, "no_password", "Set a password first: an authenticator app protects your password sign-in.");
+    if (user.twoFactorEnabled) throw new ApiError(400, "two_factor_on", "Your authenticator app is already on.");
+    const secret = base32(randomBytes(20));
+    putTwoFactor(o.db, user.id, { secret: seal(authSecret, secret), backupCodes: seal(authSecret, "[]"), verified: false });
+    const label = `${encodeURIComponent("Zombie TD")}:${encodeURIComponent(user.displayUsername ?? user.name)}`;
+    return json(res, 200, { secret, uri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent("Zombie TD")}` });
+  }
+  const row = twoFactorOf(o.db, user.id);
+  if (route === "enable" && (!row || row.verified)) throw new ApiError(400, "no_setup", "Set up your authenticator app first.");
+  if (route !== "enable" && !user.twoFactorEnabled) throw new ApiError(400, "two_factor_off", "Your authenticator app is off.");
+  checkCode(o, user.id, b.code);
+  if (route === "disable") {
+    putTwoFactor(o.db, user.id, null);
+    return json(res, 200, { ok: true });
+  }
+  const codes = newBackupCodes();
+  const sealed = seal(authSecret, JSON.stringify(codes));
+  if (route === "enable") putTwoFactor(o.db, user.id, { secret: row!.secret, backupCodes: sealed, verified: true });
+  else updateTwoFactor(o.db, user.id, { backupCodes: sealed, failedVerificationCount: 0, lockedUntil: null });
+  json(res, 200, { backupCodes: codes });
 }
 
 /// Start a Google sign-in for session `sessionId`: Google's URL, with a new

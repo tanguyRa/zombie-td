@@ -137,6 +137,8 @@ const CODES: Record<string, Key> = {
   password_refused: "account.passwordRefused",
   wrong_name: "account.wrongName",
   google_refused: "account.googleRefused",
+  code_refused: "account.codeRefused",
+  two_factor_locked: "account.codeLocked",
 };
 
 /** Any error for the player, in `lang`: a profile or server error by its

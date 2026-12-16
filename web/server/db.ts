@@ -259,10 +259,12 @@ export interface User {
   /// The display name, or (registered through Google with a taken name)
   /// the one Google's name suggests, until the user picks one.
   name: string;
+  /// 1 once an authenticator app is on (DECISIONS.md, "Authenticator codes").
+  twoFactorEnabled: number;
 }
 
 export function userOf(db: DatabaseSync, id: string): User {
-  return db.prepare(`SELECT id, isAnonymous, displayUsername, name FROM "user" WHERE id = ?`).get(id) as unknown as User;
+  return db.prepare(`SELECT id, isAnonymous, displayUsername, name, twoFactorEnabled FROM "user" WHERE id = ?`).get(id) as unknown as User;
 }
 
 /// Name user `userId` (`displayUsername` as typed, `username` lowercased:
@@ -392,6 +394,36 @@ export function removePassword(db: DatabaseSync, userId: string): "removed" | "u
     db.prepare(`DELETE FROM "account" WHERE userId = ? AND providerId = 'credential'`).run(userId);
     return "removed";
   });
+}
+
+/// A user's "twoFactor" row (DECISIONS.md, "Authenticator codes"): its
+/// sealed secret and backup codes (a JSON list), whether a first code
+/// turned it on, and its lockout.
+export interface TwoFactor {
+  secret: string;
+  backupCodes: string;
+  verified: number;
+  failedVerificationCount: number;
+  lockedUntil: string | null;
+}
+
+export function twoFactorOf(db: DatabaseSync, userId: string): TwoFactor | undefined {
+  return db.prepare(`SELECT secret, backupCodes, verified, failedVerificationCount, lockedUntil FROM "twoFactor" WHERE userId = ?`).get(userId) as TwoFactor | undefined;
+}
+
+/// Replace user `userId`'s "twoFactor" row with `row` (none: removed), and
+/// set `twoFactorEnabled` to whether it is verified, in one transaction.
+export function putTwoFactor(db: DatabaseSync, userId: string, row: { secret: string; backupCodes: string; verified: boolean } | null) {
+  transaction(db, () => {
+    db.prepare(`DELETE FROM "twoFactor" WHERE userId = ?`).run(userId);
+    if (row) db.prepare(`INSERT INTO "twoFactor" (id, secret, backupCodes, userId, verified, failedVerificationCount) VALUES (?, ?, ?, ?, ?, 0)`).run(randomUUID(), row.secret, row.backupCodes, userId, row.verified ? 1 : 0);
+    db.prepare(`UPDATE "user" SET twoFactorEnabled = ? WHERE id = ?`).run(row?.verified ? 1 : 0, userId);
+  });
+}
+
+/// Update user `userId`'s backup codes or lockout.
+export function updateTwoFactor(db: DatabaseSync, userId: string, f: Pick<TwoFactor, "backupCodes" | "failedVerificationCount" | "lockedUntil">) {
+  db.prepare(`UPDATE "twoFactor" SET backupCodes = ?, failedVerificationCount = ?, lockedUntil = ? WHERE userId = ?`).run(f.backupCodes, f.failedVerificationCount, f.lockedUntil, userId);
 }
 
 /// A WebAuthn challenge's lifetime (DECISIONS.md, "Passkeys").

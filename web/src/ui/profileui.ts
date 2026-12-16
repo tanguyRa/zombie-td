@@ -906,7 +906,7 @@ export class ProfileUi {
   // password"). A guest: create an account with a passkey or an email and
   // a password, sign in with either, its recovery code to copy
   // and a field to switch to another guest's code. A registered user: its
-  // display name, passkeys, password and sessions. Both: sign out (here or
+  // display name, passkeys, password, authenticator app and sessions. Both: sign out (here or
   // everywhere).
   private async accountView(profile: RemoteProfile): Promise<HTMLElement> {
     const me = await profile.me();
@@ -1009,6 +1009,16 @@ export class ProfileUi {
       .catch((e) => void (isAbort(e) || (status.textContent = accountError(e))));
     const loginEmail = el("input", { id: "pa-login-email", type: "email", autocomplete: "username", placeholder: translate("account.email"), "aria-label": translate("account.email") });
     const loginPassword = el("input", { id: "pa-login-password", type: "password", autocomplete: "current-password", placeholder: translate("account.password"), "aria-label": translate("account.password") });
+    // Shown once the password is right but the account's authenticator app
+    // asks for its code (DECISIONS.md, "Authenticator codes").
+    const loginOtp = el("input", { id: "pa-login-otp", type: "text", inputmode: "numeric", autocomplete: "one-time-code", hidden: "", placeholder: translate("account.totpCode"), "aria-label": translate("account.totpCode") });
+    const passwordSignIn = async () => {
+      const r = await signInWithPassword(loginEmail.value, loginPassword.value, loginOtp.value || undefined);
+      if ("token" in r) return signIn(r);
+      loginOtp.hidden = false;
+      loginOtp.focus();
+      status.textContent = translate("account.codeNeeded");
+    };
     const other = el("input", { id: "pa-other", type: "text", autocomplete: "off", "aria-label": translate("account.other") });
     const use = button(translate("account.use"), { id: "pa-use", class: "small" }, () => {
       void this.track(
@@ -1038,7 +1048,7 @@ export class ProfileUi {
         field,
         button(translate("account.signIn"), { id: "pa-sign-in", class: "small" }, () => act(async () => signIn(await signInWithPasskey()))),
       ),
-      el("div", { class: "p-row" }, loginEmail, loginPassword, button(translate("account.signInWithPassword"), { id: "pa-login", class: "small" }, () => act(async () => signIn(await signInWithPassword(loginEmail.value, loginPassword.value))))),
+      el("div", { class: "p-row" }, loginEmail, loginPassword, loginOtp, button(translate("account.signInWithPassword"), { id: "pa-login", class: "small" }, () => act(passwordSignIn))),
       me.googleSignIn ? el("p", { class: "hint", text: translate("account.googleHint") }) : null,
       me.googleSignIn ? el("div", { class: "p-row" }, button(translate("account.google"), { id: "pa-google", class: "small" }, () => act(() => profile.startGoogle()))) : null,
       el("p", { class: "hint", text: translate("account.intro") }),
@@ -1126,6 +1136,13 @@ export class ProfileUi {
     const deletePassword = me.email
       ? el("input", { id: "pa-delete-password", type: "password", autocomplete: "current-password", placeholder: translate("account.deletePassword"), "aria-label": translate("account.deletePassword") })
       : null;
+    // A password sign-in again: the authenticator app's code asked for when needed.
+    const passwordToken = async (password: string) => {
+      let r = await signInWithPassword(me.email!, password);
+      if (!("token" in r)) r = await signInWithPassword(me.email!, password, prompt(translate("account.codePrompt")) ?? undefined);
+      if (!("token" in r)) throw new Error(translate("account.codeNeeded"));
+      return r.token;
+    };
     const remove = button(translate("account.delete"), { id: "pa-delete", class: "small" }, () =>
       act(async () => {
         if (!confirm(translate("account.confirmDelete"))) return;
@@ -1135,11 +1152,60 @@ export class ProfileUi {
         await profile.deleteAccount(typed, () => {
           status.textContent = translate("account.reauth");
           if (me.methods.google && !me.methods.passkeys.length && !deletePassword) throw new Error(translate("account.reauthGoogle"));
-          return deletePassword?.value ? signInWithPassword(me.email!, deletePassword.value).then((r) => r.token) : signInWithPasskey().then((r) => r.token);
+          return deletePassword?.value ? passwordToken(deletePassword.value) : signInWithPasskey().then((r) => r.token);
         });
         await reopen();
       }),
     );
+    // An authenticator app on the password sign-in (DECISIONS.md,
+    // "Authenticator codes"): set up (the otpauth link and the secret as
+    // text), turned on by a first code; the backup codes shown once.
+    const totpArea = el("div", { id: "pa-totp" });
+    const totpCode = () => el("input", { id: "pa-totp-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: translate("account.totpCode"), "aria-label": translate("account.totpCode") });
+    const showBackupCodes = (codes: string[]) => {
+      const list = el("textarea", { id: "pa-totp-backup", readonly: "", rows: "5", "aria-label": translate("account.backupCodes") });
+      list.value = codes.join("\n");
+      const copy = button(translate("account.copyCodes"), { id: "pa-totp-copy", class: "small" }, () => {
+        list.select();
+        navigator.clipboard.writeText(list.value).then(
+          () => (status.textContent = translate("account.codesCopied")),
+          () => (status.textContent = translate("account.codesByHand")),
+        );
+      });
+      totpArea.replaceChildren(el("p", { class: "hint", text: translate("account.backupCodesHint") }), list, el("div", { class: "p-row" }, copy, button(translate("account.done"), { id: "pa-totp-done", class: "small" }, () => act(done))));
+    };
+    if (me.methods.twoFactor) {
+      const code = totpCode();
+      totpArea.append(
+        el("p", { class: "hint", text: translate("account.totpOn") }),
+        el(
+          "div",
+          { class: "p-row" },
+          code,
+          button(translate("account.totpRegenerate"), { id: "pa-totp-regen", class: "small" }, () => act(async () => showBackupCodes(await profile.newBackupCodes(code.value)))),
+          button(translate("account.totpDisable"), { id: "pa-totp-disable", class: "small" }, () =>
+            act(async () => {
+              await profile.disableAuthenticator(code.value);
+              await done();
+            }),
+          ),
+        ),
+      );
+    } else {
+      const setup = button(translate("account.totpSetup"), { id: "pa-totp-setup", class: "small" }, () =>
+        act(async () => {
+          const { secret, uri } = await profile.setupAuthenticator();
+          const code = totpCode();
+          totpArea.replaceChildren(
+            el("p", { class: "hint", text: translate("account.totpScan") }),
+            el("p", {}, el("a", { id: "pa-totp-uri", href: uri, text: translate("account.totpOpen") })),
+            el("div", { class: "p-row" }, el("input", { id: "pa-totp-secret", type: "text", readonly: "", value: secret, "aria-label": translate("account.totpSecret") })),
+            el("div", { class: "p-row" }, code, button(translate("account.totpEnable"), { id: "pa-totp-enable", class: "small" }, () => act(async () => showBackupCodes(await profile.enableAuthenticator(code.value))))),
+          );
+        }),
+      );
+      totpArea.append(el("p", { class: "hint", text: translate("account.totpHint") }), el("div", { class: "p-row" }, setup));
+    }
     const sessions = el("ul", { id: "pa-sessions" });
     for (const s of me.sessions) sessions.append(el("li", { class: s.current ? "current" : undefined, text: translate(s.current ? "account.sessionCurrent" : "account.session", { browser: s.userAgent ?? "?", date: day(s.createdAt) }) }));
     return el(
@@ -1183,6 +1249,8 @@ export class ProfileUi {
             )
           : null,
       ),
+      me.twoFactorOffered && me.email ? el("h4", { text: translate("account.totpTitle") }) : null,
+      me.twoFactorOffered && me.email ? totpArea : null,
       ...google,
       el("h4", { text: translate("account.sessions") }),
       sessions,

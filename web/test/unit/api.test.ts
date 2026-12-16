@@ -18,6 +18,7 @@ import { createServer, googleFromEnv } from "../../server/main";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
 import { requireRegistered, type ApiOptions } from "../../server/api";
 import { hashPassword, verifyPassword } from "../../server/password";
+import { open, totp } from "../../server/totp";
 import { Authenticator } from "./authenticator";
 import { FakeClock, T0, summary } from "./profile_helpers";
 import { DEFAULT_TABLES, populationMultiplier } from "../../src/profile/data";
@@ -203,6 +204,7 @@ describe("sessions", () => {
       name: "Guest",
       email: null,
       googleSignIn: false,
+      twoFactorOffered: false,
       methods: { passkeys: [], password: false, google: false, twoFactor: false },
       sessions: [
         { id: expect.any(String), userAgent: "Browser A", createdAt: new Date(T0).toISOString(), current: true },
@@ -1167,6 +1169,152 @@ describe("email and password", () => {
   });
 });
 
+describe("authenticator codes", () => {
+  const AUTH_SECRET = "zt-test-auth-secret";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const answer = async (res: Response): Promise<any> => ({ status: res.status, ...(await res.json()) });
+
+  /// A server with authenticator codes on, on a clock the test moves, and a
+  /// user registered with a password whose authenticator is set up and on:
+  /// its token, its secret and its backup codes.
+  async function withAuthenticator(opts: Partial<ApiOptions> = {}) {
+    const clock = { t: T0 };
+    const db = opts.db ?? openDb(":memory:");
+    const s = await start({ db, now: () => clock.t, authSecret: AUTH_SECRET, ...opts });
+    const a = await s.account();
+    expect((await s.post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, a.token)).status).toBe(200);
+    const setup = await answer(await s.post("/api/auth/totp/setup", null, a.token));
+    expect(setup.status).toBe(200);
+    const enabled = await answer(await s.post("/api/auth/totp/enable", { code: totp(setup.secret, clock.t) }, a.token));
+    expect(enabled.status).toBe(200);
+    const login = async (body: object) => answer(await s.post("/api/auth/password/login", { email: "owl@example.com", password: "ten chars!", ...body }));
+    const code = () => totp(setup.secret, clock.t);
+    return { ...s, db, clock, token: a.token, secret: setup.secret as string, backupCodes: enabled.backupCodes as string[], login, code };
+  }
+
+  it("sets up with a secret and its otpauth URI, turns on with a first code and answers 10 backup codes; the database holds neither in plain", async () => {
+    const db = openDb(":memory:");
+    const { post, me, account } = await start({ db, now: () => T0, authSecret: AUTH_SECRET });
+    const a = await account();
+    // A guest has no password to protect.
+    expect(await answer(await post("/api/auth/totp/setup", null, a.token))).toMatchObject({ status: 400, code: "no_password" });
+    expect((await post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, a.token)).status).toBe(200);
+    expect(await me(a.token)).toMatchObject({ twoFactorOffered: true, methods: { twoFactor: false } });
+
+    const setup = await answer(await post("/api/auth/totp/setup", null, a.token));
+    expect(setup.secret).toMatch(/^[A-Z2-7]{32}$/);
+    expect(setup.uri).toBe(`otpauth://totp/Zombie%20TD:Night_Owl?secret=${setup.secret}&issuer=Zombie%20TD`);
+    const row = () => db.prepare(`SELECT * FROM "twoFactor"`).get() as Record<string, unknown>;
+    const enabled = () => (db.prepare(`SELECT twoFactorEnabled FROM "user"`).get() as { twoFactorEnabled: number }).twoFactorEnabled;
+    expect(row()).toMatchObject({ verified: 0, failedVerificationCount: 0, lockedUntil: null });
+    expect(enabled()).toBe(0);
+    // Set up but not on: a sign-in asks for no code.
+    expect((await answer(await post("/api/auth/password/login", { email: "owl@example.com", password: "ten chars!" }))).token).toBeTruthy();
+
+    // A wrong first code turns nothing on.
+    const wrong = totp(setup.secret, T0) === "000000" ? "111111" : "000000";
+    expect(await answer(await post("/api/auth/totp/enable", { code: wrong }, a.token))).toMatchObject({ status: 400, code: "code_refused" });
+    expect(enabled()).toBe(0);
+    const on = await answer(await post("/api/auth/totp/enable", { code: totp(setup.secret, T0) }, a.token));
+    expect(on.status).toBe(200);
+    expect(on.backupCodes).toHaveLength(10);
+    expect(new Set(on.backupCodes).size).toBe(10);
+    for (const c of on.backupCodes) expect(c).toMatch(/^[0-9a-f]{5}-[0-9a-f]{5}$/);
+    expect(row()).toMatchObject({ verified: 1 });
+    expect(enabled()).toBe(1);
+    expect(await me(a.token)).toMatchObject({ methods: { twoFactor: true } });
+    // Once on, setting up again (a new secret without a code) is refused.
+    expect(await answer(await post("/api/auth/totp/setup", null, a.token))).toMatchObject({ status: 400, code: "two_factor_on" });
+
+    // No plain secret or backup code anywhere in the database.
+    const dump = JSON.stringify(["user", "account", "twoFactor", "verification", "session"].map((t) => db.prepare(`SELECT * FROM "${t}"`).all()));
+    for (const plain of [setup.secret, ...on.backupCodes, ...on.backupCodes.map((c: string) => c.replace("-", ""))]) expect(dump).not.toContain(plain);
+  });
+
+  it("a right password without a code answers twoFactorRequired and creates no session; with a right code, a session; a passkey sign-in asks for no code", async () => {
+    const { base, post, db, login, code, token } = await withAuthenticator();
+    const sessions = () => (db.prepare(`SELECT count(*) AS n FROM "session"`).get() as { n: number }).n;
+    const before = sessions();
+    expect(await login({})).toEqual({ status: 200, twoFactorRequired: true });
+    expect(await login({ otp: "" })).toEqual({ status: 200, twoFactorRequired: true });
+    expect(sessions()).toBe(before);
+    // A wrong password with a right code is still a wrong password.
+    expect(await login({ password: "wrong password", otp: code() })).toMatchObject({ status: 400, code: "password_refused" });
+    const ok = await login({ otp: code() });
+    expect(ok).toMatchObject({ status: 200, displayName: "Night_Owl" });
+    expect(ok.token).toBeTruthy();
+    expect(sessions()).toBe(before + 1);
+    // A passkey never asks.
+    const auth = new Authenticator(base);
+    expect((await register(post, token, auth)).status).toBe(200);
+    expect((await signIn(post, auth)).token).toBeTruthy();
+  });
+
+  it("a wrong code is refused and counts; five in a row lock the code check for 15 minutes, across a restart", async () => {
+    const db = openDb(":memory:");
+    const { login, code, clock } = await withAuthenticator({ db });
+    const wrong = () => (code() === "000000" ? "111111" : "000000");
+    const count = () => db.prepare(`SELECT failedVerificationCount AS n, lockedUntil FROM "twoFactor"`).get() as { n: number; lockedUntil: string | null };
+    expect(await login({ otp: wrong() })).toMatchObject({ status: 400, code: "code_refused" });
+    expect(count()).toEqual({ n: 1, lockedUntil: null });
+    // A right code resets the run.
+    expect((await login({ otp: code() })).status).toBe(200);
+    expect(count().n).toBe(0);
+    for (let i = 0; i < 5; i++) expect((await login({ otp: wrong() })).code).toBe("code_refused");
+    expect(count().lockedUntil).toBe(new Date(T0 + 15 * 60_000).toISOString());
+    expect(await login({ otp: code() })).toMatchObject({ status: 429, code: "two_factor_locked" });
+    // A restart (another server on the same database) keeps the lock.
+    const again = await start({ db, now: () => clock.t, authSecret: AUTH_SECRET });
+    const relogin = async (otp: string) => answer(await again.post("/api/auth/password/login", { email: "owl@example.com", password: "ten chars!", otp }));
+    clock.t = T0 + 15 * 60_000 - 1;
+    expect((await relogin(code())).status).toBe(429);
+    clock.t = T0 + 15 * 60_000;
+    expect((await relogin(code())).status).toBe(200);
+  });
+
+  it("each backup code signs in once, and is then gone from the list", async () => {
+    const { db, login, backupCodes } = await withAuthenticator();
+    const stored = () => JSON.parse(open(AUTH_SECRET, (db.prepare(`SELECT backupCodes FROM "twoFactor"`).get() as { backupCodes: string }).backupCodes)) as string[];
+    expect(stored()).toHaveLength(10);
+    expect((await login({ otp: backupCodes[3] })).status).toBe(200);
+    expect(stored()).toHaveLength(9);
+    expect(stored()).not.toContain(backupCodes[3]);
+    expect(await login({ otp: backupCodes[3] })).toMatchObject({ status: 400, code: "code_refused" });
+    // As typed: upper case, without the dash.
+    expect((await login({ otp: backupCodes[4].toUpperCase().replace("-", "") })).status).toBe(200);
+    expect(stored()).toHaveLength(8);
+  });
+
+  it("regenerating backup codes and turning it off need a current code", async () => {
+    const { post, me, db, login, code, token, backupCodes } = await withAuthenticator();
+    const wrong = () => (code() === "000000" ? "111111" : "000000");
+    expect(await answer(await post("/api/auth/totp/backup-codes", { code: wrong() }, token))).toMatchObject({ status: 400, code: "code_refused" });
+    expect(await answer(await post("/api/auth/totp/backup-codes", {}, token))).toMatchObject({ status: 400, code: "code_refused" });
+    const fresh = await answer(await post("/api/auth/totp/backup-codes", { code: code() }, token));
+    expect(fresh.backupCodes).toHaveLength(10);
+    // The old codes work no more; the new ones do.
+    expect((await login({ otp: backupCodes[0] })).status).toBe(400);
+    expect((await login({ otp: fresh.backupCodes[0] })).status).toBe(200);
+
+    expect(await answer(await post("/api/auth/totp/disable", { code: wrong() }, token))).toMatchObject({ status: 400, code: "code_refused" });
+    expect((await me(token)).methods.twoFactor).toBe(true);
+    expect((await post("/api/auth/totp/disable", { code: code() }, token)).status).toBe(200);
+    expect(db.prepare(`SELECT count(*) AS n FROM "twoFactor"`).get()).toEqual({ n: 0 });
+    expect(await me(token)).toMatchObject({ methods: { twoFactor: false } });
+    expect((await login({})).token).toBeTruthy();
+    // Off: nothing to turn off or regenerate.
+    expect(await answer(await post("/api/auth/totp/disable", { code: code() }, token))).toMatchObject({ status: 400, code: "two_factor_off" });
+  });
+
+  it("is off without AUTH_SECRET: no setup route, and GET /api/me says so", async () => {
+    const { post, me, account } = await start();
+    const a = await account();
+    expect((await post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, a.token)).status).toBe(200);
+    expect((await post("/api/auth/totp/setup", null, a.token)).status).toBe(404);
+    expect(await me(a.token)).toMatchObject({ twoFactorOffered: false, methods: { twoFactor: false } });
+  });
+});
+
 describe("password hash (Better Auth's format)", () => {
   it("writes scrypt N=16384 r=16 p=1 over the NFKC password, with the hex salt as the salt, as salt:hexkey", async () => {
     // The vector from Python's hashlib.scrypt, an independent implementation:
@@ -1574,8 +1722,8 @@ describe("sign in with Google", () => {
 
 describe("requireRegistered", () => {
   it("refuses a guest with 403 registration_required and lets a registered user through", () => {
-    expect(() => requireRegistered({ id: "g", isAnonymous: 1, displayUsername: null, name: "Guest" })).toThrow(expect.objectContaining({ status: 403, code: "registration_required" }));
-    expect(() => requireRegistered({ id: "r", isAnonymous: 0, displayUsername: "Night_Owl", name: "Night_Owl" })).not.toThrow();
+    expect(() => requireRegistered({ id: "g", isAnonymous: 1, displayUsername: null, name: "Guest", twoFactorEnabled: 0 })).toThrow(expect.objectContaining({ status: 403, code: "registration_required" }));
+    expect(() => requireRegistered({ id: "r", isAnonymous: 0, displayUsername: "Night_Owl", name: "Night_Owl", twoFactorEnabled: 0 })).not.toThrow();
   });
 });
 

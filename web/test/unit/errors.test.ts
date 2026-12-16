@@ -118,6 +118,7 @@ describe("errorText", () => {
     "not_cleared", "hometown_claimed", "unknown_deck", "illegal_deck", "bad_language", "busy", "bad_blocks", "unknown_block", "storage",
     "too_large", "registration_required", "reauth_required", "bad_guest", "no_password", "unknown_passkey", "unknown_method", "bad_name",
     "name_taken", "passkey_refused", "last_method", "bad_email", "bad_password", "email_taken", "password_refused", "wrong_name", "google_refused",
+    "code_refused", "two_factor_locked",
   ];
   it("has a French message for every code, apart from the English one", () => {
     for (const code of CODES) {

@@ -16,6 +16,9 @@ services:
     environment:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Authenticator codes are sealed under it (never change it once set;
+      # `openssl rand -base64 32`). Unset: no authenticator codes.
+      AUTH_SECRET: ${AUTH_SECRET:-}
     volumes:
       - zombie-td-data:/data
       - zombie-td-backups:/backups

@@ -6,7 +6,8 @@
 // another browser, and so does the language chosen; signing out (here or
 // everywhere) ends the session and starts a fresh guest; a guest registers
 // with a passkey and another browser signs in with it (Chromium's virtual
-// authenticator), and so with an email and a password; a guest with
+// authenticator), and so with an email and a password, which an
+// authenticator app's code then protects; a guest with
 // progress signing in merges into the account or keeps apart on its
 // recovery code; a registered player deletes its account, signing in again
 // (with its passkey or its password) when its session is old; "Continue
@@ -31,6 +32,7 @@ import rewards from "../../rewards.json" with { type: "json" };
 import type { Browser, BrowserContext, Page, Request } from "@playwright/test";
 import type { CardInstance } from "../src/profile/types";
 import { expect, hook, hookWith, isLocal, test } from "./offline";
+import { totp } from "../server/totp";
 import { fixtureOverpass, OVERPASS } from "./streamfixture";
 import { LOAD_WAIT_MS, OPEN_LEVEL_MS, openMenu } from "./ui";
 
@@ -578,6 +580,50 @@ test("a registered player with a password signs in again with it to delete its a
     expect(left.prepare(`SELECT username FROM "user"`).all()).toEqual([{ username: null }]); // only the fresh guest
     expect(left.prepare(`SELECT count(*) AS n FROM "account"`).get()).toEqual({ n: 0 });
     left.close();
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test("a player with a password turns on an authenticator app with a code of its setup secret, signs out, and signs in with its password and a code", async ({ page, baseURL }) => {
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db, { AUTH_SECRET: "zt-e2e-auth-secret" });
+  try {
+    await openApp(page);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await page.locator("#pa-name").fill("Night_Owl");
+    await page.locator("#pa-email").fill("owl@example.com");
+    await page.locator("#pa-password").fill("ten chars!");
+    await page.locator("#pa-create-password").click();
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+
+    // Set up: the otpauth link and the secret as text; a first code turns it on.
+    await page.locator("#pa-totp-setup").click();
+    await expect(page.locator("#pa-totp-secret")).toHaveValue(/^[A-Z2-7]{32}$/);
+    const secret = await page.locator("#pa-totp-secret").inputValue();
+    await expect(page.locator("#pa-totp-uri")).toHaveAttribute("href", `otpauth://totp/Zombie%20TD:Night_Owl?secret=${secret}&issuer=Zombie%20TD`);
+    await page.locator("#pa-totp-code").fill(totp(secret, Date.now()));
+    await page.locator("#pa-totp-enable").click();
+    await expect(page.locator("#pa-totp-backup")).toBeVisible();
+    expect((await page.locator("#pa-totp-backup").inputValue()).split("\n")).toHaveLength(10);
+    await page.locator("#pa-totp-done").click();
+    await expect(page.locator("#pa-totp-disable")).toBeVisible();
+
+    // Signed out, the password alone is not enough: the code is asked for.
+    page.on("dialog", (d) => void d.accept());
+    const registered = await token(page);
+    await page.locator("#pa-sign-out").click();
+    await expect.poll(() => token(page)).not.toBe(registered);
+    await page.locator("#pa-login-email").fill("owl@example.com");
+    await page.locator("#pa-login-password").fill("ten chars!");
+    await expect(page.locator("#pa-login-otp")).toBeHidden();
+    await page.locator("#pa-login").click();
+    await expect(page.locator("#pa-login-otp")).toBeVisible();
+    await expect(page.locator("#pa-status")).toHaveText("Type the 6-digit code of your authenticator app, or a backup code, then sign in again.");
+    await page.locator("#pa-login-otp").fill(totp(secret, Date.now()));
+    await page.locator("#pa-login").click();
+    await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+    await expect(page.locator("#pa-totp-disable")).toBeVisible();
   } finally {
     await stopServer(server);
   }

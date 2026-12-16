@@ -9,7 +9,9 @@
 // up there every night (backup.ts). GOOGLE_CLIENT_ID and
 // GOOGLE_CLIENT_SECRET turn on sign-in with Google (GOOGLE_TOKEN_URL, for
 // tests, replaces Google's token endpoint: https, or http on a loopback
-// host). ZT_MATCH_SEED fixes every issued
+// host). AUTH_SECRET turns on authenticator codes on password sign-in:
+// their secrets are sealed under it, so it must never change once in use.
+// ZT_MATCH_SEED fixes every issued
 // match's seed, for the production e2e test only. Every request writes one
 // JSON line to stdout (see createServer).
 import { createReadStream, statSync } from "node:fs";
@@ -126,7 +128,7 @@ if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = openDb(process.env.DB_PATH ?? fileURLToPath(new URL("../zombie-td.sqlite", import.meta.url)));
   if (process.env.BACKUP_DIR) startBackups(db, process.env.BACKUP_DIR);
   const matchSeed = process.env.ZT_MATCH_SEED;
-  createServer(dist, { db, matchSeed: matchSeed ? () => BigInt(matchSeed) : undefined, google: googleFromEnv(process.env) }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
+  createServer(dist, { db, matchSeed: matchSeed ? () => BigInt(matchSeed) : undefined, google: googleFromEnv(process.env), authSecret: process.env.AUTH_SECRET || undefined }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
   // PID 1 in a container: exit on `docker stop` instead of waiting for SIGKILL.
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
 }
