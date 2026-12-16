@@ -8,6 +8,7 @@
 import type { MatchPhase, MatchStatus, Perf } from "../protocol";
 import { setText } from "./dom";
 import { supplyRule, type GameNumbers } from "./cardface";
+import { formatNumber, formatPercent, translate, type Key } from "../i18n";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -16,8 +17,6 @@ export function fmtTime(ticks: number) {
   const s = Math.floor(ticks / 20);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-
-const PHASE_LABEL: Record<string, string> = { prep: "Prep", running: "Outbreak", wave_won: "Wave won", wave_lost: "Wave lost", match_won: "Match won" };
 
 /** What the match controls show. */
 export interface ControlsState {
@@ -74,20 +73,19 @@ export class MatchHud {
     const p = s.phase;
     const startBtn = $<HTMLButtonElement>("start");
     startBtn.disabled = s.busy || s.districtWaiting || (p !== "prep" && p !== "wave_won");
-    setText(startBtn, p === "wave_won" ? "Next wave" : p === "running" ? "Wave running" : "Start wave");
+    setText(startBtn, translate(p === "wave_won" ? "match.nextWave" : p === "running" ? "match.running" : "match.start"));
     startBtn.classList.toggle("running", p === "running");
     $<HTMLButtonElement>("pause").disabled = p !== "running";
-    setText($("pause"), s.perf?.paused ? "Resume" : "Pause");
+    setText($("pause"), translate(s.perf?.paused ? "match.resume" : "match.pause"));
     for (const sp of [1, 2, 4]) $(`speed-${sp}`).classList.toggle("on", s.perf?.speed === sp);
     // Retry in prep would only count a retry: the prep is already the start.
     $<HTMLButtonElement>("retry").disabled = s.busy || !p || p === "prep" || p === "match_won";
     $<HTMLButtonElement>("restart").disabled = s.busy || !p;
-    setText($("mulligan-label"), `Mulligan (${s.mulliganCost ?? 1} supply)`);
+    const cost = s.mulliganCost ?? 1;
+    setText($("mulligan-label"), translate("match.mulligan", { n: cost }));
     $<HTMLButtonElement>("mulligan").disabled = s.busy || !s.mulliganAvailable;
-    $("mulligan").dataset.tip =
-      `Mulligan: shuffle your hand back into the deck and draw a new one. Once per wave, before you play a card; costs ${s.mulliganCost ?? 1} supply.` +
-      (s.mulliganAvailable ? "" : " Not available now.");
-    setText($("phase"), !p ? "Loading" : s.perf?.paused && p === "running" ? "Paused" : PHASE_LABEL[p]);
+    $("mulligan").dataset.tip = translate(s.mulliganAvailable ? "match.mulliganTip" : "match.mulliganTipOff", { n: cost });
+    setText($("phase"), translate(!p ? "match.phase.loading" : s.perf?.paused && p === "running" ? "match.phase.paused" : (`match.phase.${p}` as Key)));
     $("phase").dataset.phase = p ?? "";
     // The wave's clock: not in prep (the wave has not started).
     $("h-time").hidden = !p || p === "prep";
@@ -96,20 +94,20 @@ export class MatchHud {
   renderHud({ status: s, perf, held }: HudState) {
     const set = (id: string, v: string) => setText($(id), v);
     set("h-wave", `${s.wave}/${s.waves}`);
-    $("h-wave-row").dataset.tip = `Wave ${s.wave} of ${s.waves}. Each wave the play area grows and the outbreak is bigger.`;
+    $("h-wave-row").dataset.tip = translate("match.waveTip", { wave: s.wave, waves: s.waves });
     set("h-time", fmtTime(s.phase === "prep" ? 0 : s.wave_tick));
-    set("h-civ", s.stats.civilians.toLocaleString());
-    set("h-inf", s.stats.infected.toLocaleString());
-    set("h-zom", s.stats.zombies.toLocaleString());
-    set("h-dead", s.stats.zombies_killed.toLocaleString());
-    set("h-supply", held !== null ? `${Math.max(0, s.supply - held)} (${held} held)` : String(s.supply));
+    set("h-civ", formatNumber(s.stats.civilians));
+    set("h-inf", formatNumber(s.stats.infected));
+    set("h-zom", formatNumber(s.stats.zombies));
+    set("h-dead", formatNumber(s.stats.zombies_killed));
+    set("h-supply", held !== null ? translate("match.held", { left: Math.max(0, s.supply - held), held }) : formatNumber(s.supply));
     set("h-deck", String(s.deck_count));
     set("h-discard", String(s.discard_count));
     set("h-exile", String(s.exile_count));
-    $("h-supply-row").dataset.tip = `Supply: ${s.supply}, what cards cost to play. ${supplyRule(this.numbers)}`;
-    $("h-deck-row").dataset.tip = `Deck: ${s.deck_count} cards left to draw.`;
-    $("h-discard-row").dataset.tip = `Discard: ${s.discard_count} cards. Shuffled back into the deck when it runs out.`;
-    $("h-exile-row").dataset.tip = `Exiled: ${s.exile_count} cards. Consumable cards played this match, gone from the deck.`;
+    $("h-supply-row").dataset.tip = translate("match.supplyTip", { n: s.supply, rule: supplyRule(this.numbers) });
+    $("h-deck-row").dataset.tip = translate("match.deckTip", { n: s.deck_count });
+    $("h-discard-row").dataset.tip = translate("match.discardTip", { n: s.discard_count });
+    $("h-exile-row").dataset.tip = translate("match.exileTip", { n: s.exile_count });
     set("h-retries", String(s.retries));
     // Saved: civilians now over the wave's starting civilians (in prep: who
     // will start it), against the defeat line.
@@ -119,7 +117,7 @@ export class MatchHud {
     const line = s.phase !== "prep" && start > 0 ? s.defeat_threshold / start : 0.15;
     // The ring: the saved share as an arc (pathLength 100), under a red tick
     // at the defeat line.
-    set("h-saved", start > 0 ? `${Math.floor(100 * share)}%` : "–");
+    set("h-saved", start > 0 ? formatPercent(Math.floor(100 * share)) : "–");
     const arc = $("h-saved-arc");
     arc.setAttribute("stroke-dasharray", `${Math.min(100, 100 * share)} 100`);
     arc.classList.toggle("low", share < line * 1.5);
@@ -127,12 +125,11 @@ export class MatchHud {
     const gauge = $("h-gauge");
     const gaugeTip =
       start > 0
-        ? `Civilians alive: ${(100 * share).toFixed(1)}% · ${s.stats.civilians.toLocaleString()}/${start.toLocaleString()}. ` +
-          (s.phase === "prep" ? "The wave is lost below 15% of them (the red mark)." : `The wave is lost below ${s.defeat_threshold.toLocaleString()} civilians (15%, the red mark).`)
+        ? translate(s.phase === "prep" ? "match.gaugePrep" : "match.gauge", { pct: formatPercent(100 * share, 1), alive: s.stats.civilians, start, line: s.defeat_threshold })
         : "";
     gauge.dataset.tip = gaugeTip;
     gauge.setAttribute("aria-label", gaugeTip);
-    set("h-fatigue", `${Math.round(100 * s.fatigue)}% speed`);
+    set("h-fatigue", translate("match.speedShare", { pct: formatPercent(Math.round(100 * s.fatigue)) }));
     if (perf) set("h-sim", `${perf.simMsLast.toFixed(1)} / ${perf.simMsP95.toFixed(1)} ms`);
   }
 

@@ -4760,7 +4760,20 @@ never see a language.
   English one the lore and the rest of the UI use until they are
   translated. Then the cards: the Poster card face (name, stats, line,
   card keywords, the unplayable badge), every glossary tooltip, and card
-  and starter deck names on the profile screens.
+  and starter deck names on the profile screens. Then the match screen: the
+  HUD and its tooltips, the hand's keep controls, targeting hints, the
+  inspect panel, the building hover text, the menu, toasts, the loading
+  and district banners and the result panel (`match.*` keys). Sim
+  refusals and errors stay as the core and the worker send them (their own
+  ticket), and so does the debug panel (D), a developer's tool.
+- **The page's static texts** (`index.html`) name their keys: `data-t`
+  for an element's text, `data-t-tip`, `data-t-title` and `data-t-label`
+  for its tooltip, title and aria-label; `translatePage` fills them once
+  at load. The inline text stays the English, which a unit test keeps
+  equal to `en.ts`.
+- **Match numbers** go through `formatNumber` and `formatPercent` (a
+  percentage out of 100, French `21,7 %`); lengths, HP and radii stay
+  ungrouped integers like the card face's stat values.
 - **Card words** stay English in `cards.json`, which a translation never
   edits: its names and texts are in the cards hash, so a change would bump
   `SIM_RULES_VERSION` and orphan every stored run record. A catalogue file
@@ -4776,8 +4789,9 @@ never see a language.
 - **Tests pin English**: Playwright's `locale: "en-US"` in
   `playwright.config.ts` (the server and production configs spread it), and
   unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale
-  for the French cases and checks the Progress screen holds none of the
-  English catalogue's texts that French does not share.
+  for the French cases and checks the Progress screen and a French match
+  (prep, targeting, the menu, a wave's result) hold none of the English
+  catalogue's texts that French does not share.
 
 ## Garrison reach
 

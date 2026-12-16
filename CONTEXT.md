@@ -38,6 +38,10 @@ translation uses these exact words, so a term reads the same on every screen.
 | Difficulty tiers: Recruit, Veteran, Elite, Nightmare | Niveaux de difficulté : Recrue, Vétéran, Élite, Cauchemar |
 | Crate | Caisse |
 | Recovery code | Code de récupération |
+| Seed (match seed) | Graine |
+| Retry the wave / Restart the match | Rejouer la vague / Recommencer la partie |
+| Mulligan | Mulligan |
+| Keep (a card for the next wave) | Garder |
 
 French typography: a space before `:`, `;`, `?` and `!`; numbers in the
 French format (`1 234,5`, `15 %`).

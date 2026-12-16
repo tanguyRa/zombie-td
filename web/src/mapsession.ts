@@ -9,6 +9,7 @@ import { openBlockCache, type BlockStore, type BlockVersion, type CachedBlock } 
 import { MapLoader, type BlockServer, type MapLoaderStats } from "./map/loader";
 import type { RemoteProfile } from "./profile/remote";
 import type { MatchMap } from "./protocol";
+import { translate } from "./i18n";
 import { DistrictGate, buildShell, mapBundle, shellRingRadii, tooEmpty, type ShellJson } from "./stream";
 
 let cachePromise: Promise<BlockStore> | null = null;
@@ -69,7 +70,7 @@ const banner = {
   progress(_wave: number, loaded: number, needed: number) {
     $("district").hidden = false;
     $("district").dataset.state = "loading";
-    $("d-msg").textContent = `Loading the next district… ${loaded} / ${needed} blocks`;
+    $("d-msg").textContent = translate("match.district", { loaded, needed });
     const bar = $("d-bar") as HTMLProgressElement;
     bar.hidden = false;
     bar.max = Math.max(1, needed);
@@ -79,7 +80,7 @@ const banner = {
   failed(_wave: number, message: string) {
     $("district").hidden = false;
     $("district").dataset.state = "failed";
-    $("d-msg").textContent = `Could not load the next district. ${message}`;
+    $("d-msg").textContent = translate("match.districtFailed", { error: message });
     ($("d-bar") as HTMLProgressElement).hidden = true;
     $("d-retry").hidden = false;
   },

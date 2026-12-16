@@ -9,6 +9,7 @@ import type { HandCard, MatchPhase } from "../protocol";
 import { cardFace, cardText, glossary, unplayableBadge, type CardDef, type GameNumbers, type GlossaryId } from "./cardface";
 import { cardArt } from "./cardart";
 import { icon } from "./icons";
+import { translate } from "../i18n";
 
 /** What the hand shows. */
 export interface HandState {
@@ -108,14 +109,14 @@ export class HandUi {
       const foot = b.querySelector(".c-foot") as HTMLElement;
       if (s.readonly) {
         // Read-only: the record's keep marks, no controls.
-        if (isKept) foot.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: "Kept" }));
+        if (isKept) foot.appendChild(Object.assign(document.createElement("span"), { className: "c-keep on", textContent: translate("match.keptReplay") }));
         el.appendChild(b);
         return;
       }
       const keep = document.createElement("button");
       keep.className = `c-keep${isKept ? " on" : ""}`;
-      keep.textContent = isKept ? "Kept for next wave" : "Keep";
-      keep.title = "Keep this card for the next wave (up to 2); the others are discarded";
+      keep.textContent = translate(isKept ? "match.kept" : "match.keep");
+      keep.title = translate("match.keepTip");
       keep.addEventListener("click", (ev) => {
         ev.stopPropagation();
         this.cb.toggleKeep(c.hand_index);

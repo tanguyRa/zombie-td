@@ -50,32 +50,32 @@
         <text id="h-saved" x="23" y="27.5" text-anchor="middle">–</text>
       </svg>
       <div class="wave-text">
-        <b id="h-wave-row" tabindex="0">Wave <span id="h-wave">–</span></b>
-        <small><span id="phase" class="phase">Loading</span> <span id="h-time" class="time">0:00</span></small>
-        <small id="h-fatigue-row" tabindex="0" data-tip="Civilian stamina: civilians tire as the wave goes on and their speed falls (zombies never tire)">Stamina <span id="h-fatigue">–</span></small>
+        <b id="h-wave-row" tabindex="0"><span data-t="match.wave">Wave</span> <span id="h-wave">–</span></b>
+        <small><span id="phase" class="phase" data-t="match.phase.loading">Loading</span> <span id="h-time" class="time">0:00</span></small>
+        <small id="h-fatigue-row" tabindex="0" data-t-tip="match.staminaTip"><span data-t="match.stamina">Stamina</span> <span id="h-fatigue">–</span></small>
       </div>
-      <button id="menu" class="icon-btn" data-tip="Menu: retry the wave, restart the match, back to the map" aria-label="Menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#ico-menu" /></svg></button>
+      <button id="menu" class="icon-btn" data-t-tip="match.menuTip" data-t-label="match.menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#ico-menu" /></svg></button>
     </div>
 
     <div id="menu-panel" class="panel float-panel" hidden>
       <div id="place" class="place"></div>
       <div class="row">
-        <label title="Match seed: the same seed and the same actions give the same match. Press Enter or New match to start it.">Seed <input id="seed" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" value="1" /></label>
-        <button id="new-match" title="A new match on this level with this seed">New match</button>
+        <label data-t-title="match.seedTip"><span data-t="match.seed">Seed</span> <input id="seed" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" value="1" /></label>
+        <button id="new-match" data-t-title="match.newMatchTip" data-t="match.newMatch">New match</button>
       </div>
-      <button id="retry" title="Back to the start of this wave's prep (same outbreak, same draws)">Retry wave</button>
-      <button id="restart" title="Back to wave 1 with the same seed">Restart match</button>
-      <button id="back" title="Back to the map">Back to the map</button>
-      <p class="help">Retries <span id="h-retries">–</span> · Zombies killed <span id="h-dead">–</span></p>
+      <button id="retry" data-t-title="match.retryTip" data-t="match.retry">Retry wave</button>
+      <button id="restart" data-t-title="match.restartTip" data-t="match.restart">Restart match</button>
+      <button id="back" data-t-title="match.back" data-t="match.back">Back to the map</button>
+      <p class="help"><span data-t="match.retries">Retries</span> <span id="h-retries">–</span> · <span data-t="match.killed">Zombies killed</span> <span id="h-dead">–</span></p>
     </div>
 
     <div id="c-pop" class="panel corner">
-      <span class="cnt civ" tabindex="0" data-tip="Civilians alive: blue on the map. Keep them alive to win the wave."><svg class="i"><use href="#ico-civ" /></svg><span id="h-civ">–</span></span>
-      <span class="cnt inf" tabindex="0" data-tip="Infected: bitten civilians, yellow on the map. They turn into zombies soon."><svg class="i"><use href="#ico-infected" /></svg><span id="h-inf">–</span></span>
-      <span class="cnt zom" tabindex="0" data-tip="Zombies on the map, in red."><svg class="i"><use href="#ico-zombie" /></svg><span id="h-zom">–</span></span>
+      <span class="cnt civ" tabindex="0" data-t-tip="match.civTip"><svg class="i"><use href="#ico-civ" /></svg><span id="h-civ">–</span></span>
+      <span class="cnt inf" tabindex="0" data-t-tip="match.infTip"><svg class="i"><use href="#ico-infected" /></svg><span id="h-inf">–</span></span>
+      <span class="cnt zom" tabindex="0" data-t-tip="match.zomTip"><svg class="i"><use href="#ico-zombie" /></svg><span id="h-zom">–</span></span>
       <span class="sep"></span>
       <button id="pause">Pause</button>
-      <div class="seg" aria-label="Speed"><button id="speed-1">1×</button><button id="speed-2">2×</button><button id="speed-4">4×</button></div>
+      <div class="seg" data-t-label="match.speed"><button id="speed-1">1×</button><button id="speed-2">2×</button><button id="speed-4">4×</button></div>
     </div>
 
     <div id="c-supply" class="panel corner">
@@ -97,7 +97,7 @@
         <ol id="sel-choices" class="choices" hidden></ol>
         <div class="row">
           <button id="sel-place" class="primary" hidden>Place</button>
-          <button id="sel-cancel">Cancel <kbd>Esc</kbd></button>
+          <button id="sel-cancel"><span data-t="match.cancel">Cancel</span> <kbd>Esc</kbd></button>
         </div>
       </div>
       <div id="inspect" class="panel float-panel" hidden>
@@ -106,7 +106,7 @@
         <div class="row">
           <button id="i-repair">Repair</button>
           <button id="i-pull">Pull down</button>
-          <button id="i-close">Close</button>
+          <button id="i-close" data-t="match.close">Close</button>
         </div>
       </div>
     </div>
@@ -125,7 +125,7 @@
       <span id="fallback" class="badge" hidden title="SharedArrayBuffer unavailable: positions are copied each tick">fallback mode</span>
     </aside>
 
-    <div id="hand" aria-label="Hand"></div>
+    <div id="hand" data-t-label="match.hand"></div>
 
     <div id="result" class="modal" hidden>
       <div class="card">
@@ -134,13 +134,13 @@
         <dl id="r-stats"></dl>
         <table id="r-waves" hidden></table>
         <div class="row">
-          <button id="r-next" class="primary">Next wave</button>
-          <button id="r-retry">Retry wave</button>
-          <button id="r-restart">Restart match</button>
-          <button id="r-download" class="primary">Download run record</button>
-          <button id="r-download-map" title="The streamed map of this run (shell and blocks), to verify the record headless">Download map</button>
-          <button id="r-map">New location</button>
-          <button id="r-close">Close</button>
+          <button id="r-next" class="primary" data-t="match.nextWave">Next wave</button>
+          <button id="r-retry" data-t="match.retry">Retry wave</button>
+          <button id="r-restart" data-t="match.restart">Restart match</button>
+          <button id="r-download" class="primary" data-t="match.downloadRecord">Download run record</button>
+          <button id="r-download-map" data-t-title="match.downloadMapTip" data-t="match.downloadMap">Download map</button>
+          <button id="r-map" data-t="match.newLocation">New location</button>
+          <button id="r-close" data-t="match.close">Close</button>
         </div>
       </div>
     </div>
@@ -148,16 +148,16 @@
     <div id="district" role="status" aria-live="polite" hidden>
       <span id="d-msg"></span>
       <progress id="d-bar" max="1" value="0"></progress>
-      <button id="d-retry" class="primary" hidden>Retry loading</button>
+      <button id="d-retry" class="primary" hidden data-t="match.retryLoading">Retry loading</button>
     </div>
     <div id="toast" hidden></div>
     <div id="loading">
       <div class="card prep">
         <div class="spinner" id="prep-spin"></div>
-        <p id="prep-msg">Loading level…</p>
+        <p id="prep-msg" data-t="match.loadingLevel">Loading level…</p>
         <div class="row" id="prep-actions" hidden>
-          <button id="prep-retry" class="primary">Retry</button>
-          <button id="prep-back">Back to map</button>
+          <button id="prep-retry" class="primary" data-t="match.retryPrep">Retry</button>
+          <button id="prep-back" data-t="match.backToMap">Back to map</button>
         </div>
       </div>
     </div>

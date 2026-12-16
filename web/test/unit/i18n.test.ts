@@ -2,7 +2,8 @@
 // the English fallback of a key missing from a catalogue, plurals and
 // numbers in each language.
 import { afterEach, describe, expect, it } from "vitest";
-import { format, formatNumber, language, pickLanguage, translate } from "../../src/i18n";
+import { readFileSync } from "node:fs";
+import { format, formatNumber, formatPercent, language, pickLanguage, translate, type Key } from "../../src/i18n";
 import { en } from "../../src/i18n/en";
 import { fr } from "../../src/i18n/fr";
 
@@ -73,5 +74,40 @@ describe("formatNumber", () => {
     const pct = { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
     expect(formatNumber(0.123, pct, "en")).toBe("12.3%");
     expect(formatNumber(0.123, pct, "fr")).toMatch(/^12,3\s%$/); // a no-break space, narrow or not by ICU version
+  });
+});
+
+describe("formatPercent", () => {
+  it("writes a percentage out of 100 in the language's format", () => {
+    expect(formatPercent(12.345, 1, "en")).toBe("12.3%");
+    expect(formatPercent(12.345, 1, "fr")).toBe("12,3\u202f%");
+    expect(formatPercent(100, 0, "en")).toBe("100%");
+    expect(formatPercent(1234.5, 1, "fr")).toBe("1\u202f234,5\u202f%");
+  });
+});
+
+describe("the match screen", () => {
+  // index.html names its texts' keys in data-t attributes (translatePage):
+  // each is an English key, and an element's inline text is that key's.
+  const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  it("index.html names only catalogue keys, its inline texts the English ones", () => {
+    const keys = [...html.matchAll(/data-t(?:-tip|-title|-label)?="([^"]+)"/g)].map((m) => m[1]);
+    expect(keys.length).toBeGreaterThan(20);
+    expect(keys.filter((k) => !Object.hasOwn(en, k))).toEqual([]);
+    const texts = [...html.matchAll(/data-t="([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+    for (const [k, text] of texts) expect(text, k).toBe(en[k as Key]);
+  });
+  it("counts piles with the language's plurals", () => {
+    expect([0, 1, 2].map((n) => translate("match.deckTip", { n }, "en"))).toEqual(["Deck: 0 cards left to draw.", "Deck: 1 card left to draw.", "Deck: 2 cards left to draw."]);
+    expect([0, 1, 2].map((n) => translate("match.exileTip", { n }, "fr"))).toEqual([
+      "Exil : 0 carte. Les cartes consommables jouées dans cette partie, retirées du deck.",
+      "Exil : 1 carte. Les cartes consommables jouées dans cette partie, retirées du deck.",
+      "Exil : 2 cartes. Les cartes consommables jouées dans cette partie, retirées du deck.",
+    ]);
+  });
+  it("writes the result rows' numbers in the language's format", () => {
+    const vars = { end: 1234, start: 5678, pct: formatPercent((100 * 1234) / 5678, 1, "fr") };
+    expect(translate("match.result.savedOfStart", vars, "fr")).toBe("1\u202f234 / 5\u202f678 (21,7\u202f%)");
+    expect(translate("match.result.savedOfStart", { ...vars, pct: formatPercent((100 * 1234) / 5678, 1, "en") }, "en")).toBe("1,234 / 5,678 (21.7%)");
   });
 });

@@ -97,3 +97,23 @@ export function format(template: Template, vars: Record<string, string | number>
 export function translate(key: Key, vars: Record<string, string | number> = {}, lang: Language = language): string {
   return format(LANGUAGES[lang].strings[key] ?? en[key], vars, lang);
 }
+
+/** A percentage (`pct` out of 100, not a share) with `digits` decimals in
+ *  `lang`'s format: "12.3%", "12,3 %". */
+export function formatPercent(pct: number, digits = 0, lang: Language = language): string {
+  return translate("percent", { n: formatNumber(pct, { minimumFractionDigits: digits, maximumFractionDigits: digits }, lang) }, lang);
+}
+
+/** Fill the page's static texts (index.html) from the catalogue: `data-t`
+ *  names the key of an element's text, `data-t-tip` of its tooltip
+ *  (`data-tip`), `data-t-title` of its title, `data-t-label` of its
+ *  aria-label. */
+export function translatePage(root: ParentNode = document) {
+  const each = (attr: string, set: (e: HTMLElement, text: string) => void) => {
+    for (const e of root.querySelectorAll<HTMLElement>(`[${attr}]`)) set(e, translate(e.getAttribute(attr) as Key));
+  };
+  each("data-t", (e, t) => (e.textContent = t));
+  each("data-t-tip", (e, t) => (e.dataset.tip = t));
+  each("data-t-title", (e, t) => (e.title = t));
+  each("data-t-label", (e, t) => e.setAttribute("aria-label", t));
+}

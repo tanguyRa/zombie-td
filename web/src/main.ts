@@ -14,7 +14,7 @@ import type { ReplaySource } from "./replay";
 import { ReplayUi } from "./ui/replayui";
 import { setText } from "./ui/dom";
 import { HandUi } from "./ui/hand";
-import { cardFace, gameNumbers, type CardDef } from "./ui/cardface";
+import { cardFace, cardText, gameNumbers, type CardDef } from "./ui/cardface";
 import { SPRITE } from "./ui/icons";
 import { installTooltip } from "./ui/tooltip";
 import { offsetOutline } from "./ui/outline";
@@ -23,7 +23,7 @@ import { parseSeed } from "./seed";
 import type { Drawn } from "./testhook";
 import { placeLabel } from "./profile/sanitize";
 import { ProfileUi } from "./ui/profileui";
-import { LANGUAGES, language, translate, type Language } from "./i18n";
+import { LANGUAGES, formatNumber, formatPercent, language, translate, translatePage, type Key, type Language } from "./i18n";
 import type { MatchPlace } from "./ui/profilematch";
 import {
   Action,
@@ -63,6 +63,7 @@ import "./style.css";
 // map screen, where no match runs (Back to the map ends it), so the reload
 // that switching costs never loses a match.
 document.documentElement.lang = language;
+translatePage();
 const langSel = document.getElementById("lang") as HTMLSelectElement;
 langSel.setAttribute("aria-label", translate("language"));
 for (const [id, l] of Object.entries(LANGUAGES)) langSel.add(new Option(l.name, id));
@@ -81,6 +82,11 @@ const PRESETS: Place[] = [
 // themselves are checked by the core).
 const CARDS_FILE = JSON.parse(cardsJson);
 const CARDS = new Map<string, CardDef>((CARDS_FILE.cards as CardDef[]).map((c) => [c.id, c]));
+/** A card's name in the page's language (the core sends the English one). */
+const cardName = (id: string) => {
+  const c = CARDS.get(id);
+  return c ? cardText(c, "name")! : id;
+};
 /** The game numbers the tooltips work their texts out from. */
 const NUMBERS = gameNumbers(config, CARDS_FILE.deck_rules);
 /** A garrison card's building count (1 otherwise). */
@@ -184,7 +190,7 @@ interface Bld {
   floors: number;
   cells: number;
   wave: number;
-  /** Size band (index in BANDS) and what a building card here scales by. */
+  /** Size band (0 small to 3 landmark, bandName) and what a building card here scales by. */
   band: number;
   scale: number;
 }
@@ -195,23 +201,24 @@ type SlowLine = { type: number; path: [number, number][] };
 let slowLines: SlowLine[] = [];
 /** Fences light taupe (the player's are near-black), hedges dark green, tree rows green. */
 const SLOW_RGBA: Record<number, [number, number, number, number]> = { 1: [156, 146, 124, 230], 2: [34, 92, 44, 235], 3: [76, 150, 64, 220] };
-const BANDS = ["small", "medium", "large", "landmark"];
+/** A size band's name (index in the level's bands: small to landmark). */
+const bandName = (band: number) => translate(`match.band.${band}` as Key);
 /** A building's size band, and the range a garrison of `card` (or the
  *  radius a buff, broadcast station or engineers, the capacity a safe zone
  *  or training center, the supply a looting depot of `card`) would have
  *  there. */
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
-  const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m around the building`
-    : e?.type === "broadcast" || e?.type === "garrison_buff" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m around the building`
-    : e?.type === "shelter" || e?.type === "training" ? `shelters ${Math.round(e.capacity * b.scale)}`
-    : e?.type === "income" ? `+${Math.floor(e.supply * b.scale)} supply a wave`
-    : `garrison range ×${b.scale}`;
-  return `${BANDS[b.band]} building · ${reach}`;
+  const reach = e?.type === "garrison" ? translate("match.reach.range", { m: (e.weapon.range_m * b.scale).toFixed(0) })
+    : e?.type === "broadcast" || e?.type === "garrison_buff" || e?.type === "repair" ? translate("match.reach.radius", { m: (e.radius_m * b.scale).toFixed(0) })
+    : e?.type === "shelter" || e?.type === "training" ? translate("match.reach.shelter", { n: Math.round(e.capacity * b.scale) })
+    : e?.type === "income" ? translate("match.reach.income", { n: Math.floor(e.supply * b.scale) })
+    : translate("match.reach.scale", { scale: b.scale });
+  return `${translate(`match.building.${b.band}` as Key)} · ${reach}`;
 }
 /** A held building's HP as the map shows it. */
 function hpText([hp, max]: [number, number]): string {
-  return hp > 0 ? `HP ${Math.ceil(hp)} / ${max}` : "overrun";
+  return hp > 0 ? translate("match.hp", { hp: String(Math.ceil(hp)), max: String(max) }) : translate("match.overrun");
 }
 /** A safe zone's people inside over its capacity, as drawn on it ("12/40"). */
 function occupancyText([crew, capacity]: [number, number]): string {
@@ -415,7 +422,7 @@ const overlay = new MapboxOverlay({
     const b = object as Bld;
     const { hp, occupancy } = placementData();
     const [h, o] = [hp.get(b.index), occupancy.get(b.index)];
-    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (h ? ` · ${hpText(h)}` : "") + (o ? ` · ${occupancyText(o)} inside` : "");
+    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (h ? ` · ${hpText(h)}` : "") + (o ? ` · ${translate("match.inside", { occupancy: occupancyText(o) })}` : "");
   },
 });
 map.addControl(overlay);
@@ -598,7 +605,7 @@ async function onMapClick(x: number, y: number) {
     } else if (c.target === "points") {
       const max = gatesOf(c.card);
       if (!gateOnFence(c.card, x, y)) {
-        setHint(`A gate goes on a fence: click one (${s.gates.length}/${max})`, true);
+        setHint(translate("match.hint.gateOnFence", { picked: s.gates.length, max }), true);
         return;
       }
       s.gates.push([x, y]);
@@ -615,7 +622,7 @@ async function onMapClick(x: number, y: number) {
       const max = buildingsOf(c.card);
       const i = s.picked.indexOf(pick.building);
       if (pick.building < 0) {
-        setHint("Click a building (inside the revealed area)", true);
+        setHint(translate("match.hint.clickBuilding"), true);
         return;
       }
       if (i >= 0) {
@@ -626,11 +633,11 @@ async function onMapClick(x: number, y: number) {
       // Only highlighted buildings: anything else leaves the picks as they are.
       const why = unavailable(pick.building);
       if (why) {
-        setHint(`Not available: ${why}. ${s.picked.length}/${max} picked.`, true);
+        setHint(translate("match.hint.unavailable", { why, picked: s.picked.length, max }), true);
         return;
       }
       if (s.picked.length >= max) {
-        setHint(`Already ${max} picked: click one to drop it, or Place.`, true);
+        setHint(translate("match.hint.full", { max }), true);
         return;
       }
       s.picked.push(pick.building);
@@ -655,10 +662,10 @@ async function onMapClick(x: number, y: number) {
  *  highlighted `validBuildings`). */
 function unavailable(b: number): string | null {
   if (validBuildings().some((v) => v.index === b)) return null;
-  if (structures.some((s) => structureBuildings(s).includes(b))) return "already holds a card";
+  if (structures.some((s) => structureBuildings(s).includes(b))) return translate("match.why.held");
   const bld = buildings[b];
-  if (bld && bld.cells === 0) return "too small to garrison";
-  return "outside the revealed area";
+  if (bld && bld.cells === 0) return translate("match.why.small");
+  return translate("match.why.outside");
 }
 
 /** Play the selected card on `target` (default: the picked buildings or the
@@ -763,7 +770,7 @@ function fenceClick(s: Selection, x: number, y: number) {
     if (!nearFirstCorner(s, x, y)) return addFenceCorner(s, x, y);
     if (s.draft!.length >= 3) return confirmFence(s);
     // Two corners and back to the first: that would double the line.
-    setHint("An area needs a third corner first (or Confirm for a single stretch).", true);
+    setHint(translate("match.hint.thirdCorner"), true);
   });
 }
 
@@ -819,7 +826,7 @@ async function addFenceCorner(s: Selection, x: number, y: number) {
       if (s.draft !== base) continue; // a corner was dropped meanwhile: check again
       if (overLimit(s, r)) {
         fenceCornersRefused++;
-        setHint(r.error ?? `Too long: ${r.length!.toFixed(0)} m / ${fenceLimit(s).toFixed(0)} m. Put this corner closer.`, true);
+        setHint(r.error ?? translate("match.hint.cornerTooLong", { length: r.length!.toFixed(0), limit: fenceLimit(s).toFixed(0) }), true);
         return;
       }
     }
@@ -962,7 +969,8 @@ function selectCard(i: number) {
   }
   if (fenceLengthOf(c.card) !== undefined && !c.playable) {
     // A fence leaves the hand while it is placed: not one that can't be played.
-    toast(status && c.cost > status.supply ? `${c.name} needs ${c.cost} supply, you have ${status.supply}` : `${c.name} can't be played now`);
+    const card = cardName(c.card);
+    toast(status && c.cost > status.supply ? translate("match.cantPay", { card, cost: c.cost, supply: status.supply }) : translate("match.cantPlay", { card }));
     return;
   }
   inspected = null;
@@ -1003,7 +1011,7 @@ function updateTargeting() {
   $("targeting").hidden = !sel;
   if (!sel) return;
   const c = sel.card;
-  setText($("sel-name"), `${c.name} · ${c.cost} supply`);
+  setText($("sel-name"), translate("match.selected", { card: cardName(c.card), cost: c.cost }));
   ($("sel-cancel") as HTMLButtonElement).disabled = sel.busy;
   const place = $("sel-place") as HTMLButtonElement;
   const fence = isFence(sel);
@@ -1013,58 +1021,55 @@ function updateTargeting() {
   if (fence) {
     const limit = fenceLimit(sel);
     const corners = sel.draft?.length ?? 0;
-    setText(place, "Confirm");
+    setText(place, translate("match.confirm"));
     place.disabled = sel.busy || corners < 2 || !sel.placedInfo || overLimit(sel, sel.placedInfo) || !!sel.refusal;
     const info = sel.draftInfo;
-    if (sel.refusal) setHint(`${sel.refusal}. Move or drop a corner (Backspace), or Cancel.`, true);
-    else if (corners === 0) {
-      const what = CARDS.get(c.card)?.effect.type === "quarantine" ? "junk" : "fence";
-      setHint(`Click the first corner of the fenced-off area (up to ${limit.toFixed(0)} m of ${what})`);
-    }
+    if (sel.refusal) setHint(translate("match.hint.refused", { refusal: sel.refusal }), true);
+    else if (corners === 0) setHint(translate(CARDS.get(c.card)?.effect.type === "quarantine" ? "match.hint.firstCornerJunk" : "match.hint.firstCorner", { limit: limit.toFixed(0) }));
     else if (info?.error) setHint(info.error, true);
     else {
       const len = info?.length ?? sel.placedInfo?.length ?? null;
-      const shown = len !== null ? `${len.toFixed(0)} m / ${limit.toFixed(0)} m` : `… / ${limit.toFixed(0)} m`;
-      if (overLimit(sel, info)) setHint(`Too long: ${shown}. Bring the mouse closer, or Backspace to drop a corner.`, true);
-      else setHint(`${shown} · ${corners} corner${corners > 1 ? "s" : ""} · click to add a corner${corners >= 3 ? ", the first one or Confirm to close" : corners === 2 ? ", then Confirm" : ""}`);
+      const shown = len !== null ? translate("match.hint.length", { length: len.toFixed(0), limit: limit.toFixed(0) }) : translate("match.hint.lengthPending", { limit: limit.toFixed(0) });
+      if (overLimit(sel, info)) setHint(translate("match.hint.tooLong", { shown }), true);
+      else setHint(translate(corners >= 3 ? "match.hint.cornersMore" : corners === 2 ? "match.hint.corners2" : "match.hint.corner1", { shown, n: corners }));
     }
   } else if (c.target === "buildings") {
     const max = buildingsOf(c.card);
-    const bands = sel.picked.map((b) => BANDS[buildings[b]?.band]).join(", ");
-    setHint(`Click up to ${max} highlighted building${max > 1 ? "s" : ""} (${sel.picked.length}/${max}${bands ? `: ${bands}` : ""})`);
-    setText(place, `Place (${sel.picked.length}/${max})`);
+    const bands = sel.picked.map((b) => (buildings[b] ? bandName(buildings[b].band) : "")).join(", ");
+    setHint(translate("match.hint.buildings", { n: max, picked: sel.picked.length, bands: bands ? translate("match.hint.bands", { bands }) : "" }));
+    setText(place, translate("match.place", { picked: sel.picked.length, max }));
     place.disabled = sel.picked.length === 0 || sel.busy;
   } else if (c.target === "points") {
     const max = gatesOf(c.card);
-    setHint(`Click a fence where each gate goes, up to ${max} (${sel.gates.length}/${max})`);
-    setText(place, `Place (${sel.gates.length}/${max})`);
+    setHint(translate("match.hint.gates", { picked: sel.gates.length, max }));
+    setText(place, translate("match.place", { picked: sel.gates.length, max }));
     place.disabled = sel.gates.length === 0 || sel.busy;
   } else if (c.target === "none") {
-    setHint("Draws into your hand: no target on the map");
-    setText(place, "Play");
+    setHint(translate("match.hint.draw"));
+    setText(place, translate("match.play"));
     place.disabled = sel.busy;
   } else if (c.target === "order") {
-    setHint(c.choices.length ? "The top of your deck, next card first: ▲ moves a card up" : "Your deck is empty: nothing to order");
-    setText(place, "Play");
+    setHint(translate(c.choices.length ? "match.hint.order" : "match.hint.orderEmpty"));
+    setText(place, translate("match.play"));
     place.disabled = sel.busy;
   } else if (c.target === "discard") {
-    setHint(c.choices.length ? "Pick the card to take back into your hand" : "Your discard is empty: nothing to take back");
-    setText(place, "Play");
+    setHint(translate(c.choices.length ? "match.hint.discard" : "match.hint.discardEmpty"));
+    setText(place, translate("match.play"));
     place.disabled = sel.pick === null || sel.busy;
   } else if (c.target === "polyline") {
     const limit = fenceLengthOf(c.card);
-    if (!sel.draft) setHint(limit ? `Drag a line on open ground (up to ${limit} m)` : "Drag the route");
+    if (!sel.draft) setHint(limit ? translate("match.hint.dragLine", { limit }) : translate("match.hint.dragRoute"));
     else {
       const info = sel.draftInfo;
       if (info?.error) setHint(info.error, true);
       else {
         const placed = info?.length ?? null;
-        const shown = placed !== null ? `${placed.toFixed(0)} m placed` : `${drawnLength(sel.draft).toFixed(0)} m drawn`;
-        setHint(`${shown}${limit ? ` / ${limit} m` : ""} · cost ${c.cost}`, !!limit && placed !== null && placed > limit);
+        const shown = placed !== null ? translate("match.hint.placed", { length: placed.toFixed(0) }) : translate("match.hint.drawn", { length: drawnLength(sel.draft).toFixed(0) });
+        setHint(limit ? translate("match.hint.lineLimit", { shown, limit, cost: c.cost }) : translate("match.hint.line", { shown, cost: c.cost }), !!limit && placed !== null && placed > limit);
       }
     }
   } else {
-    setHint(c.kind === "tactical" ? "Click a point in the revealed area (during the wave)" : "Click a point");
+    setHint(translate(c.kind === "tactical" ? "match.hint.pointWave" : "match.hint.point"));
   }
 }
 
@@ -1079,8 +1084,7 @@ function renderChoices(s: Selection) {
   list.dataset.key = key;
   list.replaceChildren();
   if (list.hidden) return;
-  const name = (id: string) => CARDS.get(id)?.name ?? id;
-  const rows = t === "order" ? s.order.map((j, pos) => [name(s.card.choices[j]), pos] as const) : s.card.choices.map((id, j) => [name(id), j] as const);
+  const rows = t === "order" ? s.order.map((j, pos) => [cardName(s.card.choices[j]), pos] as const) : s.card.choices.map((id, j) => [cardName(id), j] as const);
   for (const [text, i] of rows) {
     const li = document.createElement("li");
     const b = document.createElement("button");
@@ -1088,7 +1092,7 @@ function renderChoices(s: Selection) {
     if (t === "order") {
       li.append(text);
       b.textContent = "▲";
-      b.title = "Move up";
+      b.title = translate("match.moveUp");
       b.dataset.up = String(i);
       b.disabled ||= i === 0;
     } else {
@@ -1110,29 +1114,29 @@ function updateInspect() {
     $("inspect").hidden = true;
     return;
   }
-  const name = CARDS.get(s.card)?.name ?? s.card;
+  const name = cardName(s.card);
   const prep = phase() === "prep";
   const { repairCost, refund } = inspected;
   $("inspect").dataset.structure = String(s.id);
-  setText($("i-name"), `${name} (wave ${s.wave})`);
+  setText($("i-name"), translate("match.inspect.name", { card: name, wave: s.wave }));
   const { hp, occupancy } = placementData();
   const garrisonHp = (bs: number[]) => bs.map((b) => (hp.has(b) ? hpText(hp.get(b)!) : "?")).join(", ");
   const what =
-    s.kind.type === "garrison" ? `${s.kind.buildings.length} building${s.kind.buildings.length > 1 ? "s" : ""}: ${garrisonHp(s.kind.buildings)}`
-    : s.kind.type === "shelter" ? `1 building: ${garrisonHp([s.kind.building])} · ${occupancyText(occupancy.get(s.kind.building) ?? [0, 0])} inside`
-    : s.kind.type === "broadcast" ? `1 building: ${garrisonHp([s.kind.building])}`
-    : s.kind.type === "buff" ? "1 building"
-    : s.kind.type === "quarantine" ? `${s.kind.length_m.toFixed(0)} m of junk`
-    : s.kind.type === "corridor" ? `${s.kind.length_m.toFixed(0)} m to a safe zone`
-    : s.kind.gate ? `${s.kind.length_m.toFixed(0)} m of gates`
-    : `${s.kind.length_m.toFixed(0)} m of fence`;
-  setText($("i-info"), prep ? what : `${what} · repair and pull-down in prep only`);
+    s.kind.type === "garrison" ? translate("match.inspect.buildings", { n: s.kind.buildings.length, hp: garrisonHp(s.kind.buildings) })
+    : s.kind.type === "shelter" ? translate("match.inspect.shelter", { hp: garrisonHp([s.kind.building]), occupancy: occupancyText(occupancy.get(s.kind.building) ?? [0, 0]) })
+    : s.kind.type === "broadcast" ? translate("match.inspect.buildings", { n: 1, hp: garrisonHp([s.kind.building]) })
+    : s.kind.type === "buff" ? translate("match.inspect.building")
+    : s.kind.type === "quarantine" ? translate("match.inspect.junk", { length: s.kind.length_m.toFixed(0) })
+    : s.kind.type === "corridor" ? translate("match.inspect.corridor", { length: s.kind.length_m.toFixed(0) })
+    : s.kind.gate ? translate("match.inspect.gates", { length: s.kind.length_m.toFixed(0) })
+    : translate("match.inspect.fence", { length: s.kind.length_m.toFixed(0) });
+  setText($("i-info"), prep ? what : translate("match.inspect.prepOnly", { what }));
   const rep = $("i-repair") as HTMLButtonElement;
   rep.hidden = s.kind.type === "quarantine" || s.kind.type === "buff" || s.kind.type === "corridor";
-  setText(rep, repairCost >= 0 ? `Repair (${repairCost} supply)` : "Repair (intact)");
+  setText(rep, repairCost >= 0 ? translate("match.repair", { n: repairCost }) : translate("match.repairIntact"));
   rep.disabled = !prep || repairCost < 0;
   const pull = $("i-pull") as HTMLButtonElement;
-  setText(pull, `Pull down (+${Math.max(0, refund)} supply)`);
+  setText(pull, translate("match.pullDown", { n: Math.max(0, refund) }));
   pull.disabled = !prep || refund < 0;
 }
 
@@ -2280,14 +2284,14 @@ function requestNewMatch() {
   if (!currentLevelJson && !session?.ready) return;
   const seed = parseSeed(($("seed") as HTMLInputElement).value);
   if (seed === null) {
-    toast("The seed must be a whole number from 0 to 18446744073709551615");
+    toast(translate("match.badSeed"));
     return;
   }
   const s = status;
   const progress = !!s && (s.wave > 1 || s.retries > 0 || s.restarts > 0 || structures.length > 0 || s.phase !== "prep");
   // On the server the match's seed is the one it issues, not the typed one.
   const issued = !!profileUi.profile && "issueMatch" in profileUi.profile;
-  if ((progress || shownResult !== null) && !confirm(`Start a new match${issued ? "" : ` with seed ${seed}`}? The current match will be lost.`)) return;
+  if ((progress || shownResult !== null) && !confirm(issued ? translate("match.confirmNew") : translate("match.confirmNewSeed", { seed }))) return;
   void newMatch();
 }
 
@@ -2299,7 +2303,7 @@ async function newMatch() {
   if (!currentLevelJson && !session?.ready) return;
   let seed = parseSeed(($("seed") as HTMLInputElement).value);
   if (seed === null) {
-    toast("The seed must be a whole number from 0 to 18446744073709551615");
+    toast(translate("match.badSeed"));
     return;
   }
   // The match on screen is left: claimed now if it made progress (its
@@ -2312,7 +2316,7 @@ async function newMatch() {
   const gen = ++matchGen;
   matchSeed = seed;
   ($("seed") as HTMLInputElement).value = seed;
-  prepStatus("Preparing the match…");
+  prepStatus(translate("match.preparing"));
   status = null;
   hand = [];
   structures = [];
@@ -2399,14 +2403,14 @@ async function enterGame(place: Place) {
   try {
     let json = levelCache.get(placeKey(place));
     if (!json) {
-      prepStatus("Loading level…");
+      prepStatus(translate("match.loadingLevel"));
       json = await (await fetch(place.presetUrl!, { signal: abort.signal })).text();
       levelCache.set(placeKey(place), json);
     }
     if (abort.signal.aborted) return;
     const meta = JSON.parse(json) as { name: string; radius_m: number; center_lat: number; center_lon: number; buildings: unknown[] };
     setGeo(meta.center_lat, meta.center_lon);
-    $("place").title = `${place.name} · ${meta.buildings.length} buildings · radius ${meta.radius_m} m`;
+    $("place").title = translate("match.placeLevel", { place: place.name, buildings: meta.buildings.length, radius: String(meta.radius_m) });
     currentLevelJson = json;
     currentLevelName = meta.name;
     void newMatch();
@@ -2499,10 +2503,10 @@ async function enterStreamed(place: Place, abort: AbortController) {
     session = s;
     setGeo(s.shell.center_lat, s.shell.center_lon);
     await s.start((loaded, needed) => {
-      if (session === s) prepStatus(`Downloading the map… ${loaded} / ${needed} blocks`);
+      if (session === s) prepStatus(translate("match.downloading", { loaded, needed }));
     });
     if (session !== s) return;
-    $("place").title = `${place.name} · streamed map, radius ${s.shell.radius_m} m · first blocks in ${(s.firstLoadMs / 1000).toFixed(1)} s`;
+    $("place").title = translate("match.placeStreamed", { place: place.name, radius: String(s.shell.radius_m), secs: formatNumber(s.firstLoadMs / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
     void newMatch();
   } catch (e) {
     if (abort.signal.aborted || (s && session !== s)) return;
@@ -2613,47 +2617,47 @@ function showResult(kind: string) {
   const r = results[results.length - 1];
   const stats = $("r-stats");
   stats.replaceChildren();
-  const row = (k: string, v: string) => {
+  const row = (k: Key, v: string) => {
     const dt = document.createElement("dt");
-    dt.textContent = k;
+    dt.textContent = translate(k);
     const dd = document.createElement("dd");
     dd.textContent = v;
     stats.append(dt, dd);
   };
-  const pct = (a: number, b: number) => (b > 0 ? `${((100 * a) / b).toFixed(1)}%` : "–");
+  const pct = (a: number, b: number) => (b > 0 ? formatPercent((100 * a) / b, 1) : "–");
   const table = $("r-waves") as HTMLTableElement;
   table.hidden = true;
   if (kind === "match_won") {
-    $("r-title").textContent = `Match won: ${s.waves} waves cleared`;
-    $("r-sub").textContent = s.retries === 0 ? "No retry: the no-retry bonus applies." : `${s.retries} ${s.retries === 1 ? "retry" : "retries"}.`;
+    $("r-title").textContent = translate("match.result.matchWon", { n: s.waves });
+    $("r-sub").textContent = s.retries === 0 ? translate("match.result.noRetry") : translate("match.result.retries", { n: s.retries });
     const last = results[results.length - 1];
-    row("Civilians saved", last ? `${last.end_civilians.toLocaleString()} (${pct(last.end_civilians, last.start_civilians)} of wave ${last.wave})` : "–");
-    row("Zombies killed", results.reduce((a, w) => a + w.zombies_killed, 0).toLocaleString());
-    row("Retries", String(s.retries));
-    row("Wave attempts", String(attempts.length));
-    row("Game time", fmtTime(results.reduce((a, w) => a + w.ticks, 0)));
+    row("match.result.saved", last ? translate("match.result.savedOf", { n: last.end_civilians, pct: pct(last.end_civilians, last.start_civilians), wave: last.wave }) : "–");
+    row("match.result.killed", formatNumber(results.reduce((a, w) => a + w.zombies_killed, 0)));
+    row("match.result.retriesRow", formatNumber(s.retries));
+    row("match.result.attempts", formatNumber(attempts.length));
+    row("match.result.gameTime", fmtTime(results.reduce((a, w) => a + w.ticks, 0)));
     table.replaceChildren();
     const head = table.insertRow();
-    for (const h of ["Wave", "Start", "Saved", "%", "Killed"]) {
+    for (const h of [translate("match.result.colWave"), translate("match.result.colStart"), translate("match.result.colSaved"), "%", translate("match.result.colKilled")]) {
       const th = document.createElement("th");
       th.textContent = h;
       head.appendChild(th);
     }
     for (const w of results) {
       const tr = table.insertRow();
-      for (const v of [String(w.wave), w.start_civilians.toLocaleString(), w.end_civilians.toLocaleString(), pct(w.end_civilians, w.start_civilians), w.zombies_killed.toLocaleString()]) tr.insertCell().textContent = v;
+      for (const v of [String(w.wave), formatNumber(w.start_civilians), formatNumber(w.end_civilians), pct(w.end_civilians, w.start_civilians), formatNumber(w.zombies_killed)]) tr.insertCell().textContent = v;
     }
     table.hidden = false;
   } else {
     const won = kind === "wave_won";
-    $("r-title").textContent = won ? `Wave ${s.wave} held` : `Wave ${s.wave} lost`;
-    $("r-sub").textContent = won ? "No zombies or infected left." : "Fewer than 15% of the wave's civilians are left.";
+    $("r-title").textContent = translate(won ? "match.result.waveHeld" : "match.result.waveLost", { wave: s.wave });
+    $("r-sub").textContent = translate(won ? "match.result.heldSub" : "match.result.lostSub");
     if (r) {
-      row("Outcome", won ? "Won" : "Lost");
-      row("Saved", `${r.end_civilians.toLocaleString()} / ${r.start_civilians.toLocaleString()} (${pct(r.end_civilians, r.start_civilians)})`);
-      row("Zombies killed", r.zombies_killed.toLocaleString());
-      row("Supply earned", won ? `+${r.supply_earned}` : "0");
-      row("Time", fmtTime(r.ticks));
+      row("match.result.outcome", translate(won ? "match.result.won" : "match.result.lost"));
+      row("match.result.savedRow", translate("match.result.savedOfStart", { end: r.end_civilians, start: r.start_civilians, pct: pct(r.end_civilians, r.start_civilians) }));
+      row("match.result.killed", formatNumber(r.zombies_killed));
+      row("match.result.supply", won ? `+${formatNumber(r.supply_earned)}` : formatNumber(0));
+      row("match.result.time", fmtTime(r.ticks));
     }
   }
   $("result").dataset.kind = kind;
