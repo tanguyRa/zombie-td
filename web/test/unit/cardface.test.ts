@@ -444,7 +444,8 @@ describe("keyword tooltips", () => {
     expect(tip("length", card("evacuation_corridor"), faster)).toMatch(/at ×2 their speed/);
     expect(tip("income", card("looting_depot"), bigger)).toMatch(/: 1 to 4 by the building's size/);
     expect(tip("shelter", card("training_center"), bigger)).toMatch(/10 here, 5 to 20 by the building's size/);
-    expect(tip("buff", card("engineer_corps"))).toMatch(/repair themselves/);
+    expect(tip("buff", card("engineer_corps"))).toMatch(/repair themselves; several engineers don't add up: only the strongest applies\.$/);
+    expect(tip("buff", card("observation_post"))).toMatch(/buffs of different kinds combine; of one kind, only the strongest applies\.$/);
     expect(tip("buff", card("looting_depot"))).toMatch(/pays supply at the start of every later wave/);
     expect(tip("buff", card("training_center"))).toMatch(/come out armed/);
     expect(tip("delay", card("airstrike"), tougher)).toMatch(/Zombies run 5 m\/s, about 25 m/);
