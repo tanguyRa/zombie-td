@@ -77,6 +77,8 @@ export function rejectionText(e: VerifyErrorJson, rec: RecordView | null, lang: 
     const k = keyOf(key);
     return k ? t(k, vars) : english;
   };
+  // Attempts are numbered from 1 for people, as in a divergence.
+  if (e.error === "too_long" && typeof e.attempt === "number") fields.attempt = String(e.attempt + 1);
   if (typeof e.phase === "string") fields.phase = word(`refusal.phase.${e.phase}`, e.phase.replace(/_/g, " "));
   if (e.error === "limit") fields.what = word(`verify.limitWhat.${fields.what.replace(/ /g, "_")}`, fields.what);
   if (e.error === "outcome") {
@@ -132,6 +134,14 @@ type CheckState = "pending" | "ok" | "bad";
  *  record, if any) its prep and end states, and the final row's. A
  *  divergence with no row of its own (past the last attempt of a record
  *  that ends on a result screen) marks the final row. */
+/** An attempt row's result in words; a result the catalogue lacks (a
+ *  future record format, or none: records are untrusted files) stays as
+ *  the record has it. */
+export function attemptResultText(result: unknown, lang: Language = language): string {
+  const key = result === "open at the end" ? "replay.result.open" : keyOf(`replay.result.${String(result)}`);
+  return key ? translate(key, {}, lang) : result == null ? "" : String(result);
+}
+
 export function checkRows(rec: RecordView, checks: ReplayCheck[], err: VerifyErrorJson | null) {
   const at = err?.error === "diverged" ? divergedAt(err) : null;
   const n = rec.attempts.length;
@@ -410,7 +420,7 @@ export class ReplayUi {
     };
     for (const r of rows) {
       const open = r.result === "open at the end";
-      const result = translate(open ? "replay.result.open" : `replay.result.${r.result as "won" | "lost" | "abandoned"}`);
+      const result = attemptResultText(r.result);
       list.append(el("li", { "data-attempt": String(r.attempt), class: r.prep === "bad" || r.end === "bad" ? "bad" : "" }, el("span", { class: "rv-att", text: translate("replay.attempt", { n: r.attempt + 1, wave: r.wave, result }) }), dot(r.prep, "prep"), open ? null : dot(r.end, "end")));
     }
     const phaseKey = keyOf(`replay.phase.${rec.end.phase}`);

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import type { ReplayCheck, VerifyErrorJson } from "../../src/protocol";
 import type { RecordView } from "../../src/replay";
-import { checkRows, rejectionText } from "../../src/ui/replayui";
+import { attemptResultText, checkRows, rejectionText } from "../../src/ui/replayui";
 import { REPO } from "./fixtures";
 
 const GOLDEN = JSON.parse(readFileSync(`${REPO}crates/sim-core/tests/fixtures/run_record_golden.json`, "utf8")) as RecordView;
@@ -81,10 +81,18 @@ describe("replay verdicts in words", () => {
   });
   it("words a stage that ran too long with its phase", () => {
     const e = { error: "too_long", attempt: 0, wave: 1, phase: "prep", ticks: 36001, max: 36000, message: "attempt 0 (wave 1) stayed in prep for 36001 ticks, the limit is 36000" } as unknown as VerifyErrorJson;
-    expect(rejectionText(e, GOLDEN, "en")).toBe(`Rejected: ${e.message}`);
-    expect(rejectionText(e, GOLDEN, "fr")).toBe("Rejetée : la tentative 0 (vague 1) est restée dans la préparation pendant 36001 ticks, la limite est de 36000");
+    // The attempt numbered from 1, as in a divergence.
+    expect(rejectionText(e, GOLDEN, "en")).toBe("Rejected: attempt 1 (wave 1) stayed in prep for 36001 ticks, the limit is 36000");
+    expect(rejectionText(e, GOLDEN, "fr")).toBe("Rejetée : la tentative 1 (vague 1) est restée dans la préparation pendant 36001 ticks, la limite est de 36000");
     const run = { ...e, phase: "running", message: "attempt 0 (wave 1) stayed in a wave in progress for 36001 ticks, the limit is 36000" };
-    expect(rejectionText(run, GOLDEN, "en")).toBe(`Rejected: ${run.message}`);
+    expect(rejectionText(run, GOLDEN, "en")).toBe("Rejected: attempt 1 (wave 1) stayed in a wave in progress for 36001 ticks, the limit is 36000");
+  });
+  it("words an attempt's result, keeping one the catalogue lacks", () => {
+    expect(attemptResultText("won", "fr")).toBe("gagnée");
+    expect(attemptResultText("open at the end", "en")).toBe("open at the end");
+    // Records are untrusted files: a future or missing result must not throw.
+    expect(attemptResultText("timed_out", "fr")).toBe("timed_out");
+    expect(attemptResultText(undefined, "fr")).toBe("");
   });
   it("words an unfinished record with its phase", () => {
     const e = { error: "unfinished", phase: "running", wave: 2, message: "the record ends in a wave in progress at wave 2 without being marked abandoned" } as unknown as VerifyErrorJson;
