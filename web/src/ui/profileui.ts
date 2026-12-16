@@ -341,7 +341,7 @@ export class ProfileUi {
     this.tierNote = el("div", { id: "p-tier-note", class: "p-note" });
     this.home = el("input", { id: "p-home", type: "checkbox" });
     this.warn = el("div", { id: "p-warn", class: "p-warn", hidden: "" });
-    this.cratesBtn = button("Crates", { id: "p-open-crates" }, () => void this.openScreen("crates"));
+    this.cratesBtn = button(translate("screen.crates"), { id: "p-open-crates" }, () => void this.openScreen("crates"));
     const coverage = el("input", { id: "p-coverage", type: "checkbox" });
     coverage.addEventListener("change", () => {
       this.coverageOn = coverage.checked;
@@ -365,20 +365,20 @@ export class ProfileUi {
     this.bar = el(
       "div",
       { id: "profile-bar" },
-      el("div", { class: "pick-label", text: "Match setup" }),
-      el("div", { class: "p-row" }, el("label", {}, "Deck", this.deckSel), el("label", {}, "Difficulty", this.tierSel)),
+      el("div", { class: "pick-label", text: translate("setup.title") }),
+      el("div", { class: "p-row" }, el("label", {}, translate("setup.deck"), this.deckSel), el("label", {}, translate("setup.difficulty"), this.tierSel)),
       this.tierNote,
-      el("label", { class: "check", title: "Clearing a match at your hometown offers the one-off Hometown crate" }, this.home, "This is my hometown"),
+      el("label", { class: "check", title: translate("setup.hometownTip") }, this.home, translate("setup.hometown")),
       el(
         "div",
         { class: "p-buttons" },
-        button("Deck builder", { id: "p-open-deck" }, () => void this.openScreen("deck")),
-        button("Collection", { id: "p-open-collection" }, () => void this.openScreen("collection")),
+        button(translate("screen.deck"), { id: "p-open-deck" }, () => void this.openScreen("deck")),
+        button(translate("screen.collection"), { id: "p-open-collection" }, () => void this.openScreen("collection")),
         this.cratesBtn,
-        button("History", { id: "p-open-history" }, () => void this.openScreen("history")),
-        button("Progress", { id: "p-open-progress" }, () => void this.openScreen("progress")),
+        button(translate("setup.history"), { id: "p-open-history" }, () => void this.openScreen("history")),
+        button(translate("screen.progress"), { id: "p-open-progress" }, () => void this.openScreen("progress")),
       ),
-      el("label", { class: "check", title: "Cells you defended in cleared matches, coloured by the highest tier" }, coverage, "Show my coverage"),
+      el("label", { class: "check", title: translate("setup.coverageTip") }, coverage, translate("setup.coverage")),
       this.warn,
     );
     card?.appendChild(this.bar);
@@ -425,8 +425,8 @@ export class ProfileUi {
     if (!p) {
       this.warn.hidden = false;
       this.warn.replaceChildren(
-        `The profile could not be opened: ${this.error ?? "unknown error"}. `,
-        button("Use a temporary profile", { id: "p-temp", class: "small" }, () => void this.track(this.open(undefined, true))),
+        translate("setup.profileFailed", { error: this.error ?? translate("setup.unknownError") }),
+        button(translate("setup.tempProfile"), { id: "p-temp", class: "small" }, () => void this.track(this.open(undefined, true))),
       );
       return;
     }
@@ -443,12 +443,12 @@ export class ProfileUi {
     this.deckSel.value = decks.some((d) => d.id === wantDeck) ? wantDeck : STARTER_DECK;
     // Only unlocked tiers are offered.
     const wantTier = this.tierSel.value || stored.tier || "recruit";
-    this.tierSel.replaceChildren(...tiers.unlocked.map((t) => el("option", { value: t, text: tierName(t) })));
+    this.tierSel.replaceChildren(...tiers.unlocked.map((t) => el("option", { value: t, text: tierLabel(t) })));
     this.tierSel.value = (tiers.unlocked as string[]).includes(wantTier) ? wantTier : "recruit";
     this.showTierNote();
-    this.cratesBtn.textContent = `Crates · ${tickets.length} ticket${tickets.length === 1 ? "" : "s"}`;
+    this.cratesBtn.textContent = translate("setup.crates", { n: tickets.length });
     this.warn.hidden = p.persistent;
-    if (!p.persistent) this.warn.textContent = "Your profile is kept in memory only (private browsing or storage blocked): it is lost when this tab closes.";
+    if (!p.persistent) this.warn.textContent = translate("setup.memoryOnly");
     if (this.coverageOn) void this.refreshCoverage();
   }
 
@@ -456,7 +456,7 @@ export class ProfileUi {
     const t = (this.tierSel.value || "recruit") as Tier;
     const k = DEFAULT_TABLES.difficulty[t]?.population_multiplier ?? 1;
     // outbreak_scale and fatigue_scale are not sim inputs yet (a rules bump).
-    this.tierNote.textContent = `${tierName(t)}: ${k}× population. Outbreak and fatigue scaling: coming soon.`;
+    this.tierNote.textContent = translate("setup.tierNote", { tier: tierLabel(t), k });
   }
 
   // ------------------------------------------------------------- match setup

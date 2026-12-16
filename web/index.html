@@ -11,20 +11,20 @@
     <section id="explore">
       <div class="explore-panel">
         <form id="search" class="searchbox" role="search">
-          <input id="search-q" type="search" placeholder="Search an address or place" autocomplete="off" aria-label="Search an address or place" />
-          <button type="submit" aria-label="Search">Search</button>
+          <input id="search-q" type="search" placeholder="Search an address or place" autocomplete="off" aria-label="Search an address or place" data-t-placeholder="map.search" data-t-label="map.search" />
+          <button type="submit" aria-label="Search" data-t="map.searchButton" data-t-label="map.searchButton">Search</button>
         </form>
         <ul id="results" hidden></ul>
       </div>
       <div class="pick-card">
         <div class="brand-row"><div class="brand-lg">Zombie&nbsp;TD</div><select id="lang"></select></div>
-        <div class="pick-label">Outbreak location</div>
+        <div class="pick-label" data-t="map.pickLabel">Outbreak location</div>
         <div id="pick-name" class="pick-name"></div>
-        <p class="pick-note">The play area is 1.3 km around the pin (wave 8's ring); its buildings stream from OpenStreetMap while you play.</p>
-        <button id="go" class="primary big-btn">Start here</button>
-        <div class="pick-label">Or play a built-in level</div>
+        <p class="pick-note" data-t="map.pickNote">The play area is 1.3 km around the pin (wave 8's ring); its buildings stream from OpenStreetMap while you play.</p>
+        <button id="go" class="primary big-btn" data-t="map.start">Start here</button>
+        <div class="pick-label" data-t="map.presets">Or play a built-in level</div>
         <div id="presets" class="chips"></div>
-        <button id="open-replay" class="small" title="Play back a run record (yours from the match history, or a file) with its hash checks">Open a replay…</button>
+        <button id="open-replay" class="small" title="Play back a run record (yours from the match history, or a file) with its hash checks" data-t="map.openReplay" data-t-title="map.openReplayTip">Open a replay…</button>
       </div>
     </section>
 

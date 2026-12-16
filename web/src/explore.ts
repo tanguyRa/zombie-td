@@ -5,6 +5,7 @@
 // The same map stays on screen during the game, under the deck.gl layers.
 import maplibregl, { GeoJSONSource, LngLatLike } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { translate } from "./i18n";
 import { nominatimClient } from "./nominatim";
 import { placeFromGeocoder } from "./profile/place";
 import { PLAY_RADIUS_M } from "./stream";
@@ -84,6 +85,14 @@ export function createExplore(opts: ExploreOptions) {
     center: [start.lon, start.lat],
     zoom: 15,
     attributionControl: { compact: true },
+    // The controls' tooltips in the page's language.
+    locale: {
+      "NavigationControl.ZoomIn": translate("map.zoomIn"),
+      "NavigationControl.ZoomOut": translate("map.zoomOut"),
+      "GeolocateControl.FindMyLocation": translate("map.findMe"),
+      "GeolocateControl.LocationNotAvailable": translate("map.noLocation"),
+      "AttributionControl.ToggleAttribution": translate("map.attribution"),
+    },
   });
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
@@ -101,7 +110,7 @@ export function createExplore(opts: ExploreOptions) {
 
   map.on("click", (e) => {
     if (!active) return;
-    setPick({ lat: e.lngLat.lat, lon: e.lngLat.lng, name: "Dropped pin" }, false);
+    setPick({ lat: e.lngLat.lat, lon: e.lngLat.lng, name: translate("map.droppedPin") }, false);
     reverse(e.lngLat.lat, e.lngLat.lng);
   });
 
@@ -128,7 +137,7 @@ export function createExplore(opts: ExploreOptions) {
     const go = $<HTMLButtonElement>("go");
     if (!pick) {
       marker.remove();
-      card.textContent = "Search an address or click the map to drop a pin.";
+      card.textContent = translate("map.pickHint");
       go.disabled = true;
     } else {
       marker.setLngLat([pick.lon, pick.lat]).addTo(map);
@@ -159,7 +168,7 @@ export function createExplore(opts: ExploreOptions) {
         render();
       }
     } catch {
-      /* keep "Dropped pin" */
+      /* keep the dropped pin's label */
     }
   }
 
@@ -173,16 +182,19 @@ export function createExplore(opts: ExploreOptions) {
     e.preventDefault();
     const q = input.value.trim();
     if (!q) return;
-    list.innerHTML = "<li class='muted'>Searching…</li>";
+    const note = (text: string) => {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = text;
+      list.replaceChildren(li);
+    };
+    note(translate("map.searching"));
     list.hidden = false;
     try {
       const items = (await geo.search(q)) as { lat: string; lon: string; display_name: string; address?: Record<string, string>; osm_type?: string; osm_id?: number; addresstype?: string }[] | null;
       if (!items) return; // a newer search took over
       list.innerHTML = "";
-      if (!items.length) {
-        list.innerHTML = "<li class='muted'>No results</li>";
-        return;
-      }
+      if (!items.length) return note(translate("map.noResults"));
       for (const it of items) {
         const li = document.createElement("li");
         const b = document.createElement("button");
@@ -203,11 +215,7 @@ export function createExplore(opts: ExploreOptions) {
       }
       if (items.length === 1) (list.querySelector("button") as HTMLButtonElement).click();
     } catch (err) {
-      list.innerHTML = "";
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = `Search unavailable: ${String(err)}`;
-      list.appendChild(li);
+      note(translate("map.searchFailed", { error: String(err) }));
     }
   });
   input.addEventListener("focus", () => {

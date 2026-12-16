@@ -77,7 +77,7 @@ langSel.addEventListener("change", () => void profileUi.chooseLanguage(langSel.v
 // fixed district and city the profile stores for them (no geocoder).
 const PRESETS: Place[] = [
   { name: "Paris — Le Marais", lat: 48.858, lon: 2.358, presetUrl: parisUrl, admin: { district: "Le Marais", city: "Paris" } },
-  { name: "Le Vésinet (suburb)", lat: 48.8935, lon: 2.133, presetUrl: suburbUrl, admin: { district: "", city: "Le Vésinet" } },
+  { name: translate("map.suburb", { city: "Le Vésinet" }), lat: 48.8935, lon: 2.133, presetUrl: suburbUrl, admin: { district: "", city: "Le Vésinet" } },
 ];
 
 // Card definitions for the hand's faces and the targeting hints (the rules
@@ -2460,9 +2460,9 @@ function enterReplay(src: ReplaySource) {
   overlay.setProps({ layers: [] });
   const sh = src.record.map.shell;
   setGeo(sh.center_lat, sh.center_lon);
-  currentPlace = { name: `Replay · ${src.title}`, lat: sh.center_lat, lon: sh.center_lon };
+  currentPlace = { name: translate("replay.place", { title: src.title }), lat: sh.center_lat, lon: sh.center_lon };
   $("place").textContent = currentPlace.name;
-  $("place").title = `${src.title} · seed ${src.record.setup.seed}`;
+  $("place").title = translate("replay.placeTip", { title: src.title, seed: src.record.setup.seed });
   matchSeed = src.record.setup.seed;
   $("result").hidden = true;
   hud.showMenu(false);
@@ -2488,7 +2488,7 @@ function enterReplay(src: ReplaySource) {
   fitted = false;
   fitView();
   updateControls();
-  prepStatus("Preparing the replay…");
+  prepStatus(translate("setup.preparingReplay"));
   liveMatch = gen;
   send({ type: "init", match: gen, map: src.map, setup: { seed: src.record.setup.seed }, test: TEST_MODE, replay: { record: src.recordJson } });
   replayUi.begin(src);

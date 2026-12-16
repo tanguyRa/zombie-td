@@ -107,7 +107,7 @@ export function formatPercent(pct: number, digits = 0, lang: Language = language
 /** Fill the page's static texts (index.html) from the catalogue: `data-t`
  *  names the key of an element's text, `data-t-tip` of its tooltip
  *  (`data-tip`), `data-t-title` of its title, `data-t-label` of its
- *  aria-label. */
+ *  aria-label, `data-t-placeholder` of its placeholder. */
 export function translatePage(root: ParentNode = document) {
   const each = (attr: string, set: (e: HTMLElement, text: string) => void) => {
     for (const e of root.querySelectorAll<HTMLElement>(`[${attr}]`)) set(e, translate(e.getAttribute(attr) as Key));
@@ -116,4 +116,5 @@ export function translatePage(root: ParentNode = document) {
   each("data-t-tip", (e, t) => (e.dataset.tip = t));
   each("data-t-title", (e, t) => (e.title = t));
   each("data-t-label", (e, t) => e.setAttribute("aria-label", t));
+  each("data-t-placeholder", (e, t) => e.setAttribute("placeholder", t));
 }

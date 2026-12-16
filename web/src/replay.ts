@@ -10,6 +10,7 @@
 //   browser's block cache when it still holds every block of the record.
 //   Without either, the viewer says it needs the bundle.
 
+import { translate } from "./i18n";
 import type { BlockStore } from "./map/cache";
 import { projectBlock, type BuildingChunk } from "./map/chunks";
 import type { MatchMap, WaveAttempt } from "./protocol";
@@ -67,7 +68,7 @@ export function classifyFile(text: string): ReplayFile {
   try {
     v = JSON.parse(text);
   } catch {
-    return { kind: "unknown", why: "not JSON" };
+    return { kind: "unknown", why: translate("replay.notJson") };
   }
   const rec = asRecord(v);
   if (rec) return { kind: "record", json: text, record: rec };
@@ -78,13 +79,13 @@ export function classifyFile(text: string): ReplayFile {
   if (isObj(v) && Array.isArray(v.buildings) && v.buildings.length > 0 && typeof v.center_lat === "number") {
     return { kind: "level", json: text, name: typeof v.name === "string" ? v.name : "level" };
   }
-  return { kind: "unknown", why: "neither a run record, a map bundle nor a level" };
+  return { kind: "unknown", why: translate("replay.notAFile") };
 }
 
 /** Parse a run record's text, or say why it isn't one. */
 export function parseRecord(text: string): RecordView {
   const f = classifyFile(text);
-  if (f.kind !== "record") throw new Error("This file is not a run record");
+  if (f.kind !== "record") throw new Error(translate("replay.notRecord"));
   return f.record;
 }
 
@@ -143,24 +144,21 @@ export class NeedsMap extends Error {
 export async function resolveReplay(recordJson: string, rec: RecordView, files: ReplayFile[], deps: ResolveDeps): Promise<ReplaySource> {
   if (rec.map.source === "level") {
     const given = files.find((f): f is Extract<ReplayFile, { kind: "level" }> => f.kind === "level");
-    if (given) return { recordJson, record: rec, map: { level: given.json }, mapFrom: `level file (${given.name})`, title: given.name };
+    if (given) return { recordJson, record: rec, map: { level: given.json }, mapFrom: translate("replay.fromLevelFile", { name: given.name }), title: given.name };
     for (const l of deps.levels) {
       const json = await l.load();
-      if (levelMatches(json, rec)) return { recordJson, record: rec, map: { level: json }, mapFrom: "built-in level", title: l.name };
+      if (levelMatches(json, rec)) return { recordJson, record: rec, map: { level: json }, mapFrom: translate("replay.fromBuiltIn"), title: l.name };
     }
-    throw new NeedsMap("This run was played on a level that is not built in: add its level file.", "level");
+    throw new NeedsMap(translate("replay.needsLevel"), "level");
   }
   const bundle = files.find((f): f is Extract<ReplayFile, { kind: "bundle" }> => f.kind === "bundle");
   if (bundle) {
     const shell = { ...bundle.shell, buildings: [] };
-    return { recordJson, record: rec, map: { shell: JSON.stringify(shell), chunks: bundle.chunks }, mapFrom: "map bundle", title: "Streamed map" };
+    return { recordJson, record: rec, map: { shell: JSON.stringify(shell), chunks: bundle.chunks }, mapFrom: translate("replay.fromBundle"), title: translate("replay.streamedMap") };
   }
   const cached = await chunksFromCache(rec, await deps.cache());
-  if ("chunks" in cached) return { recordJson, record: rec, map: { shell: JSON.stringify(shellFor(rec)), chunks: cached.chunks }, mapFrom: "this browser's block cache", title: "Streamed map" };
-  const n = rec.map.blocks.length;
-  throw new NeedsMap(
-    `This run was played on a streamed map (${n} blocks) and ${cached.missing === n ? "none of them are" : `${cached.missing} of them ${cached.missing === 1 ? "is" : "are"} not`} in this browser's map cache. ` +
-      `To replay it, add its map bundle: the file saved with "Download map" at the end of the match.`,
-    "bundle",
-  );
+  if ("chunks" in cached) return { recordJson, record: rec, map: { shell: JSON.stringify(shellFor(rec)), chunks: cached.chunks }, mapFrom: translate("replay.fromCache"), title: translate("replay.streamedMap") };
+  const blocks = rec.map.blocks.length;
+  const missing = cached.missing === blocks ? translate("replay.needsBundleNone", { blocks }) : translate("replay.needsBundleSome", { blocks, n: cached.missing });
+  throw new NeedsMap(`${missing} ${translate("replay.needsBundleHow")}`, "bundle");
 }

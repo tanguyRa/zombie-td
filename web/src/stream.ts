@@ -5,6 +5,7 @@
 // a chunk does, this only decides when it is handed over.
 
 import config from "../../config.default.json";
+import { translate } from "./i18n";
 import type { BlockId } from "./map/blocks";
 import type { BuildingChunk } from "./map/chunks";
 import { matchRingRadii, type MapLoader } from "./map/loader";
@@ -70,7 +71,7 @@ export function tooEmpty(first: BuildingChunk[]): string | null {
   const n = buildingCount(first);
   if (n >= PLAYABLE_MIN_BUILDINGS) return null;
   // The count is over whole blocks (about 250 m on a side), so no distance is claimed.
-  return `Only ${n} building${n === 1 ? "" : "s"} around the pin. Pick a more built-up spot.`;
+  return translate("setup.tooEmpty", { n });
 }
 
 // ------------------------------------------------------------ worker queue

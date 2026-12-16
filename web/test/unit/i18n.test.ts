@@ -98,7 +98,7 @@ describe("the match screen", () => {
   // each is an English key, and an element's inline text is that key's.
   const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
   it("index.html names only catalogue keys, its inline texts the English ones", () => {
-    const keys = [...html.matchAll(/data-t(?:-tip|-title|-label)?="([^"]+)"/g)].map((m) => m[1]);
+    const keys = [...html.matchAll(/data-t(?:-tip|-title|-label|-placeholder)?="([^"]+)"/g)].map((m) => m[1]);
     expect(keys.length).toBeGreaterThan(20);
     expect(keys.filter((k) => !Object.hasOwn(en, k))).toEqual([]);
     const texts = [...html.matchAll(/data-t="([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);

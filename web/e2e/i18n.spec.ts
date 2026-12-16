@@ -1,12 +1,15 @@
 // The page's language (web/src/i18n): the browser's language on a first
 // visit, the switcher on the map screen (saved in the profile and in this
 // browser, then a reload), the profile's choice over this browser's,
-// <html lang>, the Progress screen and the match screen with no English
-// left in French, and a simulation refusal in French. Every other spec
-// runs in English (playwright.config.ts pins the locale).
+// <html lang>, the Progress screen, the match screen, the map screen with
+// its place search and match setup, and the replay viewer with no English
+// left in French, and a simulation refusal in French. Every other spec runs
+// in English (playwright.config.ts pins the locale).
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { fr } from "../src/i18n/fr";
+import { REPO } from "../test/unit/fixtures";
 import { expect, hook, test } from "./offline";
 import { LOAD_WAIT_MS, clickCard, clickSim, openLevel, openMenu, uiAction, waitMapIdle } from "./ui";
 
@@ -20,19 +23,19 @@ async function openProgress(page: Page) {
   await expect(page.locator("#progress")).toBeVisible();
 }
 
-/** The English texts of the Progress screen (its tabs, tiers, headings)
- *  that French does not share, cut at their placeholders. */
+const texts = (t: string | object) => (typeof t === "string" ? [t] : (Object.values(t) as string[]));
+const FRENCH = Object.values(fr).flatMap(texts);
+/** The English texts of the catalogue keys matching `keys` that French
+ *  does not share, cut at their placeholders. */
 const englishOnly = (keys: RegExp) =>
   (Object.keys(en) as (keyof typeof en)[])
     .filter((k) => keys.test(k))
-    .flatMap((k) => {
-      const t = en[k];
-      return typeof t === "string" ? [t] : Object.values(t);
-    })
-    .flatMap((t) => t.split(/\{\w+\}/).map((s) => s.replace(/^[\s·:(),.+/…]+|[\s·:(),.+/…]+$/g, "")))
-    .filter((s) => s.length >= 4 && !Object.values(fr).some((v) => (typeof v === "string" ? [v] : Object.values(v)).some((f) => f.includes(s))));
+    .flatMap((k) => texts(en[k]))
+    .flatMap((t) => t.split(/\{\w+\}/).map((s) => s.replace(/^[\s·:(),.+/"…]+|[\s·:(),.+/"…]+$/g, "")))
+    .filter((s) => s.length >= 4 && !FRENCH.some((v) => v.includes(s)));
+/** The Progress screen's (its tabs, tiers, headings). */
 const ENGLISH_ONLY = englishOnly(/^(screen|progress|tier)\./);
-/** The same for the match screen. */
+/** The match screen's. */
 const MATCH_ENGLISH_ONLY = englishOnly(/^match\./);
 
 test.describe("a French browser", () => {
@@ -115,6 +118,50 @@ test.describe("a French browser", () => {
     });
     expect(err).toBe("Grenades est une carte tactique : elle ne se joue que pendant une vague, pas pendant la préparation");
     await expect(page.locator("#toast")).toHaveText(err!);
+  });
+
+  test("the map screen, place search and match setup show no English", async ({ page, routeExternal }) => {
+    await routeExternal(/^https:\/\/nominatim\.openstreetmap\.org\//, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: "[]" }),
+    );
+    await openApp(page);
+    await expect(page.locator("#go")).toHaveText("Commencer ici");
+    await expect(page.locator("#pick-name")).toHaveText("Cherchez une adresse ou cliquez sur la carte pour poser une épingle.");
+    await expect(page.locator("#search-q")).toHaveAttribute("placeholder", "Chercher une adresse ou un lieu");
+    await expect(page.locator("#open-replay")).toHaveAttribute("title", /^Rejouer un enregistrement de partie/);
+    await expect(page.locator("#presets")).toContainText("Le Vésinet (banlieue)");
+    await expect(page.locator("#profile-bar")).toContainText("Préparer la partie");
+    await expect(page.locator("#p-open-crates")).toHaveText("Caisses · 0 ticket"); // French: 0 is singular
+    await expect(page.locator(".maplibregl-ctrl-zoom-in")).toHaveAttribute("title", "Zoomer");
+    await page.locator("#search-q").fill("nulle part");
+    await page.locator("#search-q").press("Enter");
+    await expect(page.locator("#results")).toHaveText("Aucun résultat");
+    const english = englishOnly(/^(map|setup|screen|tier)\./);
+    expect(english.length).toBeGreaterThan(10);
+    const text = await page.locator("#explore").innerText();
+    expect(english.filter((s) => text.includes(s))).toEqual([]);
+  });
+
+  test("the replay viewer shows no English, and its verdict reads in French", async ({ page }) => {
+    test.setTimeout(5 * 60_000 + 2 * LOAD_WAIT_MS);
+    await openApp(page);
+    await page.locator("#open-replay").click();
+    await expect(page.locator("#replay-picker h2")).toHaveText("Revoir une partie");
+    const english = englishOnly(/^replay\./);
+    expect(english.length).toBeGreaterThan(10);
+    const picker = await page.locator("#replay-picker").innerText();
+    expect(english.filter((s) => picker.includes(s))).toEqual([]);
+    const golden = readFileSync(`${REPO}crates/sim-core/tests/fixtures/run_record_golden.json`, "utf8");
+    await page.locator("#rp-files").setInputFiles({ name: "run.json", mimeType: "application/json", buffer: Buffer.from(golden) });
+    await expect.poll(() => hook(page, (h) => h.replay.active), { timeout: LOAD_WAIT_MS }).toBe(true);
+    await page.locator("#rv-speed-0").click();
+    if (await hook(page, (h) => h.replay.paused)) await page.locator("#rv-pause").click();
+    await expect.poll(() => hook(page, (h) => h.replay.done), { timeout: 5 * 60_000, intervals: [100, 250, 500] }).toBe(true);
+    await expect(page.locator("#rv-verdict")).toHaveText(/^Vérifiée : chaque empreinte correspond à l'enregistrement \(\d+ tentatives, empreinte finale /);
+    await expect(page.locator('#rv-checks li[data-attempt="0"]')).toContainText("Tentative 1 · vague 1 · abandonnée");
+    await expect(page.locator("#rv-title")).toContainText("carte : niveau intégré");
+    const panel = await page.locator("#replay-panel").innerText();
+    expect(english.filter((s) => panel.includes(s))).toEqual([]);
   });
 
   test("the switcher saves English over the browser's French", async ({ page }) => {

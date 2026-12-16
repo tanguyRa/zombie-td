@@ -4766,12 +4766,27 @@ never see a language.
   inspect panel, the building hover text, the menu, toasts, the loading
   and district banners and the result panel (`match.*` keys). The
   debug panel (D), a developer's tool, stays English. Then the refusals
-  and errors (below).
+  and errors (below). Then the map screen (search, its messages, the pick
+  hint and note, the map's own control tooltips through MapLibre's
+  `locale`), the match setup block, and the replay viewer (picker, panel,
+  check rows and verdicts). Place names from OpenStreetMap and Nominatim
+  stay as they come; a built-in level's place name too, its "(suburb)"
+  aside translated.
 - **The page's static texts** (`index.html`) name their keys: `data-t`
-  for an element's text, `data-t-tip`, `data-t-title` and `data-t-label`
-  for its tooltip, title and aria-label; `translatePage` fills them once
-  at load. The inline text stays the English, which a unit test keeps
-  equal to `en.ts`.
+  for an element's text, `data-t-tip`, `data-t-title`, `data-t-label` and
+  `data-t-placeholder` for its tooltip, title, aria-label and
+  placeholder; `translatePage` fills them once at load. The inline text
+  stays the English, which a unit test keeps equal to `en.ts`.
+- **Replay verdicts** are worded from the verifier's JSON, not its
+  message: a divergence from its attempt, tick and `what` (a
+  `replay.what.<what>` key, the article included, so French can say
+  "l'empreinte de fin"); any other rejection from a `verify.<tag>` key
+  filled with its fields, an `illegal_action`'s refusal through the
+  refusals' own `actionErrorText`. A tag with no key (those carrying a
+  free-text reason: `bad_record`, `setup`, `bad_shell`, …) shows the
+  verifier's English message after the translated "Rejected:".
+  The check rows' `result` stays the record's word (the test hook reads
+  it); only the drawn row is translated.
 - **Match numbers** go through `formatNumber` and `formatPercent` (a
   percentage out of 100, French `21,7 %`); lengths, HP and radii stay
   ungrouped integers like the card face's stat values.
@@ -4809,9 +4824,11 @@ never see a language.
 - **Tests pin English**: Playwright's `locale: "en-US"` in
   `playwright.config.ts` (the server and production configs spread it), and
   unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale
-  for the French cases and checks the Progress screen and a French match
-  (prep, targeting, the menu, a wave's result) hold none of the English
-  catalogue's texts that French does not share.
+  for the French cases and checks the Progress screen, a French match
+  (prep, targeting, the menu, a wave's result), the map screen (with a
+  place search) and the replay viewer (a whole replay to its verdict)
+  hold none of the English catalogue's texts that French does
+  not share.
 
 ## Garrison reach
 

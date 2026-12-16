@@ -8,11 +8,12 @@
 // history to get a record). The checks are sim-core's `Replayer`'s: the page
 // only shows what the worker reports.
 
-import type { ReplayCheck, ReplayProgressMsg, VerifyErrorJson } from "../protocol";
+import { language, translate, type Key, type Language } from "../i18n";
+import { en } from "../i18n/en";
+import type { ActionError, ReplayCheck, ReplayProgressMsg, VerifyErrorJson } from "../protocol";
 import { NeedsMap, classifyFile, resolveReplay, type RecordView, type ReplayFile, type ReplaySource, type ResolveDeps } from "../replay";
 import { setText } from "./dom";
-import { errorText } from "./errors";
-import { translate } from "../i18n";
+import { actionErrorText, errorText } from "./errors";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -40,16 +41,37 @@ function divergedAt(e: VerifyErrorJson): "prep" | "end" | "final" {
   return "end";
 }
 
+/** A catalogue key built from data (a tag, a phase), or null when the
+ *  catalogue has none. */
+const keyOf = (k: string): Key | null => (Object.hasOwn(en, k) ? (k as Key) : null);
+
 /** A rejection in words, naming the attempt (1-based for people) and what
- *  diverged, with both values. */
-export function rejectionText(e: VerifyErrorJson, rec: RecordView | null): string {
+ *  diverged, with both values; any other rejection worded from its tag and
+ *  fields, or the verifier's English message for a tag the catalogue lacks. */
+export function rejectionText(e: VerifyErrorJson, rec: RecordView | null, lang: Language = language): string {
+  const t = (key: Key, vars: Record<string, string | number> = {}) => translate(key, vars, lang);
   if (e.error === "diverged" && typeof e.attempt === "number") {
     const n = rec?.attempts.length ?? 0;
-    const which = e.attempt < n ? `attempt ${e.attempt + 1} (wave ${e.wave})` : `the end of the record (wave ${e.wave})`;
-    const what = (e.what ?? "").replace(/_/g, " ");
-    return `Diverged at ${which}, tick ${e.tick}: the ${what} is ${e.replay} in the replay, ${e.record} in the record.`;
+    const wave = String(e.wave);
+    const which = e.attempt < n ? t("replay.divergedAttempt", { n: e.attempt + 1, wave }) : t("replay.divergedEnd", { wave });
+    const whatKey = keyOf(`replay.what.${e.what}`);
+    const what = whatKey ? t(whatKey) : (e.what ?? "").replace(/_/g, " ");
+    return t("replay.diverged", { which, tick: String(e.tick), what, replay: String(e.replay), record: String(e.record) });
   }
-  return `Rejected: ${e.message}`;
+  if (e.error === "illegal_action" && e.reason && typeof e.reason === "object") {
+    // The refusal as the match words it; its English, for a tag the
+    // catalogue lacks, is the end of the verifier's message.
+    const sep = "is illegal: ";
+    const english = e.message.includes(sep) ? e.message.slice(e.message.indexOf(sep) + sep.length) : e.message;
+    const reason = actionErrorText({ ...(e.reason as ActionError), message: english }, lang);
+    const actionKey = keyOf(`refusal.action.${e.action}`);
+    const word = actionKey ? t(actionKey) : String(e.action);
+    const action = word.charAt(0).toLocaleLowerCase(lang) + word.slice(1);
+    return t("replay.rejected", { reason: t("verify.illegal_action", { index: String(e.index), tick: String(e.tick), action, reason }) });
+  }
+  const reasonKey = keyOf(`verify.${e.error}`);
+  const fields = Object.fromEntries(Object.entries(e).map(([k, v]) => [k, String(v)]));
+  return t("replay.rejected", { reason: reasonKey ? t(reasonKey, fields) : e.message });
 }
 
 export interface ReplayHook {
@@ -143,8 +165,8 @@ export class ReplayUi {
     const drop = el(
       "label",
       { id: "rp-drop", class: "rp-drop", for: "rp-files" },
-      el("strong", { text: "Drop a run record here" }),
-      el("span", { text: " (and, for a streamed map, its map bundle), or click to pick the files." }),
+      el("strong", { text: translate("replay.drop") }),
+      el("span", { text: translate("replay.dropMore") }),
     );
     for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => (e.preventDefault(), drop.classList.add("over")));
     drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -159,11 +181,8 @@ export class ReplayUi {
       el(
         "div",
         { class: "card rp-card" },
-        el("h2", { text: "Open a replay" }),
-        el("p", {
-          class: "hint",
-          text: "A run on a built-in level replays on its own. A run on a streamed map also needs the blocks it was played on: its map bundle (\"Download map\" at the end of the match), unless this browser still has them all in its map cache.",
-        }),
+        el("h2", { text: translate("replay.open") }),
+        el("p", { class: "hint", text: translate("replay.pickerHint") }),
         drop,
         input,
         el("ul", { id: "rp-loaded" }),
@@ -171,8 +190,8 @@ export class ReplayUi {
         el(
           "div",
           { class: "row" },
-          el("button", { id: "rp-start", class: "primary", type: "button", text: "Replay" }),
-          el("button", { id: "rp-cancel", type: "button", text: "Cancel" }),
+          el("button", { id: "rp-start", class: "primary", type: "button", text: translate("replay.start") }),
+          el("button", { id: "rp-cancel", type: "button", text: translate("replay.cancel") }),
         ),
       ),
     );
@@ -203,7 +222,7 @@ export class ReplayUi {
     this.pickerMsg = "";
     const f = classifyFile(json);
     if (f.kind !== "record") {
-      this.d.toast("The stored run record can't be read");
+      this.d.toast(translate("replay.storedUnreadable"));
       return;
     }
     this.pickRecord = { json, record: f.record, name };
@@ -233,7 +252,7 @@ export class ReplayUi {
   private async tryStart(quiet = false) {
     const r = this.pickRecord;
     if (!r) {
-      this.pickerMsg = "Add a run record first.";
+      this.pickerMsg = translate("replay.addRecord");
       this.renderPicker();
       return;
     }
@@ -255,9 +274,11 @@ export class ReplayUi {
     list.replaceChildren();
     if (this.pickRecord) {
       const rec = this.pickRecord.record;
-      list.append(el("li", { class: "rp-file", "data-kind": "record", text: `Run record: ${this.pickRecord.name} (${rec.map.source === "chunks" ? `streamed map, ${rec.map.blocks.length} blocks` : "level"}, seed ${rec.setup.seed}, ${rec.end.waves_won} waves won)` }));
+      const map = rec.map.source === "chunks" ? translate("replay.fileStreamed", { n: rec.map.blocks.length }) : translate("replay.fileLevel");
+      const text = translate("replay.fileRecord", { name: this.pickRecord.name, map, seed: rec.setup.seed, won: translate("replay.wavesWon", { n: rec.end.waves_won }) });
+      list.append(el("li", { class: "rp-file", "data-kind": "record", text }));
     }
-    for (const m of this.pickMaps) list.append(el("li", { class: "rp-file", "data-kind": m.kind, text: `${m.kind === "bundle" ? "Map bundle" : "Level"}: ${m.name}` }));
+    for (const m of this.pickMaps) list.append(el("li", { class: "rp-file", "data-kind": m.kind, text: translate(m.kind === "bundle" ? "replay.fileBundle" : "replay.fileLevelName", { name: m.name }) }));
     $("rp-msg").textContent = this.pickerMsg;
     ($("rp-start") as HTMLButtonElement).disabled = !this.pickRecord;
   }
@@ -265,33 +286,33 @@ export class ReplayUi {
   // =========================================================== panel
 
   private buildPanel() {
-    const speeds = el("div", { class: "seg", "aria-label": "Replay speed" });
+    const speeds = el("div", { class: "seg", "aria-label": translate("replay.speed") });
     for (const [s, label] of [
       [1, "1×"],
       [4, "4×"],
-      [0, "Max"],
+      [0, translate("replay.max")],
     ] as const) {
       const b = el("button", { id: `rv-speed-${s}`, type: "button", text: label });
       b.addEventListener("click", () => this.d.send({ type: "speed", speed: s }));
       speeds.append(b);
     }
-    const jump = el("select", { id: "rv-wave", "aria-label": "Wave" });
+    const jump = el("select", { id: "rv-wave", "aria-label": translate("replay.wave") });
     const panel = el(
       "aside",
       { id: "replay-panel", hidden: "" },
-      el("h2", { text: "Replay" }),
+      el("h2", { text: translate("replay.panel") }),
       el("p", { id: "rv-title", class: "help" }),
       el(
         "div",
         { class: "row" },
-        el("button", { id: "rv-pause", type: "button", class: "primary", text: "Pause" }),
-        el("button", { id: "rv-step", type: "button", text: "Step", title: "One tick (pauses)" }),
+        el("button", { id: "rv-pause", type: "button", class: "primary", text: translate("replay.pause") }),
+        el("button", { id: "rv-step", type: "button", text: translate("replay.step"), title: translate("replay.stepTip") }),
       ),
       speeds,
-      el("div", { class: "row" }, el("label", {}, "Jump to wave ", jump), el("button", { id: "rv-jump", type: "button", text: "Go" })),
+      el("div", { class: "row" }, el("label", {}, translate("replay.jump"), jump), el("button", { id: "rv-jump", type: "button", text: translate("replay.go") })),
       el("div", { class: "rv-progress" }, el("div", { id: "rv-bar", class: "fill" })),
       el("p", { id: "rv-pos", class: "hint" }),
-      el("h3", { text: "Hash checks" }),
+      el("h3", { text: translate("replay.checks") }),
       el("ol", { id: "rv-checks" }),
       el("p", { id: "rv-verdict", class: "rv-verdict" }),
     );
@@ -307,7 +328,13 @@ export class ReplayUi {
     this.progress = null;
     this.checks = [];
     const rec = src.record;
-    $("rv-title").textContent = `${src.title} · seed ${rec.setup.seed} · ${rec.attempts.length} attempts, ${rec.actions.length} actions · map from ${src.mapFrom}`;
+    $("rv-title").textContent = translate("replay.titleLine", {
+      title: src.title,
+      seed: rec.setup.seed,
+      attempts: translate("replay.attempts", { n: rec.attempts.length }),
+      actions: translate("replay.actions", { n: rec.actions.length }),
+      from: src.mapFrom,
+    });
     const sel = $("rv-wave") as HTMLSelectElement;
     sel.replaceChildren();
     const waves = Math.max(1, rec.end.wave, ...rec.attempts.map((a) => a.wave));
@@ -343,25 +370,37 @@ export class ReplayUi {
     if (!this.src) return;
     const p = this.progress;
     const rec = this.src.record;
-    setText($("rv-pause"), p?.paused ? "Play" : "Pause");
+    setText($("rv-pause"), translate(p?.paused ? "replay.play" : "replay.pause"));
     for (const s of [1, 4, 0]) $(`rv-speed-${s}`).classList.toggle("on", p?.speed === s);
     const end = Math.max(1, rec.end.tick);
     ($("rv-bar") as HTMLElement).style.width = `${Math.min(100, (100 * (p?.tick ?? 0)) / end)}%`;
-    setText($("rv-pos"), p ? `${fmtTime(p.tick)} / ${fmtTime(rec.end.tick)} game time · tick ${p.tick.toLocaleString("en-US")} / ${rec.end.tick.toLocaleString("en-US")} · action ${p.nextAction} / ${p.actions}${p.jumping ? ` · jumping to wave ${p.jumping}…` : ""}` : "Starting…");
+    const pos = p
+      ? translate("replay.position", { time: fmtTime(p.tick), end: fmtTime(rec.end.tick), tick: p.tick, endTick: rec.end.tick, action: p.nextAction, actions: p.actions }) +
+        (p.jumping ? translate("replay.jumping", { wave: p.jumping }) : "")
+      : translate("replay.starting");
+    setText($("rv-pos"), pos);
     const { rows, final } = this.rows();
     const list = $("rv-checks");
     list.replaceChildren();
-    const dot = (s: CheckState, what: string) => el("span", { class: `rv-dot ${s}`, "data-check": what, title: `${what}: ${s === "ok" ? "hash matches the record" : s === "bad" ? "differs from the record" : "not reached yet"}`, text: what });
+    const dot = (s: CheckState, what: "prep" | "end" | "final") => {
+      const name = translate(`replay.check.${what}`);
+      const title = translate(s === "ok" ? "replay.checkOk" : s === "bad" ? "replay.checkBad" : "replay.checkPending", { what: name });
+      return el("span", { class: `rv-dot ${s}`, "data-check": what, title, text: name });
+    };
     for (const r of rows) {
-      list.append(el("li", { "data-attempt": String(r.attempt), class: r.prep === "bad" || r.end === "bad" ? "bad" : "" }, el("span", { class: "rv-att", text: `Attempt ${r.attempt + 1} · wave ${r.wave} · ${r.result}` }), dot(r.prep, "prep"), r.result === "open at the end" ? null : dot(r.end, "end")));
+      const open = r.result === "open at the end";
+      const result = translate(open ? "replay.result.open" : `replay.result.${r.result as "won" | "lost" | "abandoned"}`);
+      list.append(el("li", { "data-attempt": String(r.attempt), class: r.prep === "bad" || r.end === "bad" ? "bad" : "" }, el("span", { class: "rv-att", text: translate("replay.attempt", { n: r.attempt + 1, wave: r.wave, result }) }), dot(r.prep, "prep"), open ? null : dot(r.end, "end")));
     }
-    list.append(el("li", { "data-attempt": "final", class: final === "bad" ? "bad" : "" }, el("span", { class: "rv-att", text: `End of the record · ${rec.end.phase.replace(/_/g, " ")}` }), dot(final, "final")));
+    const phaseKey = keyOf(`replay.phase.${rec.end.phase}`);
+    const phase = phaseKey ? translate(phaseKey) : rec.end.phase.replace(/_/g, " ");
+    list.append(el("li", { "data-attempt": "final", class: final === "bad" ? "bad" : "" }, el("span", { class: "rv-att", text: translate("replay.endRow", { phase }) }), dot(final, "final")));
     const v = $("rv-verdict");
     if (p?.error) {
       v.textContent = rejectionText(p.error, rec);
       v.dataset.state = "bad";
     } else if (p?.done) {
-      v.textContent = `Verified: every hash matches the record (${rec.attempts.length} attempts, final hash ${String(p.summary?.final_hash ?? "")}).`;
+      v.textContent = translate("replay.verified", { attempts: translate("replay.attempts", { n: rec.attempts.length }), hash: String(p.summary?.final_hash ?? "") });
       v.dataset.state = "ok";
     } else {
       v.textContent = "";
