@@ -1135,8 +1135,8 @@ Every choice the spec left open, and every simplification, in one place.
   header, which Traefik keeps; the origin's scheme from
   `X-Forwarded-Proto`), so `zombies.racinet.net` in production and
   `localhost` in tests, with no setting.
-- **Merging a guest, asked first:** signing in (with a passkey or a
-  password) on a browser whose guest has progress (any match, or any card
+- **Merging a guest, asked first:** signing in (with a passkey, a
+  password or Google) on a browser whose guest has progress (any match, or any card
   beyond the starter deck: a saved deck alone is none) asks "Merge this
   guest's progress into *Name*?", **Merge** or **Keep apart**; without
   progress it just switches. The
@@ -1201,7 +1201,7 @@ Every choice the spec left open, and every simplification, in one place.
   but `GET /api/me` only shows it while a password is set.
 - **The email is only a sign-in name**: never verified, never mailed,
   never shown to other players, so there is no reset by email. A player
-  who forgot its password signs in another way (passkey, later Google or
+  who forgot its password signs in another way (a passkey, Google, later
   backup codes) and sets a new one; the Account section says so.
 - **Password hashes are Better Auth's exact format** (`server/password.ts`,
   node's `crypto.scrypt`, no dependency): scrypt N=16384, r=16, p=1, a
@@ -1230,7 +1230,67 @@ Every choice the spec left open, and every simplification, in one place.
   uploaded stay**: they are shared, and other players' runs name those
   versions. `map_blocks.account_id` became nullable (`ON DELETE SET NULL`,
   a table rebuild), so they stay without an uploader. The browser forgets
-  the token and starts a fresh guest.
+  the token and starts a fresh guest. Google is not offered to sign in
+  again: its sign-in leaves the page (the deletion would have to survive
+  the round trip), and finishing it on the session's own Google account
+  opens no new session. A user with only Google is told to sign out,
+  continue with Google (a new session) and delete within 5 minutes.
+- **Sign in with Google is authorization code with PKCE in plain `fetch`**
+  (`googleStart`, `googleCallback` and `googleFinish` in
+  `web/server/api.ts`), no OAuth library: scopes `openid email profile`.
+  `POST /api/auth/google/start` (with the session's bearer) keeps a random
+  state and PKCE verifier in `"verification"` under `google-state:<state>`
+  for 10 minutes, with the session that started it, and answers Google's
+  URL; `POST /api/auth/google/finish` (with the bearer) takes that row
+  (used once, even when refused) and swaps the code for the ID token
+  server-to-server. Every refusal (state, code, exchange, an ID token for
+  another client) is the same 400 `google_refused`. Off without
+  `GOOGLE_CLIENT_ID` (no button, no route); the token endpoint is
+  `ApiOptions.google.tokenUrl` (`GOOGLE_TOKEN_URL`) so tests fake it, and
+  the server refuses to start on a `GOOGLE_TOKEN_URL` that is not https
+  unless its host is loopback (`googleFromEnv`), since the next bullet
+  rests on TLS.
+- **The game finishes a Google sign-in, with its own session:** the
+  callback (no bearer: Google sends the browser there) judges nothing; the
+  game, back on `/`, posts the code and state to `/finish` with its bearer,
+  and the state must be that very session's. Else anyone could start a
+  sign-in on their own session and send the Google URL to a victim: the
+  victim's Google account would be linked to the attacker's user (with its
+  verified email and name), and "Continue with Google" would then sign the
+  victim in to it (account-linking CSRF). No cookie: the game has none
+  anywhere else.
+- **Google's ID token is read unsigned:** it comes straight from Google's
+  token endpoint over TLS, in answer to the server's own request with the
+  client secret, so per OIDC Core 3.1.3.7 its signature needs no check (no
+  JWKS to fetch or cache). The server checks `aud` is its client id and
+  reads `sub`, `email`, `email_verified` and `name`.
+- **Never link by matching emails:** a Google account is found by its `sub`
+  (`"account"`, `providerId` `google`, `accountId` the `sub`), or linked to
+  the session that started the flow; an email match never signs anyone in
+  to an existing user, since password emails are never verified (anyone can
+  sign up with someone else's address). Found: a new session of that user
+  (nothing new when it is the session's own). Not found: linked to the
+  session's user; a guest is registered, named after Google's name made a
+  display name ("Jane Doe" -> `Jane_Doe`, accents dropped) when it is free,
+  else with no display name until it picks one (the account section asks,
+  prefilled with that name); a registered user keeps its name. Google's
+  email (lowercased) goes on the user, with `emailVerified = 1`, only when
+  Google says it is verified, no other user holds it, and the user has no
+  real email yet (its `<id>@guest.invalid` placeholder): it never replaces
+  the email a user signs in with its password ("Email and password").
+- **The callback hands the game Google's answer through `localStorage`**:
+  it answers a tiny same-origin page that stores `{ code, state }` under
+  `ztd.google`, then `location.replace("/")`, so the callback's URL (code
+  and state) leaves the history and no token is ever in a URL. The game
+  takes it out once when the profile opens and finishes; `/finish` answers
+  `{ token, displayName }` (a session of another user) or `{ linked: true }`,
+  and a refusal is a toast. A new session is this browser's at once,
+  except for a guest with progress: the game opens the Account section on
+  the same Merge / Keep apart prompt as a passkey or password sign-in
+  ("Merging a guest"). The request log already keeps
+  no query. A registered user links Google, and unlinks it (`POST
+  /api/me/google/unlink`) unless it is its last way to sign in (400
+  `last_method`, as for a passkey).
 - **One RPC route**, `POST /api/rpc/<method>` with the arguments as a JSON
   array: the methods are a fixed list in `src/profile/remote.ts` (a
   `Record` over `ProfileService`'s keys, so the compiler checks it is

@@ -9,13 +9,18 @@
 // authenticator), and so with an email and a password; a guest with
 // progress signing in merges into the account or keeps apart on its
 // recovery code; a registered player deletes its account, signing in again
-// (with its passkey or its password) when its session is old; a match is played
+// (with its passkey or its password) when its session is old; "Continue
+// with Google" registers a guest, and signs another browser in to that user
+// (Google and its token endpoint faked); a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
 // Overpass serve the next player's map; a streamed run replays on the
 // server's blocks, the ones it lacks uploaded at the claim.
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -608,6 +613,108 @@ test("a guest with progress signs in to an account and keeps apart: its recovery
   } finally {
     await other?.close();
     await stopServer(server);
+  }
+});
+
+test("Continue with Google registers a guest with its progress; in another browser a guest with progress signs in to that user and merges", async ({ page, browser, baseURL, local, requests, handled }) => {
+  // Google's token endpoint, faked: each code answers once, with an ID token
+  // for the client, if the PKCE verifier matches its sign-in's challenge.
+  const codes = new Map<string, string>();
+  const claims = { iss: "https://accounts.google.com", aud: "zt-e2e", sub: "e2e-1", email: "jane@example.com", email_verified: true, name: "Jane Doe" };
+  const tokens = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const p = new URLSearchParams(body);
+    const ok = codes.get(p.get("code") ?? "") === createHash("sha256").update(p.get("code_verifier") ?? "").digest("base64url") && p.get("client_secret") === "zt-secret";
+    codes.delete(p.get("code") ?? "");
+    const enc = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    res.writeHead(ok ? 200 : 400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(ok ? { id_token: `${enc({ alg: "RS256" })}.${enc(claims)}.c2ln` } : { error: "invalid_grant" }));
+  });
+  await new Promise<void>((ok) => tokens.listen(0, "127.0.0.1", ok));
+  const tokenUrl = `http://127.0.0.1:${(tokens.address() as AddressInfo).port}/token`;
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db, { GOOGLE_CLIENT_ID: "zt-e2e", GOOGLE_CLIENT_SECRET: "zt-secret", GOOGLE_TOKEN_URL: tokenUrl });
+  const other = await browser.newContext();
+  /** Google's sign-in page, faked: the player picks the account, and Google sends the browser back with a code. */
+  const google = (ctx: BrowserContext) =>
+    ctx.route(/^https:\/\/accounts\.google\.com\//, (r) => {
+      handled.add(r.request());
+      const u = new URL(r.request().url());
+      const code = `4/${Math.random().toString(36).slice(2)}`;
+      codes.set(code, u.searchParams.get("code_challenge")!);
+      const back = `${u.searchParams.get("redirect_uri")}?${new URLSearchParams({ state: u.searchParams.get("state")!, code, scope: "openid email profile" })}`;
+      return r.fulfill({ status: 200, contentType: "text/html", body: `<script>location.replace(${JSON.stringify(back)})</script>` });
+    });
+  /** Click "Continue with Google" and wait for the game to read the outcome.
+   *  Google's page and the callback each replaced themselves: the history
+   *  gains one entry, the game's page, so no code or state stays in it. */
+  const continueWithGoogle = async (p: Page) => {
+    const entries = await p.evaluate(() => history.length);
+    await p.locator("#pa-google").click();
+    await p.waitForURL(`${baseURL}/`);
+    expect(await p.evaluate(() => history.length)).toBe(entries + 1);
+    await expect.poll(() => p.evaluate(() => localStorage.getItem("ztd.google"))).toBeNull();
+  };
+  try {
+    // The first browser: a guest with a saved deck continues with Google.
+    await google(page.context());
+    await openApp(page);
+    await saveDeck(page, "Night Shift");
+    const guest = await token(page);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await continueWithGoogle(page);
+    expect(await token(page)).toBe(guest);
+    await openApp(page);
+    expect(await decks(page)).toEqual(["Civil Defence Issue", "Night Shift"]);
+    await hook(page, (h) => h.profile.openScreen("progress"));
+    await expect(page.locator("#pa-display")).toHaveValue("Jane_Doe");
+    await expect(page.locator("#pa-google-status")).toHaveText("Google signs you in to this account.");
+    await expect(page.locator("#pa-code")).toHaveCount(0);
+    // Google is its only way in: unlinking it is refused.
+    page.on("dialog", (d) => void d.accept());
+    await page.locator("#pa-unlink-google").click();
+    await hook(page, (h) => h.profile.settle());
+    await expect(page.locator("#pa-status")).toContainText("last way to sign in");
+
+    // The second browser: a guest with progress (a card beyond the starter
+    // deck) continues with the same Google account: back on the game, the
+    // Account section asks Merge or Keep apart, as for a passkey.
+    await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
+    await google(other);
+    other.on("request", (r) => requests.push(r));
+    const p2 = await other.newPage();
+    await openApp(p2);
+    const own = await token(p2);
+    const cards = await openACrate(baseURL!, own, "e2e-first-blood");
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    await continueWithGoogle(p2);
+    await expect(p2.locator("#pa-merge")).toContainText("into Jane_Doe?");
+    expect(await token(p2)).toBe(own);
+    await p2.locator("#pa-merge-yes").click();
+    await expect.poll(() => token(p2)).not.toBe(own);
+    const signedIn = await token(p2);
+    await expect(p2.locator("#pa-display")).toHaveValue("Jane_Doe");
+    await openApp(p2);
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    await expect(p2.locator("#pa-display")).toHaveValue("Jane_Doe");
+    await expect(p2.locator("#pa-sessions li")).toHaveCount(2);
+    expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift", "Civil Defence Issue"]);
+    const merged = (await hook(p2, async (h) => (await h.profile.state()).cards)).filter((c) => c.source === "crate");
+    expect(merged.map((c) => c.cardId)).toEqual(cards.map((c) => c.cardId));
+    // The guest is gone, its recovery code with it.
+    expect((await fetch(`${baseURL}/api/me`, { headers: { Authorization: `Bearer ${own}` } })).status).toBe(401);
+
+    // No session token in a request's URL; no token, code or state in the server's output.
+    const callbacks = requests.filter((r: Request) => r.url().includes("/api/auth/google/callback")).map((r) => new URL(r.url()).searchParams);
+    expect(callbacks).toHaveLength(2);
+    const secrets = [guest, own, signedIn, ...callbacks.flatMap((q) => [q.get("code")!, q.get("state")!])];
+    expect(requests.map((r) => r.url()).filter((u) => [guest, own, signedIn].some((t) => u.includes(t)))).toEqual([]);
+    expect(secrets.filter((x) => serverLog.includes(x))).toEqual([]);
+  } finally {
+    await other.close();
+    await stopServer(server);
+    tokens.close();
   }
 });
 

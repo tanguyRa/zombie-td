@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { issueMatch, MIGRATIONS, migrate, openDb, SESSION_MS, SqliteProfileBackend, storeBlocks } from "../../server/db";
-import { createServer } from "../../server/main";
+import { createServer, googleFromEnv } from "../../server/main";
 import { LocalProfileService, memoryProfile } from "../../src/profile/service";
 import { requireRegistered, type ApiOptions } from "../../server/api";
 import { hashPassword, verifyPassword } from "../../server/password";
@@ -200,7 +200,9 @@ describe("sessions", () => {
       status: 200,
       registered: false,
       displayName: null,
+      name: "Guest",
       email: null,
+      googleSignIn: false,
       methods: { passkeys: [], password: false, google: false, twoFactor: false },
       sessions: [
         { id: expect.any(String), userAgent: "Browser A", createdAt: new Date(T0).toISOString(), current: true },
@@ -1257,10 +1259,323 @@ describe("merging a guest", () => {
   });
 });
 
+describe("sign in with Google", () => {
+  const CLIENT = { clientId: "zt-client", clientSecret: "zt-secret" };
+
+  /// A fake Google token endpoint: each code it issued answers once, with an
+  /// ID token of its claims, to the right client, redirect URI and PKCE
+  /// verifier; anything else answers 400 invalid_grant.
+  async function fakeGoogle() {
+    const codes = new Map<string, { claims: object; challenge: string; redirect: string }>();
+    const server = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const c of req) body += c;
+      const p = new URLSearchParams(body);
+      const c = codes.get(p.get("code") ?? "");
+      codes.delete(p.get("code") ?? "");
+      const verifier = createHash("sha256").update(p.get("code_verifier") ?? "").digest("base64url");
+      const ok = c && p.get("client_id") === CLIENT.clientId && p.get("client_secret") === CLIENT.clientSecret && p.get("grant_type") === "authorization_code" && p.get("redirect_uri") === c.redirect && verifier === c.challenge;
+      res.writeHead(ok ? 200 : 400, { "Content-Type": "application/json" });
+      const enc = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+      res.end(JSON.stringify(ok ? { access_token: "ya29.access", token_type: "Bearer", id_token: `${enc({ alg: "RS256" })}.${enc({ iss: "https://accounts.google.com", aud: CLIENT.clientId, ...c.claims })}.c2ln` } : { error: "invalid_grant" }));
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    closers.push(() => server.close());
+    return {
+      tokenUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/token`,
+      /// Google's answer to the sign-in page `url`: a code for these claims.
+      issue: (url: URL, claims: object) => {
+        const code = `4/${randomUUID()}`;
+        codes.set(code, { claims, challenge: url.searchParams.get("code_challenge")!, redirect: url.searchParams.get("redirect_uri")! });
+        return code;
+      },
+    };
+  }
+
+  async function startGoogle(opts: Partial<ApiOptions> = {}) {
+    const fake = await fakeGoogle();
+    const s = await start({ google: { ...CLIENT, tokenUrl: fake.tokenUrl }, ...opts });
+    /// Google's sign-in page for the session of `token`.
+    const begin = async (token: string) => {
+      const r = await s.post("/api/auth/google/start", null, token);
+      expect(r.status).toBe(200);
+      return new URL(((await r.json()) as { url: string }).url);
+    };
+    /// Google sends the browser back with `query`: what the page leaves the game.
+    const page = async (query: Record<string, string>): Promise<{ html: string; handed: unknown }> => {
+      const r = await fetch(`${s.base}/api/auth/google/callback?${new URLSearchParams(query)}`);
+      expect(r.status).toBe(200);
+      const html = await r.text();
+      const m = /localStorage\.setItem\("ztd\.google", ("(?:[^"\\]|\\.)*")\); location\.replace\("\/"\);<\/script>$/.exec(html);
+      return { html, handed: m ? JSON.parse(JSON.parse(m[1])) : null };
+    };
+    /// Google sends the browser back with `query`, and the game there, on the
+    /// session of `token`, finishes with what the page left it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const back = async (query: Record<string, string>, token: string): Promise<{ status: number; html: string; result: any }> => {
+      const { html, handed } = await page(query);
+      const r = await s.post("/api/auth/google/finish", handed, token);
+      return { status: r.status, html, result: await r.json() };
+    };
+    /// The whole round trip for the session of `token`, as Google account `claims`.
+    const google = async (token: string, claims: object) => {
+      const url = await begin(token);
+      return back({ state: url.searchParams.get("state")!, code: fake.issue(url, claims), scope: "openid email profile" }, token);
+    };
+    return { ...s, fake, begin, page, back, google };
+  }
+
+  const JANE = { sub: "1001", email: "jane@example.com", email_verified: true, name: "Jane Doe" };
+  const users = (db: DatabaseSync) => db.prepare('SELECT id, name, username, displayUsername, email, emailVerified, isAnonymous FROM "user" ORDER BY createdAt, id').all();
+  const accounts = (db: DatabaseSync) => db.prepare('SELECT providerId, accountId, userId FROM "account" ORDER BY createdAt, id').all();
+
+  it("a guest with a played match registers through Google and keeps its user and progress; its verified email goes on the user", async () => {
+    const db = openDb(":memory:");
+    const { me, account, fake, begin, back } = await startGoogle({ db, matchSeed: () => 12n });
+    const a = await account();
+    expect(await me(a.token)).toMatchObject({ registered: false, googleSignIn: true, methods: { google: false } });
+    const m = await a.issue();
+    expect(await a.claim(m.matchId, maraisRun(m, true))).toMatchObject({ status: 200, paid: true });
+    const cards = await a.rpc("listCards");
+
+    const url = await begin(a.token);
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ client_id: "zt-client", response_type: "code", scope: "openid email profile", code_challenge_method: "S256", redirect_uri: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/api\/auth\/google\/callback$/) });
+    expect(url.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(db.prepare('SELECT identifier FROM "verification"').all()).toEqual([{ identifier: `google-state:${url.searchParams.get("state")}` }]);
+
+    const r = await back({ state: url.searchParams.get("state")!, code: fake.issue(url, JANE) }, a.token);
+    expect(r).toMatchObject({ status: 200, result: { linked: true } });
+    const [user] = users(db) as { id: string }[];
+    expect(users(db)).toEqual([{ id: user.id, name: "Jane_Doe", username: "jane_doe", displayUsername: "Jane_Doe", email: "jane@example.com", emailVerified: 1, isAnonymous: 0 }]);
+    expect(accounts(db)).toEqual([{ providerId: "google", accountId: "1001", userId: user.id }]);
+    expect(await me(a.token)).toMatchObject({ registered: true, displayName: "Jane_Doe", methods: { google: true, passkeys: [] } });
+    expect(await a.rpc("listCards")).toEqual(cards);
+    expect(db.prepare('SELECT count(*) AS n FROM "verification"').get()).toEqual({ n: 0 });
+  });
+
+  it("the same Google account signs in from another browser, to its user; the guest there is untouched", async () => {
+    const db = openDb(":memory:");
+    const { me, account, google } = await startGoogle({ db });
+    const a = await account();
+    await google(a.token, JANE);
+    const b = await account();
+    const r = await google(b.token, { ...JANE, name: "Someone Else" });
+    // With the display name, for the merge prompt.
+    expect(r).toMatchObject({ status: 200, result: { token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), displayName: "Jane_Doe" } });
+    expect(r.result.token).not.toBe(a.token);
+    expect(await me(r.result.token)).toMatchObject({ registered: true, displayName: "Jane_Doe" });
+    expect((await me(r.result.token)).sessions).toHaveLength(2);
+    expect(await me(b.token)).toMatchObject({ registered: false, methods: { google: false } });
+    expect(accounts(db)).toHaveLength(1);
+    // Signing in where it is already linked: nothing new.
+    expect(await google(a.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect((await me(a.token)).sessions).toHaveLength(2);
+  });
+
+  it("a registered user links Google and keeps its name; it unlinks it, but never its last way to sign in", async () => {
+    const db = openDb(":memory:");
+    const { base, post, me, account, google } = await startGoogle({ db });
+    const a = await account();
+    const opts = await (await post("/api/auth/passkey/register/options", { displayName: "Night_Owl" }, a.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: opts.challengeId, response: new Authenticator(base).create(opts.options) }, a.token)).status).toBe(200);
+    expect(await google(a.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect(await me(a.token)).toMatchObject({ registered: true, displayName: "Night_Owl", methods: { google: true } });
+    // Google is now a way in: the only passkey may go, and then Google may not.
+    const [pk] = (await me(a.token)).methods.passkeys;
+    expect((await post(`/api/me/passkeys/${pk.id}/remove`, null, a.token)).status).toBe(200);
+    expect(await (await post("/api/me/google/unlink", null, a.token)).json()).toMatchObject({ code: "last_method" });
+    // A user registered through Google alone can't unlink it; with a passkey added, it can.
+    const b = await account();
+    await google(b.token, { ...JANE, sub: "2002", email: "b@example.com" });
+    const unlink = await post("/api/me/google/unlink", null, b.token);
+    expect({ status: unlink.status, code: (await unlink.json()).code }).toEqual({ status: 400, code: "last_method" });
+    const bOpts = await (await post("/api/auth/passkey/register/options", {}, b.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: bOpts.challengeId, response: new Authenticator(base).create(bOpts.options) }, b.token)).status).toBe(200);
+    expect((await post("/api/me/google/unlink", null, b.token)).status).toBe(200);
+    expect(await me(b.token)).toMatchObject({ registered: true, methods: { google: false } });
+    expect((await post("/api/me/google/unlink", null, b.token)).status).toBe(404);
+  });
+
+  it("a user with a password links Google with another email and still signs in with its password email", async () => {
+    const db = openDb(":memory:");
+    const { post, me, account, google } = await startGoogle({ db });
+    const a = await account();
+    expect((await post("/api/auth/password/set", { displayName: "Night_Owl", email: "owl@example.com", password: "ten chars!" }, a.token)).status).toBe(200);
+    expect(await google(a.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect(users(db)).toEqual([expect.objectContaining({ displayUsername: "Night_Owl", email: "owl@example.com", emailVerified: 0 })]);
+    expect(await me(a.token)).toMatchObject({ email: "owl@example.com", methods: { password: true, google: true } });
+    const login = (email: string) => post("/api/auth/password/login", { email, password: "ten chars!" });
+    expect((await login("owl@example.com")).status).toBe(200);
+    expect((await login("jane@example.com")).status).toBe(400);
+    // Its password removed, its email stays: Google's still doesn't replace it.
+    expect((await post("/api/me/password/remove", null, a.token)).status).toBe(200);
+    expect(await google(a.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect(users(db)).toEqual([expect.objectContaining({ email: "owl@example.com" })]);
+  });
+
+  it("a guest whose Google name is taken or unusable registers without a display name, to pick one", async () => {
+    const { base, post, me, account, google } = await startGoogle();
+    const a = await account();
+    const opts = await (await post("/api/auth/passkey/register/options", { displayName: "Jane_Doe" }, a.token)).json();
+    expect((await post("/api/auth/passkey/register/verify", { challengeId: opts.challengeId, response: new Authenticator(base).create(opts.options) }, a.token)).status).toBe(200);
+    const b = await account();
+    expect((await google(b.token, { ...JANE, name: "jane doe" })).result).toEqual({ linked: true });
+    expect(await me(b.token)).toMatchObject({ registered: true, displayName: null, name: "jane_doe" });
+    expect((await post("/api/me", { displayName: "Jane_Two" }, b.token)).status).toBe(200);
+    expect(await me(b.token)).toMatchObject({ displayName: "Jane_Two", name: "Jane_Two" });
+    const c = await account();
+    expect((await google(c.token, { sub: "3003", name: "李" })).result).toEqual({ linked: true });
+    expect(await me(c.token)).toMatchObject({ registered: true, displayName: null });
+  });
+
+  it("a Google email matching another user's password email links nothing to that user and stays off this one", async () => {
+    const db = openDb(":memory:");
+    const { me, account, google } = await startGoogle({ db, now: () => T0 });
+    // A user who signed up with a password and this email, never verified.
+    const holder = await account();
+    const holderId = (db.prepare('SELECT id FROM "user"').get() as { id: string }).id;
+    db.prepare(`UPDATE "user" SET email = 'jane@example.com', isAnonymous = 0, username = 'jane', displayUsername = 'Jane', name = 'Jane' WHERE id = ?`).run(holderId);
+    db.prepare(`INSERT INTO "account" (id, accountId, providerId, userId, password, createdAt, updatedAt) VALUES ('pw', ?, 'credential', ?, 'scrypt:hash', 'x', 'x')`).run(holderId, holderId);
+    const b = await account();
+    const r = await google(b.token, { ...JANE, email: "Jane@Example.com" });
+    expect(r).toMatchObject({ status: 200, result: { linked: true } });
+    const bId = (users(db) as { id: string }[]).find((u) => u.id !== holderId)!.id;
+    expect(users(db)).toContainEqual({ id: holderId, name: "Jane", username: "jane", displayUsername: "Jane", email: "jane@example.com", emailVerified: 0, isAnonymous: 0 });
+    expect(users(db)).toContainEqual(expect.objectContaining({ id: bId, email: `${bId}@guest.invalid`, emailVerified: 0, isAnonymous: 0 }));
+    expect(accounts(db)).toHaveLength(2);
+    expect(accounts(db)).toContainEqual({ providerId: "credential", accountId: holderId, userId: holderId });
+    expect(accounts(db)).toContainEqual({ providerId: "google", accountId: "1001", userId: bId });
+    expect((await me(holder.token)).sessions).toHaveLength(1);
+    // An unverified Google email never goes on a user either.
+    const c = await account();
+    await google(c.token, { sub: "4004", email: "new@example.com", email_verified: false, name: "Carl" });
+    expect(db.prepare(`SELECT count(*) AS n FROM "user" WHERE email = 'new@example.com'`).get()).toEqual({ n: 0 });
+  });
+
+  it("a bad, reused or expired state, or a session ended meanwhile, is refused and links nothing", async () => {
+    let now = T0;
+    const db = openDb(":memory:");
+    const { post, me, account, fake, begin, back, google } = await startGoogle({ db, now: () => now });
+    const a = await account();
+    const refused = { status: 400, result: { code: "google_refused" } };
+    let url = await begin(a.token);
+    const code = fake.issue(url, JANE);
+    expect(await back({ state: "made-up", code }, a.token)).toMatchObject(refused);
+    expect(await back({ code }, a.token)).toMatchObject(refused);
+    // The state is used once, even when its answer is refused.
+    expect(await back({ state: url.searchParams.get("state")!, error: "access_denied" }, a.token)).toMatchObject(refused);
+    expect(await back({ state: url.searchParams.get("state")!, code }, a.token)).toMatchObject(refused);
+    // Ten minutes.
+    url = await begin(a.token);
+    now += 10 * 60_000;
+    expect(await back({ state: url.searchParams.get("state")!, code: fake.issue(url, JANE) }, a.token)).toMatchObject(refused);
+    // The session that started it ended.
+    url = await begin(a.token);
+    const b = await account();
+    await post("/api/me/sign-out", null, a.token);
+    expect(await back({ state: url.searchParams.get("state")!, code: fake.issue(url, JANE) }, a.token)).toMatchObject({ status: 401 });
+    expect(accounts(db)).toEqual([]);
+    expect(await google(b.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect(await me(b.token)).toMatchObject({ registered: true });
+  });
+
+  it("a Google URL started by another session is refused when this session finishes it, and links nothing (account-linking CSRF)", async () => {
+    const db = openDb(":memory:");
+    const { me, account, fake, begin, page, back, google } = await startGoogle({ db });
+    // The attacker starts a sign-in on its own session and sends the victim Google's URL.
+    const attacker = await account();
+    const victim = await account();
+    const url = await begin(attacker.token);
+    const query = { state: url.searchParams.get("state")!, code: fake.issue(url, JANE) };
+    // The victim picks its own Google account; the callback page alone links nothing.
+    expect((await page(query)).handed).toEqual(query);
+    expect(accounts(db)).toEqual([]);
+    // The victim's game finishes with its own session: refused, and the state is spent.
+    expect(await back(query, victim.token)).toMatchObject({ status: 400, result: { code: "google_refused" } });
+    expect(await back(query, attacker.token)).toMatchObject({ status: 400, result: { code: "google_refused" } });
+    expect(accounts(db)).toEqual([]);
+    expect(users(db)).toEqual([expect.objectContaining({ isAnonymous: 1, email: expect.stringMatching(/@guest\.invalid$/) }), expect.objectContaining({ isAnonymous: 1 })]);
+    expect(await me(attacker.token)).toMatchObject({ registered: false, methods: { google: false } });
+    expect(await me(victim.token)).toMatchObject({ registered: false, methods: { google: false } });
+    // The victim's own sign-in still registers it.
+    expect(await google(victim.token, JANE)).toMatchObject({ status: 200, result: { linked: true } });
+    expect(await me(victim.token)).toMatchObject({ registered: true, displayName: "Jane_Doe" });
+    expect(await me(attacker.token)).toMatchObject({ registered: false });
+  });
+
+  it("a failed code exchange is refused and links nothing", async () => {
+    const db = openDb(":memory:");
+    const { me, account, fake, begin, back } = await startGoogle({ db });
+    const a = await account();
+    const refused = { status: 400, result: { code: "google_refused" } };
+    // A code Google never issued; one issued for another verifier (another sign-in's).
+    let url = await begin(a.token);
+    expect(await back({ state: url.searchParams.get("state")!, code: "4/forged" }, a.token)).toMatchObject(refused);
+    const other = await begin(a.token);
+    url = await begin(a.token);
+    expect(await back({ state: url.searchParams.get("state")!, code: fake.issue(other, JANE) }, a.token)).toMatchObject(refused);
+    expect(accounts(db)).toEqual([]);
+    expect(await me(a.token)).toMatchObject({ registered: false });
+    // The token endpoint down.
+    const down = await start({ db: openDb(":memory:"), google: { ...CLIENT, tokenUrl: "http://127.0.0.1:1/token" } });
+    const d = await down.account();
+    const u = new URL((await (await down.post("/api/auth/google/start", null, d.token)).json()).url);
+    const r = await down.post("/api/auth/google/finish", { state: u.searchParams.get("state"), code: "4/x" }, d.token);
+    expect(r.status).toBe(400);
+  });
+
+  it("an ID token for another client is refused", async () => {
+    const db = openDb(":memory:");
+    const { account, google } = await startGoogle({ db });
+    const a = await account();
+    expect(await google(a.token, { ...JANE, aud: "someone-else" })).toMatchObject({ status: 400, result: { code: "google_refused" } });
+    expect(accounts(db)).toEqual([]);
+  });
+
+  it("no token, code or state reaches the request log; the page hands the game its outcome and leaves for / by replacing itself", async () => {
+    const lines: string[] = [];
+    const { account, fake, begin, back } = await startGoogle({ log: (l) => lines.push(l) });
+    const a = await account();
+    await back({ state: "made-up", code: "4/made-up" }, a.token);
+    const url = await begin(a.token);
+    const state = url.searchParams.get("state")!;
+    const code = fake.issue(url, JANE);
+    const linked = await back({ state, code }, a.token);
+    const b = await account();
+    const url2 = await begin(b.token);
+    const signIn = await back({ state: url2.searchParams.get("state")!, code: fake.issue(url2, JANE) }, b.token);
+    expect(linked.result).toEqual({ linked: true });
+    expect(signIn.html).toContain('location.replace("/")');
+    expect(signIn.html).not.toMatch(/href|location\.(assign|href)|\?/);
+    await new Promise((ok) => setTimeout(ok, 50));
+    const all = lines.join("\n");
+    expect(lines.map((l) => JSON.parse(l).route)).toEqual(expect.arrayContaining(["GET /api/auth/google/callback", "POST /api/auth/google/finish"]));
+    for (const secret of [state, code, url2.searchParams.get("state")!, signIn.result.token, a.token, b.token, "ya29.access"]) expect(all).not.toContain(secret);
+  });
+
+  it("refuses a GOOGLE_TOKEN_URL that is not https, but on a loopback host", () => {
+    const env = { GOOGLE_CLIENT_ID: "zt-client", GOOGLE_CLIENT_SECRET: "zt-secret" };
+    expect(googleFromEnv({})).toBeUndefined();
+    expect(googleFromEnv(env)).toEqual({ ...CLIENT, tokenUrl: undefined });
+    for (const tokenUrl of ["https://oauth2.example.com/token", "http://127.0.0.1:4000/token", "http://localhost:4000/token", "http://[::1]:4000/token"]) expect(googleFromEnv({ ...env, GOOGLE_TOKEN_URL: tokenUrl })).toEqual({ ...CLIENT, tokenUrl });
+    for (const tokenUrl of ["http://oauth2.example.com/token", "http://127.0.0.1.example.com/token", "ftp://127.0.0.1/token", "not a url"]) expect(() => googleFromEnv({ ...env, GOOGLE_TOKEN_URL: tokenUrl })).toThrow(/GOOGLE_TOKEN_URL must be https/);
+  });
+
+  it("is off without a client ID: no Google button, no route", async () => {
+    const { post, me, account, base } = await start();
+    const a = await account();
+    expect(await me(a.token)).toMatchObject({ googleSignIn: false });
+    expect((await post("/api/auth/google/start", null, a.token)).status).toBe(404);
+    expect((await post("/api/auth/google/finish", { state: "x", code: "y" }, a.token)).status).toBe(404);
+    expect((await fetch(`${base}/api/auth/google/callback?state=x&code=y`)).status).toBe(404);
+  });
+});
+
 describe("requireRegistered", () => {
   it("refuses a guest with 403 registration_required and lets a registered user through", () => {
-    expect(() => requireRegistered({ id: "g", isAnonymous: 1, displayUsername: null })).toThrow(expect.objectContaining({ status: 403, code: "registration_required" }));
-    expect(() => requireRegistered({ id: "r", isAnonymous: 0, displayUsername: "Night_Owl" })).not.toThrow();
+    expect(() => requireRegistered({ id: "g", isAnonymous: 1, displayUsername: null, name: "Guest" })).toThrow(expect.objectContaining({ status: 403, code: "registration_required" }));
+    expect(() => requireRegistered({ id: "r", isAnonymous: 0, displayUsername: "Night_Owl", name: "Night_Owl" })).not.toThrow();
   });
 });
 

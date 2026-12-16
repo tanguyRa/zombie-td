@@ -11,6 +11,9 @@
 // The shared map cache's routes are here too (`lookupBlocks`, `uploadBlocks`).
 // A guest registers with a passkey (`createAccount`), and a passkey signs
 // another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
+// "Continue with Google" (`startGoogle`) leaves for Google's page; the
+// server's callback page hands Google's code and state back under
+// GOOGLE_RESULT_KEY, and the game finishes with them (`finishGoogle`).
 // An email and a password do the same (`setPassword`, `signInWithPassword`).
 // The guest left there may be merged into the account (`mergeGuest`).
 // A registered user deletes its account (`deleteAccount`), signing in again
@@ -41,9 +44,15 @@ export type IssuedPlace = { level: string } | { center: LatLon };
 /// GET /api/me: the user, its sign-in methods and its sessions.
 export interface Me {
   registered: boolean;
+  /// Null for a guest, and for a user registered through Google whose name
+  /// was taken, until it picks one.
   displayName: string | null;
   /// The email that signs in with the password, when one is set.
   email: string | null;
+  /// The display name, or the one Google's name suggests.
+  name: string;
+  /// Whether the server offers sign-in with Google.
+  googleSignIn: boolean;
   methods: { passkeys: { id: string; name: string | null; createdAt: string; synced: boolean }[]; password: boolean; google: boolean; twoFactor: boolean };
   sessions: { id: string; userAgent: string | null; createdAt: string; current: boolean }[];
 }
@@ -82,7 +91,31 @@ export type RemoteProfile = ProfileService & {
   /// 5 minutes old is refused (`reauth_required`): `signInAgain` opens a new
   /// one (a passkey or password sign-in's token) and the deletion is retried under it.
   deleteAccount(displayName: string, signInAgain: () => Promise<string>): Promise<void>;
+  /// Go to Google's sign-in page: back on the game, `takeGoogleResult` gives what to finish it with.
+  startGoogle(): Promise<void>;
+  /// Finish it with what Google sent back: a session of the user linked to
+  /// that Google account (not yet this browser's), or Google now linked to
+  /// this browser's user. Refused (ProfileError) unless this session started it.
+  finishGoogle(back: GoogleResult): Promise<{ token: string; displayName: string } | { linked: true }>;
+  unlinkGoogle(): Promise<void>;
 };
+
+/// What Google's callback page leaves in localStorage for the game: what
+/// Google sent back, empty strings for what it left out.
+export type GoogleResult = { code: string; state: string };
+
+export const GOOGLE_RESULT_KEY = "ztd.google";
+
+/// What Google's callback page left, once.
+export function takeGoogleResult(): GoogleResult | null {
+  const r = localStorage.getItem(GOOGLE_RESULT_KEY);
+  localStorage.removeItem(GOOGLE_RESULT_KEY);
+  try {
+    return r ? (JSON.parse(r) as GoogleResult) : null;
+  } catch {
+    return null;
+  }
+}
 
 export const TOKEN_KEY = "ztd.token";
 
@@ -234,6 +267,9 @@ export async function remoteProfile(): Promise<RemoteProfile> {
       });
       localStorage.removeItem(TOKEN_KEY);
     },
+    startGoogle: async () => location.assign(((await post("/api/auth/google/start", token)) as { url: string }).url),
+    finishGoogle: async (back) => (await post("/api/auth/google/finish", token, back)) as { token: string; displayName: string } | { linked: true },
+    unlinkGoogle: async () => void (await post("/api/me/google/unlink", token)),
     importProfile: async () => {
       throw new ProfileError("bad_import", "a profile on the server can't be imported");
     },

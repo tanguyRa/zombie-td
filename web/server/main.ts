@@ -6,7 +6,10 @@
 // server-dist/main.js) and run from web/: `node server-dist/main.js`.
 // PORT (default 8080), DIST_DIR (default ../dist) and DB_PATH (default
 // ../zombie-td.sqlite) configure it; with BACKUP_DIR it backs the database
-// up there every night (backup.ts). ZT_MATCH_SEED fixes every issued
+// up there every night (backup.ts). GOOGLE_CLIENT_ID and
+// GOOGLE_CLIENT_SECRET turn on sign-in with Google (GOOGLE_TOKEN_URL, for
+// tests, replaces Google's token endpoint: https, or http on a loopback
+// host). ZT_MATCH_SEED fixes every issued
 // match's seed, for the production e2e test only. Every request writes one
 // JSON line to stdout (see createServer).
 import { createReadStream, statSync } from "node:fs";
@@ -48,6 +51,21 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
 function fileSize(file: string): number | null {
   const s = statSync(file, { throwIfNoEntry: false });
   return s?.isFile() ? s.size : null;
+}
+
+/// Sign in with Google's options from the environment, or undefined without
+/// GOOGLE_CLIENT_ID. Throws on a GOOGLE_TOKEN_URL that is not https, unless
+/// on a loopback host (a test's fake): the ID token is read unsigned because
+/// it comes over TLS from the token endpoint (DECISIONS.md).
+export function googleFromEnv(env: NodeJS.ProcessEnv): ApiOptions["google"] {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret = "", GOOGLE_TOKEN_URL: tokenUrl } = env;
+  if (!clientId) return undefined;
+  if (tokenUrl !== undefined) {
+    const u = URL.parse(tokenUrl);
+    const loopback = u !== null && /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/.test(u.hostname);
+    if (u === null || !(u.protocol === "https:" || (u.protocol === "http:" && loopback))) throw new Error(`GOOGLE_TOKEN_URL must be https (or http on a loopback host): ${tokenUrl}`);
+  }
+  return { clientId, clientSecret, tokenUrl };
 }
 
 export function createServer(dist: string, api: ApiOptions): http.Server {
@@ -108,7 +126,7 @@ if (isMainThread && process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = openDb(process.env.DB_PATH ?? fileURLToPath(new URL("../zombie-td.sqlite", import.meta.url)));
   if (process.env.BACKUP_DIR) startBackups(db, process.env.BACKUP_DIR);
   const matchSeed = process.env.ZT_MATCH_SEED;
-  createServer(dist, { db, matchSeed: matchSeed ? () => BigInt(matchSeed) : undefined }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
+  createServer(dist, { db, matchSeed: matchSeed ? () => BigInt(matchSeed) : undefined, google: googleFromEnv(process.env) }).listen(port, () => console.log(`zombie-td: serving ${dist} on port ${port}`));
   // PID 1 in a container: exit on `docker stop` instead of waiting for SIGKILL.
   for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
 }

@@ -38,6 +38,19 @@
 //                             password_refused (wrong password or unknown email)
 //   POST /api/me/password/remove  refused (400 last_method) for the user's
 //                             last way to sign in
+//   POST /api/auth/google/start  -> { url }: Google's sign-in page, for this
+//                             session (DECISIONS.md, "Sign in with Google")
+//   GET  /api/auth/google/callback?code&state  (no auth: Google sends the
+//                             browser back here) -> a page that hands the
+//                             game { code, state } through localStorage
+//                             (GOOGLE_RESULT_KEY) and goes to /
+//   POST /api/auth/google/finish  body { code, state } -> { token,
+//                             displayName } (a new session of the user linked
+//                             to that Google account) or { linked: true },
+//                             only for the session that started it; else 400
+//                             google_refused
+//   POST /api/me/google/unlink  refused (400 last_method) for the user's
+//                             last way to sign in
 //   POST /api/me/merge        body { guestToken } -> merges that guest's
 //                             profile into this user's and deletes the guest
 //                             (400 bad_guest unless it is another live guest's
@@ -81,7 +94,8 @@
 //                             the play area of every unclaimed match issued to
 //                             this account (nothing is stored then)
 //
-// Every route but /api/accounts and the passkey and password sign-ins: header
+// Every route but /api/accounts, the passkey and password sign-ins and
+// Google's callback: header
 // Authorization: Bearer <token>, an unknown or expired session answers 401.
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
@@ -91,6 +105,7 @@
 // and per client IP) 429 { code: "rate_limited", retryAfter } with a
 // Retry-After header, in seconds. The limits are LIMITS unless
 // ApiOptions.limits says.
+import { createHash, randomBytes } from "node:crypto";
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
@@ -98,7 +113,7 @@ import marais from "../../levels/paris-marais.json";
 import suburb from "../../levels/suburb.json";
 import { populationMultiplier } from "../src/profile/data";
 import { randomSeed } from "../src/profile/pcg32";
-import { DISPLAY_NAME, RPC_METHODS } from "../src/profile/remote";
+import { DISPLAY_NAME, GOOGLE_RESULT_KEY, RPC_METHODS, type GoogleResult } from "../src/profile/remote";
 import type { Clock } from "../src/profile/rewards";
 import { LocalProfileService } from "../src/profile/service";
 import { ProfileError } from "../src/profile/store";
@@ -118,14 +133,17 @@ import {
   currentBlocks,
   deleteUser,
   endSessions,
+  googleUser,
   issuedTo,
   issueMatch,
+  linkGoogle,
   mergeGuest,
   passkeyByCredential,
   passkeysOf,
   passkeyUsed,
   passwordOf,
   putChallenge,
+  putVerification,
   removePasskey,
   removePassword,
   renamePasskey,
@@ -138,7 +156,9 @@ import {
   storedRun,
   storeRun,
   takeChallenge,
+  takeVerification,
   unclaimedCentres,
+  unlinkGoogle,
   userOf,
   type User,
 } from "./db";
@@ -213,7 +233,16 @@ export interface ApiOptions {
   limits?: Partial<typeof LIMITS>;
   /// Where the request log's JSON lines go (default console.log).
   log?: (line: string) => void;
+  /// Sign in with Google (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET); off
+  /// without it. `tokenUrl` is Google's token endpoint unless a test fakes it.
+  google?: { clientId: string; clientSecret: string; tokenUrl?: string };
 }
+
+/// Google's OAuth endpoints (authorization code with PKCE).
+const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+/// How long a Google sign-in may take, from start to callback.
+const GOOGLE_STATE_MS = 10 * 60_000;
 
 /// The account a request was made for, once known: the request log's.
 export const accountOfRequest = new WeakMap<http.IncomingMessage, string>();
@@ -338,10 +367,16 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const passkeyRoute = /^\/api\/me\/passkeys\/([^/]+)\/(rename|remove)$/.exec(path);
   const removePasswordRoute = path === "/api/me/password/remove";
   const merge = path === "/api/me/merge";
-  const me = path === "/api/me" || merge || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null || removePasswordRoute;
+  const me = path === "/api/me" || merge || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || path === "/api/me/google/unlink" || passkeyRoute !== null || removePasswordRoute;
   const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify" || path === "/api/auth/password/set";
   const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify" || path === "/api/auth/password/login";
-  if (req.method !== "POST" && !((req.method === "GET" || req.method === "DELETE") && path === "/api/me")) return false;
+  const callback = path === "/api/auth/google/callback";
+  if (req.method !== "POST" && !((req.method === "GET" || req.method === "DELETE") && path === "/api/me") && !(req.method === "GET" && callback)) return false;
+  if (callback) {
+    if (!o.google) return false;
+    googleCallback(req, res);
+    return true;
+  }
   const limits = { ...LIMITS, ...o.limits };
   const claimId = /^\/api\/matches\/([^/]+)\/claim$/.exec(path)?.[1];
   const blocks = path === "/api/blocks" || path === "/api/blocks/lookup";
@@ -359,7 +394,7 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     return true;
   }
   const method = path.startsWith("/api/rpc/") ? path.slice("/api/rpc/".length) : null;
-  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks && !register && !login) return false;
+  if (method !== null ? !RPC_METHODS.has(method) : path !== "/api/matches" && claimId === undefined && !me && !blocks && !register && !login && !((path === "/api/auth/google/start" || path === "/api/auth/google/finish") && o.google)) return false;
   const body = async () => {
     try {
       return ((await readJson(req, maxBody)) ?? {}) as Record<string, unknown>;
@@ -390,7 +425,8 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     const sessions = sessionsOf(o.db, account).map((s) => ({ ...s, current: s.id === session.id }));
     const passkeys = passkeysOf(o.db, account).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, synced: p.backedUp === 1 }));
     const email = passwordOf(o.db, "id", account)?.email ?? null;
-    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, email, methods: { passkeys, password: email !== null, google: false, twoFactor: false }, sessions });
+    const google = o.db.prepare(`SELECT 1 FROM "account" WHERE providerId = 'google' AND userId = ?`).get(account) !== undefined;
+    json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, name: user.name, email, googleSignIn: !!o.google, methods: { passkeys, password: email !== null, google, twoFactor: false }, sessions });
     return true;
   }
   if (register || path === "/api/me" || passkeyRoute || removePasswordRoute || merge) {
@@ -438,6 +474,26 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     } catch (e) {
       return answerError(res, e, maxBody);
     }
+    return true;
+  }
+  if (path === "/api/auth/google/start") {
+    json(res, 200, { url: googleStart(o, o.google!, req, session.id) });
+    return true;
+  }
+  if (path === "/api/auth/google/finish") {
+    try {
+      const r = await googleFinish(o, o.google!, req, session, await body());
+      json(res, r ? 200 : 400, r ?? { error: "Google could not sign you in.", code: "google_refused" });
+    } catch (e) {
+      answerError(res, e, maxBody);
+    }
+    return true;
+  }
+  if (path === "/api/me/google/unlink") {
+    const r = unlinkGoogle(o.db, account);
+    if (r === "removed") json(res, 200, { ok: true });
+    else if (r === "unknown") json(res, 404, { error: "Google is not linked.", code: "unknown_method" });
+    else json(res, 400, { error: "This is your last way to sign in: add a passkey or a password before you unlink Google.", code: "last_method" });
     return true;
   }
   if (me) {
@@ -509,7 +565,7 @@ async function passkeyRegister(o: ApiOptions, req: http.IncomingMessage, res: ht
     const opts = await generateRegistrationOptions({
       rpName: "Zombie TD",
       rpID,
-      userName: displayName ?? user.displayUsername!,
+      userName: displayName ?? user.displayUsername ?? user.name,
       userID: new TextEncoder().encode(user.id),
       attestationType: "none",
       excludeCredentials: passkeysOf(o.db, user.id).map((p) => ({ id: p.credentialID, transports: p.transports?.split(",") })),
@@ -615,6 +671,83 @@ async function passwordLogin(o: ApiOptions, req: http.IncomingMessage, res: http
   }
   accountOfRequest.set(req, found.userId);
   json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null), displayName: userOf(o.db, found.userId).displayUsername });
+}
+
+/// Start a Google sign-in for session `sessionId`: Google's URL, with a new
+/// state and PKCE verifier kept in "verification" for GOOGLE_STATE_MS.
+function googleStart(o: ApiOptions, g: NonNullable<ApiOptions["google"]>, req: http.IncomingMessage, sessionId: string): string {
+  const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
+  putVerification(o.db, `google-state:${state}`, { verifier, sessionId }, GOOGLE_STATE_MS, (o.now ?? Date.now)());
+  const url = new URL(GOOGLE_AUTH_URL);
+  url.search = new URLSearchParams({
+    client_id: g.clientId,
+    redirect_uri: `${relyingParty(req).origin}/api/auth/google/callback`,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    prompt: "select_account",
+  }).toString();
+  return url.href;
+}
+
+/// Google sends the browser back: a page that hands the game Google's code
+/// and state through localStorage and goes to / by replacing itself, so
+/// they leave the history. It judges nothing: the game finishes the sign-in
+/// with its own bearer (`googleFinish`), so a Google URL started by another
+/// session links nothing here (DECISIONS.md, "The game finishes a Google
+/// sign-in").
+function googleCallback(req: http.IncomingMessage, res: http.ServerResponse) {
+  const q = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+  const result: GoogleResult = { code: q.get("code") ?? "", state: q.get("state") ?? "" };
+  // JSON in a script: "<" escaped, so nothing closes the tag.
+  const data = JSON.stringify(JSON.stringify(result)).replace(/</g, "\\u003c");
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  res.end(`<!doctype html><meta charset="utf-8"><title>Zombie TD</title><script>localStorage.setItem(${JSON.stringify(GOOGLE_RESULT_KEY)}, ${data}); location.replace("/");</script>`);
+}
+
+/// The game, back from Google, for `session`: check the state is
+/// that session's, swap the code for the ID token server-to-server, then
+/// sign in to the user linked to that Google account, or link it to the
+/// session's user. Never by email: a matching email signs no one in. Null
+/// when refused.
+async function googleFinish(o: ApiOptions, g: NonNullable<ApiOptions["google"]>, req: http.IncomingMessage, session: { id: string; userId: string }, b: Record<string, unknown>): Promise<{ token: string; displayName: string } | { linked: true } | null> {
+  const now = (o.now ?? Date.now)();
+  const s = takeVerification(o.db, `google-state:${typeof b.state === "string" ? b.state : ""}`, now);
+  const code = typeof b.code === "string" ? b.code : "";
+  if (!s || s.sessionId !== session.id || !code) return null;
+  const r = await fetch(g.tokenUrl ?? GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code, client_id: g.clientId, client_secret: g.clientSecret, redirect_uri: `${relyingParty(req).origin}/api/auth/google/callback`, grant_type: "authorization_code", code_verifier: String(s.verifier) }),
+  }).catch(() => null);
+  // Straight from Google's token endpoint over TLS, the ID token needs no
+  // signature check (OIDC Core 3.1.3.7): its payload is read as it is.
+  const idToken = r?.ok ? ((await r.json().catch(() => null)) as { id_token?: unknown } | null)?.id_token : undefined;
+  let claims: { sub?: unknown; aud?: unknown; email?: unknown; email_verified?: unknown; name?: unknown } | null = null;
+  try {
+    claims = typeof idToken === "string" ? JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8")) : null;
+  } catch {}
+  if (typeof claims?.sub !== "string" || !claims.sub || claims.aud !== g.clientId) return null;
+  const userId = session.userId;
+  const linked = googleUser(o.db, claims.sub);
+  if (linked === userId) return { linked: true };
+  if (linked) {
+    const u = userOf(o.db, linked);
+    return { token: createSession(o.db, linked, now, req.headers["user-agent"] ?? null), displayName: u.displayUsername ?? u.name };
+  }
+  linkGoogle(o.db, userId, { sub: claims.sub, email: typeof claims.email === "string" ? claims.email : undefined, email_verified: claims.email_verified === true, displayName: googleDisplayName(claims.name) }, now);
+  return { linked: true };
+}
+
+/// A display name made of Google's name ("Émile Zola" -> "Emile_Zola"), or
+/// null when nothing of it fits DISPLAY_NAME.
+function googleDisplayName(name: unknown): string | null {
+  if (typeof name !== "string") return null;
+  const n = name.normalize("NFD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, "_").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 20);
+  return DISPLAY_NAME.test(n) ? n : null;
 }
 
 /// Issue a match: the deck must be the account's and legal, the tier

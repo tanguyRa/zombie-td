@@ -84,6 +84,15 @@ export const en = {
   "account.changePassword": "Change password",
   "account.removePassword": "Remove password",
   "account.confirmRemovePassword": "Remove your password? It will no longer sign you in.",
+  "account.google": "Continue with Google",
+  "account.googleHint": "Or use your Google account: a guest becomes an account, keeping its progress; if Google already signs you in to one, you go to it.",
+  "account.googleRefused": "Google could not sign you in: try again.",
+  "account.googleLinked": "Google signs you in to this account.",
+  "account.googleNotLinked": "Link your Google account to sign in with it too.",
+  "account.linkGoogle": "Link Google",
+  "account.unlinkGoogle": "Unlink Google",
+  "account.confirmUnlinkGoogle": "Unlink Google? It will no longer sign you in.",
+  "account.pickName": "Pick your display name: the one from your Google account is taken or can't be one.",
   "account.rename": "Rename",
   "account.renamed": "Renamed.",
   "account.passkeys": "Passkeys",
@@ -106,6 +115,7 @@ export const en = {
   "account.typeName": "To confirm, type your display name: {name}",
   "account.wrongName": "That is not your display name: the account was not deleted.",
   "account.deletePassword": "Your password, if asked to sign in again",
+  "account.reauthGoogle": "Google signs you in only from the game's start: sign out, continue with Google, then delete your account within 5 minutes.",
   "account.reauth": "Sign in again to delete your account: with your passkey, or with your password typed beside \"Delete account\".",
 
   // The card face (ui/cardface.ts). Card names, texts and lines are not

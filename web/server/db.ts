@@ -256,10 +256,13 @@ export interface User {
   /// 1 for a guest, 0 once registered.
   isAnonymous: number;
   displayUsername: string | null;
+  /// The display name, or (registered through Google with a taken name)
+  /// the one Google's name suggests, until the user picks one.
+  name: string;
 }
 
 export function userOf(db: DatabaseSync, id: string): User {
-  return db.prepare(`SELECT id, isAnonymous, displayUsername FROM "user" WHERE id = ?`).get(id) as unknown as User;
+  return db.prepare(`SELECT id, isAnonymous, displayUsername, name FROM "user" WHERE id = ?`).get(id) as unknown as User;
 }
 
 /// Name user `userId` (`displayUsername` as typed, `username` lowercased:
@@ -394,20 +397,77 @@ export function removePassword(db: DatabaseSync, userId: string): "removed" | "u
 /// A WebAuthn challenge's lifetime (DECISIONS.md, "Passkeys").
 export const CHALLENGE_MS = 5 * 60_000;
 
-/// Keep a ceremony's challenge (and what it was for) in "verification",
-/// under `passkey:<id>`, for CHALLENGE_MS; returns the id. Expired ones go.
+/// Keep `value` in "verification" under `identifier` for `ttlMs`. Expired
+/// rows (of any kind) go.
+export function putVerification(db: DatabaseSync, identifier: string, value: object, ttlMs: number, now: number) {
+  db.prepare(`DELETE FROM "verification" WHERE expiresAt <= ?`).run(iso(now));
+  db.prepare(`INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), identifier, JSON.stringify(value), iso(now + ttlMs), iso(now), iso(now));
+}
+
+/// Take what "verification" keeps under `identifier` (it is used once): its
+/// value, or null when unknown, already used or expired.
+export function takeVerification(db: DatabaseSync, identifier: string, now: number): Record<string, unknown> | null {
+  const r = db.prepare(`DELETE FROM "verification" WHERE identifier = ? RETURNING value, expiresAt`).get(identifier) as { value: string; expiresAt: string } | undefined;
+  return r && Date.parse(r.expiresAt) > now ? (JSON.parse(r.value) as Record<string, unknown>) : null;
+}
+
+/// Keep a ceremony's challenge (and what it was for) under `passkey:<id>`,
+/// for CHALLENGE_MS; returns the id.
 export function putChallenge(db: DatabaseSync, value: object, now: number): string {
   const id = randomUUID();
-  db.prepare(`DELETE FROM "verification" WHERE identifier LIKE 'passkey:%' AND expiresAt <= ?`).run(iso(now));
-  db.prepare(`INSERT INTO "verification" (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`).run(id, `passkey:${id}`, JSON.stringify(value), iso(now + CHALLENGE_MS), iso(now), iso(now));
+  putVerification(db, `passkey:${id}`, value, CHALLENGE_MS, now);
   return id;
 }
 
-/// Take challenge `id` (it is used once): its value, or null when unknown,
-/// already used or expired.
+/// Take challenge `id`: its value, or null when unknown, used or expired.
 export function takeChallenge(db: DatabaseSync, id: string, now: number): Record<string, unknown> | null {
-  const r = db.prepare(`DELETE FROM "verification" WHERE identifier = ? RETURNING value, expiresAt`).get(`passkey:${id}`) as { value: string; expiresAt: string } | undefined;
-  return r && Date.parse(r.expiresAt) > now ? (JSON.parse(r.value) as Record<string, unknown>) : null;
+  return takeVerification(db, `passkey:${id}`, now);
+}
+
+/// The user a Google account (its `sub`) is linked to, if any.
+export function googleUser(db: DatabaseSync, sub: string): string | undefined {
+  return (db.prepare(`SELECT userId FROM "account" WHERE providerId = 'google' AND accountId = ?`).get(sub) as { userId: string } | undefined)?.userId;
+}
+
+/// What the server reads of Google's ID token.
+export interface GoogleProfile {
+  sub: string;
+  email?: string;
+  email_verified?: boolean;
+  /// A display name made of Google's name, or null when it can't be one.
+  displayName: string | null;
+}
+
+/// Link Google account `g` to user `userId` (DECISIONS.md, "Sign in with
+/// Google"). A guest is registered, named after Google if that name is
+/// free (else it picks one: its display name stays null). Google's verified
+/// email (lowercased) goes on a user that has no real email yet (its guest
+/// placeholder), and only if no other user holds it: it never replaces the
+/// email a user signs in with (DECISIONS.md, "Email and password").
+export function linkGoogle(db: DatabaseSync, userId: string, g: GoogleProfile, now: number) {
+  transaction(db, () => {
+    db.prepare(`INSERT INTO "account" (id, accountId, providerId, userId, scope, createdAt, updatedAt) VALUES (?, ?, 'google', ?, 'openid email profile', ?, ?)`).run(randomUUID(), g.sub, userId, iso(now), iso(now));
+    if (userOf(db, userId).isAnonymous) {
+      if (!g.displayName || !setDisplayName(db, userId, g.displayName, now)) db.prepare(`UPDATE "user" SET name = ? WHERE id = ?`).run(g.displayName ?? "Survivor", userId);
+      db.prepare(`UPDATE "user" SET isAnonymous = 0, updatedAt = ? WHERE id = ?`).run(iso(now), userId);
+    }
+    const email = g.email?.trim().toLowerCase();
+    if (email && g.email_verified === true && !db.prepare(`SELECT 1 FROM "user" WHERE lower(email) = ? AND id != ?`).get(email, userId)) {
+      db.prepare(`UPDATE "user" SET email = ?, emailVerified = 1, updatedAt = ? WHERE id = ? AND email LIKE '%@guest.invalid'`).run(email, iso(now), userId);
+    }
+  });
+}
+
+/// Unlink Google from user `userId`, unless it is the user's last way to
+/// sign in.
+export function unlinkGoogle(db: DatabaseSync, userId: string): "removed" | "unknown" | "last" {
+  return transaction(db, () => {
+    const google = Number((db.prepare(`SELECT count(*) AS n FROM "account" WHERE providerId = 'google' AND userId = ?`).get(userId) as { n: number }).n);
+    if (!google) return "unknown";
+    if (signInMethods(db, userId) <= google) return "last";
+    db.prepare(`DELETE FROM "account" WHERE providerId = 'google' AND userId = ?`).run(userId);
+    return "removed";
+  });
 }
 
 /// The live session a token opens (its id, user and creation date), or

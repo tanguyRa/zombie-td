@@ -82,6 +82,15 @@ export const fr: Catalogue = {
   "account.changePassword": "Changer le mot de passe",
   "account.removePassword": "Retirer le mot de passe",
   "account.confirmRemovePassword": "Retirer votre mot de passe ? Il ne vous connectera plus.",
+  "account.google": "Continuer avec Google",
+  "account.googleHint": "Ou utilisez votre compte Google : un invité devient un compte et garde sa progression ; si Google vous connecte déjà à un compte, vous y allez.",
+  "account.googleRefused": "Google n'a pas pu vous connecter : réessayez.",
+  "account.googleLinked": "Google vous connecte à ce compte.",
+  "account.googleNotLinked": "Liez votre compte Google pour vous connecter aussi avec lui.",
+  "account.linkGoogle": "Lier Google",
+  "account.unlinkGoogle": "Délier Google",
+  "account.confirmUnlinkGoogle": "Délier Google ? Il ne vous connectera plus.",
+  "account.pickName": "Choisissez votre nom affiché : celui de votre compte Google est pris ou ne peut pas en être un.",
   "account.rename": "Renommer",
   "account.renamed": "Renommé.",
   "account.passkeys": "Clés d'accès",
@@ -104,6 +113,7 @@ export const fr: Catalogue = {
   "account.typeName": "Pour confirmer, tapez votre nom affiché : {name}",
   "account.wrongName": "Ce n'est pas votre nom affiché : le compte n'a pas été supprimé.",
   "account.deletePassword": "Votre mot de passe, si l'on vous demande de vous reconnecter",
+  "account.reauthGoogle": "Google ne vous connecte que depuis l'accueil du jeu : déconnectez-vous, continuez avec Google, puis supprimez votre compte dans les 5 minutes.",
   "account.reauth": "Reconnectez-vous pour supprimer votre compte : avec votre clé d'accès, ou avec votre mot de passe tapé à côté de « Supprimer le compte ».",
 
   // Game terms follow CONTEXT.md, "French game terms".

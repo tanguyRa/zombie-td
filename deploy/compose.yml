@@ -11,6 +11,11 @@ services:
   zombie-td:
     image: registry.sizu.fr/sizu/zombie-td:latest
     restart: unless-stopped
+    # Sign in with Google: from a .env file beside this one, never committed
+    # (README.md, "Production image"). Unset: no Google button.
+    environment:
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     volumes:
       - zombie-td-data:/data
       - zombie-td-backups:/backups

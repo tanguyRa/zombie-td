@@ -33,7 +33,7 @@ import {
   type Tier,
 } from "../profile";
 import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
-import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
+import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, takeGoogleResult, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
@@ -172,6 +172,15 @@ function accountError(e: unknown): string {
 }
 
 const isAbort = (e: unknown) => (e as { name?: string })?.name === "AbortError";
+/** A new session of another user, from a passkey, password or Google sign-in. */
+type SignedIn = { token: string; displayName: string };
+/** Whether a guest has progress worth asking about before signing in
+ *  elsewhere: a match, or a card beyond the starter deck (DECISIONS.md,
+ *  "Merging a guest"). */
+async function hasProgress(profile: RemoteProfile): Promise<boolean> {
+  const [matches, cards] = await Promise.all([profile.listMatches(), profile.listCards()]);
+  return matches.length > 0 || cards.some((c) => c.source !== "starter");
+}
 const day = (iso: string) => new Date(iso).toLocaleDateString(language);
 
 const WAVE_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
@@ -263,6 +272,9 @@ export class ProfileUi {
   private rPayout!: HTMLElement;
   // Deck builder state.
   private draft: { deckId: string | null; name: string; ids: string[] } | null = null;
+  /** A Google sign-in into another user, back from Google, waiting for the
+   *  guest's Merge / Keep apart answer in the Account section. */
+  private pendingSignIn: SignedIn | null = null;
 
   constructor(private readonly d: ProfileUiDeps) {
     this.tracker = new MatchTracker({
@@ -298,7 +310,7 @@ export class ProfileUi {
       // profile is the account's, on the server. The Vite dev server (and
       // the browser tests on it) keep the local profile.
       if (memory) this.profile = await memoryProfile({ validateDeck });
-      else if (import.meta.env.PROD) this.profile = await remoteProfile();
+      else if (import.meta.env.PROD) this.profile = await this.afterGoogle(await remoteProfile());
       else this.profile = await LocalProfileService.open({ validateDeck });
       this.error = null;
       // The profile's language wins over this browser's (reloads when they differ).
@@ -310,6 +322,26 @@ export class ProfileUi {
       console.error("profile: could not open", e);
     }
     await this.refreshBar();
+    if (this.pendingSignIn) await this.openScreen("progress");
+  }
+
+  /** Back from Google's sign-in page (DECISIONS.md, "Sign in with Google"):
+   *  the game finishes it with its own session; a refusal is a toast. A
+   *  session of the user that Google account is linked to is this browser's
+   *  at once, unless this is a guest with progress: then the Account section
+   *  asks Merge or Keep apart, as for a passkey or password sign-in. */
+  private async afterGoogle(profile: RemoteProfile): Promise<RemoteProfile> {
+    const back = takeGoogleResult();
+    if (!back) return profile;
+    const r = await profile.finishGoogle(back).catch(() => null);
+    if (!r) this.d.toast(translate("account.googleRefused"));
+    if (!r || !("token" in r)) return profile;
+    if (!(await profile.me()).registered && (await hasProgress(profile))) {
+      this.pendingSignIn = r;
+      return profile;
+    }
+    localStorage.setItem(TOKEN_KEY, r.token);
+    return remoteProfile();
   }
 
   /** The switcher's choice: saved in the profile (none open: in this
@@ -1007,9 +1039,8 @@ export class ProfileUi {
       localStorage.setItem(TOKEN_KEY, token);
       await reopen();
     };
-    const signIn = async ({ token, displayName: name }: { token: string; displayName: string }) => {
-      const [matches, cards] = await Promise.all([profile.listMatches(), profile.listCards()]);
-      if (!matches.length && cards.every((c) => c.source === "starter")) return switchTo(token);
+    const signIn = async ({ token, displayName: name }: SignedIn) => {
+      if (!(await hasProgress(profile))) return switchTo(token);
       section.querySelector("#pa-merge")?.remove();
       const ask = el(
         "div",
@@ -1072,6 +1103,8 @@ export class ProfileUi {
         button(translate("account.signIn"), { id: "pa-sign-in", class: "small" }, () => act(async () => signIn(await signInWithPasskey()))),
       ),
       el("div", { class: "p-row" }, loginEmail, loginPassword, button(translate("account.signInWithPassword"), { id: "pa-login", class: "small" }, () => act(async () => signIn(await signInWithPassword(loginEmail.value, loginPassword.value))))),
+      me.googleSignIn ? el("p", { class: "hint", text: translate("account.googleHint") }) : null,
+      me.googleSignIn ? el("div", { class: "p-row" }, button(translate("account.google"), { id: "pa-google", class: "small" }, () => act(() => profile.startGoogle()))) : null,
       el("p", { class: "hint", text: translate("account.intro") }),
       codeRow("pa-code", "pa-copy"),
       el("p", { class: "hint", text: translate("account.useHint") }),
@@ -1079,6 +1112,9 @@ export class ProfileUi {
       signOutRow,
       status,
     );
+    const pending = this.pendingSignIn;
+    this.pendingSignIn = null;
+    if (pending) act(() => signIn(pending));
     return section;
   }
 
@@ -1087,13 +1123,36 @@ export class ProfileUi {
   // only way in, so a second is suggested), its sessions, and deleting it.
   private registeredView(profile: RemoteProfile, me: Me, act: (fn: () => Promise<void>) => void, signOutRow: HTMLElement, status: HTMLElement, reopen: () => Promise<void>): HTMLElement {
     const done = async () => void (await this.render());
-    const display = el("input", { id: "pa-display", type: "text", autocomplete: "off", maxlength: "20", value: me.displayName ?? "", "aria-label": translate("account.displayName") });
+    // Registered through Google with a name that was taken: it picks one,
+    // from Google's when that can be one.
+    const suggested = DISPLAY_NAME.test(me.name) ? me.name : `Survivor-${1000 + Math.floor(Math.random() * 9000)}`;
+    const display = el("input", { id: "pa-display", type: "text", autocomplete: "off", maxlength: "20", value: me.displayName ?? suggested, "aria-label": translate("account.displayName") });
     const rename = button(translate("account.rename"), { id: "pa-rename", class: "small" }, () =>
       act(async () => {
         await profile.rename(display.value);
+        if (me.displayName === null) return done();
         status.textContent = translate("account.renamed");
       }),
     );
+    const google = me.googleSignIn
+      ? [
+          el("h4", { text: "Google" }),
+          el("p", { id: "pa-google-status", class: "hint", text: translate(me.methods.google ? "account.googleLinked" : "account.googleNotLinked") }),
+          el(
+            "div",
+            { class: "p-row" },
+            me.methods.google
+              ? button(translate("account.unlinkGoogle"), { id: "pa-unlink-google", class: "small" }, () =>
+                  act(async () => {
+                    if (!confirm(translate("account.confirmUnlinkGoogle"))) return;
+                    await profile.unlinkGoogle();
+                    await done();
+                  }),
+                )
+              : button(translate("account.linkGoogle"), { id: "pa-google", class: "small" }, () => act(() => profile.startGoogle())),
+          ),
+        ]
+      : [];
     const passkeys = el("ul", { id: "pa-passkeys" });
     for (const pk of me.methods.passkeys) {
       const label = pk.name ?? translate("account.passkey");
@@ -1127,6 +1186,7 @@ export class ProfileUi {
     // Deleting the account (DECISIONS.md, "Deleting an account"): a warning,
     // then the display name typed; an old session signs in again first, with
     // the password typed beside the button if there is one, else a passkey.
+    // Google is not offered there: its sign-in leaves the page.
     const deletePassword = me.email
       ? el("input", { id: "pa-delete-password", type: "password", autocomplete: "current-password", placeholder: translate("account.deletePassword"), "aria-label": translate("account.deletePassword") })
       : null;
@@ -1138,6 +1198,7 @@ export class ProfileUi {
         if (typed !== me.displayName) return void (status.textContent = translate("account.wrongName"));
         await profile.deleteAccount(typed, () => {
           status.textContent = translate("account.reauth");
+          if (me.methods.google && !me.methods.passkeys.length && !deletePassword) throw new Error(translate("account.reauthGoogle"));
           return deletePassword?.value ? signInWithPassword(me.email!, deletePassword.value).then((r) => r.token) : signInWithPasskey().then((r) => r.token);
         });
         await reopen();
@@ -1149,6 +1210,7 @@ export class ProfileUi {
       "section",
       { id: "account", class: "registered" },
       el("h3", { text: translate("account.title") }),
+      me.displayName === null ? el("p", { id: "pa-pick-name", class: "hint", text: translate("account.pickName") }) : null,
       el("div", { class: "p-row" }, display, rename),
       el("h4", { text: translate("account.passkeys") }),
       passkeys,
@@ -1185,6 +1247,7 @@ export class ProfileUi {
             )
           : null,
       ),
+      ...google,
       el("h4", { text: translate("account.sessions") }),
       sessions,
       signOutRow,
