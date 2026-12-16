@@ -552,7 +552,7 @@ async function initMatch(msg: Extract<ToWorker, { type: "init" }>, jump: number 
       m = "level" in map ? new WasmMatch(map.level, setup) : WasmMatch.new_streaming(map.shell, setup, JSON.stringify(map.chunks));
     }
   } catch (e) {
-    post({ type: "error", message: `${msg.replay ? "Can't replay this run" : "Could not build the match"}: ${errorText(e)}`, fatal: true });
+    post({ type: "error", message: errorText(e), fatal: msg.replay ? "replay" : "build" });
     return;
   }
   gridW = m.grid_w();

@@ -4763,9 +4763,9 @@ never see a language.
   and starter deck names on the profile screens. Then the match screen: the
   HUD and its tooltips, the hand's keep controls, targeting hints, the
   inspect panel, the building hover text, the menu, toasts, the loading
-  and district banners and the result panel (`match.*` keys). Sim
-  refusals and errors stay as the core and the worker send them (their own
-  ticket), and so does the debug panel (D), a developer's tool.
+  and district banners and the result panel (`match.*` keys). The
+  debug panel (D), a developer's tool, stays English. Then the refusals
+  and errors (below).
 - **The page's static texts** (`index.html`) name their keys: `data-t`
   for an element's text, `data-t-tip`, `data-t-title` and `data-t-label`
   for its tooltip, title and aria-label; `translatePage` fills them once
@@ -4784,6 +4784,25 @@ never see a language.
   per variant rather than pieces glued in code, so French word order is
   free. Stat values on a face use the language's decimals without
   grouping (`0,5/s`, `2400`).
+- **Refusals and errors** are built in the player's language from the
+  stable tags that travel with them (`web/src/ui/errors.ts`), never from
+  their English text, so sim-core and its hashes stay untouched: a
+  simulation refusal from its `ActionError` tag and fields
+  (`refusal.<tag>`, its phase, kind, target and action words as keys of
+  their own, a card id as the card's name), a profile or server error from
+  its `code` (`error.<code>`, the server's `retryAfter` and run verdict kept
+  on `ProfileError.details` to fill them), deck problems from their tag,
+  the worker's "could not build the match" / "can't replay this run"
+  from a `fatal` reason, and the match's own "The simulation stopped" and
+  "Map error: the match refused N blocks" toasts. The English entries
+  repeat sim-core's and the server's wording, so English reads as before. A placement refusal
+  carries only a free-text reason, so its known reasons are matched from
+  sim-core's English text (`placement.*`); a tag, code, word or reason the
+  catalogue doesn't know shows the English message as sent, and an
+  `{error}` placeholder keeps a detail no catalogue can hold (a storage
+  failure, a bad import, the core's build error). The block lookup and
+  upload codes are not translated: they only reach the player inside a map
+  loading error.
 - **French game terms** are fixed in `CONTEXT.md` ("French game terms"):
   every translation uses those words.
 - **Tests pin English**: Playwright's `locale: "en-US"` in

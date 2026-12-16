@@ -124,20 +124,6 @@ export function populationMultiplier(d: DifficultyParams): number {
   return Math.fround((config as unknown as { match: { population_multiplier: number } }).match.population_multiplier * d.population_multiplier);
 }
 
-/// The message sim-core's `Display for DeckError` prints, for the UI.
-export function deckErrorMessage(e: DeckError): string {
-  switch (e.error) {
-    case "wrong_size":
-      return `a deck has exactly ${e.expected} cards, this one has ${e.size}`;
-    case "unknown_card":
-      return `unknown card "${e.card}"`;
-    case "too_many_copies":
-      return `${e.copies} copies of "${e.card}": at most ${e.max} of a ${e.rarity} card`;
-    case "too_many_legendaries":
-      return `${e.count} legendary cards: at most ${e.max} per deck`;
-  }
-}
-
 /// A TS mirror of sim-core's `CardDb::validate_deck` (same checks, same
 /// error order: size, then per distinct card in first-seen order unknown /
 /// too many copies, then the legendary count). For tests and as a fallback

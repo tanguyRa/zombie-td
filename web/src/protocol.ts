@@ -313,7 +313,9 @@ export type FromWorker =
   | { type: "query"; id: number; aborted: true }
   | { type: "record"; id: number; json: string }
   | { type: "record"; id: number; aborted: true }
-  | { type: "error"; message: string; fatal?: boolean }
+  /** `fatal`: the match could not be built or the replay started (the page
+   *  says so in the player's language, with `message` the core's error). */
+  | { type: "error"; message: string; fatal?: "build" | "replay" }
   /** Streamed map bookkeeping (after an init or a `chunk`): blocks the match
    *  holds, blocks queued until the running wave ends, and the chunks the
    *  core refused (`AreaRevealed` and the like: never expected, reported

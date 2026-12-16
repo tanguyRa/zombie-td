@@ -17,6 +17,8 @@ import type { BlockVersion } from "../map/cache";
 import type { ProfileService } from "../profile/service";
 import { ProfileError } from "../profile/store";
 import type { LatLon, MatchClaim, MatchSummary, Tier } from "../profile/types";
+import { translate } from "../i18n";
+import { errorText } from "./errors";
 
 /** City and district of a place, as the profile stores them. */
 export interface PlaceAdmin {
@@ -213,9 +215,8 @@ export class MatchTracker {
 
   private track<T>(p: Promise<T>): Promise<T | undefined> {
     const q = p.catch((e: unknown) => {
-      const msg = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
       console.error("profile:", e);
-      this.d.onError(`Profile: ${msg}`);
+      this.d.onError(translate("error.profile", { error: errorText(e) }));
       return undefined;
     });
     this.pending.add(q);

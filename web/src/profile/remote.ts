@@ -165,10 +165,10 @@ async function post(path: string, token: string | null, body?: unknown, method =
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: method === "GET" ? undefined : JSON.stringify(body ?? null),
   });
-  const out = (await r.json().catch(() => null)) as { error?: string; code?: ProfileErrorCode; blocks?: number[] } | null;
+  const out = (await r.json().catch(() => null)) as { error?: string; code?: ProfileErrorCode; blocks?: number[]; retryAfter?: number; verdict?: { message?: string } } | null;
   if (r.status === 401) throw new Unauthorized(out?.error ?? "unauthorized");
   if (!r.ok) {
-    if (out?.code) throw new ProfileError(out.code, out.error ?? out.code, out.blocks);
+    if (out?.code) throw new ProfileError(out.code, out.error ?? out.code, out.blocks, out);
     throw new ProfileError("storage", `the server answered ${r.status} to ${path}: ${out?.error ?? r.statusText}`);
   }
   return out;

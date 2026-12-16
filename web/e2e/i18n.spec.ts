@@ -2,13 +2,13 @@
 // visit, the switcher on the map screen (saved in the profile and in this
 // browser, then a reload), the profile's choice over this browser's,
 // <html lang>, the Progress screen and the match screen with no English
-// left in French. Every other spec
+// left in French, and a simulation refusal in French. Every other spec
 // runs in English (playwright.config.ts pins the locale).
 import type { Page } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { fr } from "../src/i18n/fr";
 import { expect, hook, test } from "./offline";
-import { LOAD_WAIT_MS, clickCard, openMenu, waitMapIdle } from "./ui";
+import { LOAD_WAIT_MS, clickCard, clickSim, openLevel, openMenu, uiAction, waitMapIdle } from "./ui";
 
 async function openApp(page: Page) {
   await page.goto("/?test=1");
@@ -102,6 +102,19 @@ test.describe("a French browser", () => {
     const pct = ((100 * r.end_civilians) / r.start_civilians).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     await expect(page.locator("#r-stats dd").nth(1)).toHaveText(`${r.end_civilians.toLocaleString("fr-FR")} / ${r.start_civilians.toLocaleString("fr-FR")} (${pct}\u202f%)`);
     await noEnglish();
+  });
+
+  test("a refusal of the simulation is told in French, naming the card in French", async ({ page }) => {
+    // Seed 3's first hand holds Grenades, a tactical card: refused in prep.
+    await openLevel(page, "Paris — Le Marais", 3);
+    const gi = (await hook(page, (h) => h.hand)).findIndex((c) => c.card === "grenades");
+    const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+    const err = await uiAction(page, async () => {
+      await clickCard(page, gi);
+      await clickSim(page, cx, cy);
+    });
+    expect(err).toBe("Grenades est une carte tactique : elle ne se joue que pendant une vague, pas pendant la préparation");
+    await expect(page.locator("#toast")).toHaveText(err!);
   });
 
   test("the switcher saves English over the browser's French", async ({ page }) => {

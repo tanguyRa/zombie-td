@@ -42,6 +42,10 @@ export class ProfileError extends Error {
     message: string,
     /// The block ids of an `unknown_block`.
     readonly blocks?: number[],
+    /// What the server sent with its refusal, for the message in the
+    /// player's language: a `rate_limited`'s wait (seconds), a
+    /// `run_refused`'s verdict.
+    readonly details: { retryAfter?: number; verdict?: { message?: string } } = {},
   ) {
     super(message);
     this.name = "ProfileError";

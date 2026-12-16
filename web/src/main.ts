@@ -17,6 +17,7 @@ import { HandUi } from "./ui/hand";
 import { cardFace, cardText, gameNumbers, type CardDef } from "./ui/cardface";
 import { SPRITE } from "./ui/icons";
 import { installTooltip } from "./ui/tooltip";
+import { actionErrorText, placementText } from "./ui/errors";
 import { offsetOutline } from "./ui/outline";
 import { MatchHud, fmtTime } from "./ui/hud";
 import { parseSeed } from "./seed";
@@ -138,7 +139,7 @@ const send = (m: ToWorker) => worker.postMessage(m);
 // A crash in the worker stops the match: say so instead of freezing.
 worker.addEventListener("error", (e) => {
   console.error("sim worker error:", e.message);
-  prepError(`The simulation stopped: ${e.message}`);
+  prepError(translate("error.simStopped", { error: e.message }));
 });
 
 const TEST_MODE = new URLSearchParams(location.search).get("test") === "1";
@@ -332,7 +333,10 @@ const pickAt = async (x: number, y: number) => ((await query({ q: "pick", x, y }
 /** Repair cost and refund of a structure now (-1: none). */
 const costsOf = async (id: number) => (await query({ q: "costs", id })) as Extract<QueryResult, { q: "costs" }>;
 /** Placed length of a polyline, or why it can't be placed. */
-const fenceLength = async (pts: number[]) => (await query({ q: "fence_length", pts })) as Extract<QueryResult, { q: "fence_length" }>;
+const fenceLength = async (pts: number[]) => {
+  const r = (await query({ q: "fence_length", pts })) as Extract<QueryResult, { q: "fence_length" }>;
+  return r.error === null ? r : { ...r, error: placementText(r.error) };
+};
 
 function fetchRecord(): Promise<string> {
   const id = nextId++;
@@ -342,21 +346,14 @@ function fetchRecord(): Promise<string> {
   });
 }
 
-/** Play an action from the UI: a refusal is shown with the core's message. */
+/** Play an action from the UI: a refusal is shown in the player's language. */
 // The last action a UI control sent and how it ended (read by the test hook
 // to wait for a click's outcome).
 const uiActions = { count: 0, type: "", error: null as ActionError | null };
-/** The core's message, with a card id (some errors name the card by id)
- *  replaced by the card's name. */
-function errorText(e: ActionError): string {
-  const id = typeof e.card === "string" ? e.card : null;
-  const def = id ? CARDS.get(id) : undefined;
-  return def && e.message.startsWith(`${id} `) ? def.name + e.message.slice(id!.length) : e.message;
-}
 async function uiAct(action: Action): Promise<ActionError | null> {
   let e = await act(action);
   if (e) {
-    e = { ...e, message: errorText(e) };
+    e = { ...e, message: actionErrorText(e) };
     // A stopped match answers `aborted`: nothing to tell the player.
     if (e.error !== ABORTED) toast(e.message);
   }
@@ -2180,12 +2177,12 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       void refreshInspect();
       break;
     case "error":
-      if (m.fatal) prepError(m.message);
+      if (m.fatal) prepError(translate(m.fatal === "replay" ? "error.replayStart" : "error.buildMatch", { error: m.message }));
       else toast(m.message);
       break;
     case "map":
       session?.onWorker(m);
-      if (m.refused.length) toast(`Map error: the match refused ${m.refused.length} block${m.refused.length > 1 ? "s" : ""} (see the console)`);
+      if (m.refused.length) toast(translate("error.mapRefused", { n: m.refused.length }));
       break;
     case "field":
       fieldImage = buildFieldImage(m.data, m.w, m.h);

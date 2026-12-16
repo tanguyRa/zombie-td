@@ -17,7 +17,6 @@ import {
   ProfileError,
   STARTER_DECK_ID,
   TIERS,
-  deckErrorMessage,
   memoryProfile,
   placeLabel,
   populationMultiplier,
@@ -25,7 +24,6 @@ import {
   type CardInstance,
   type CrateOpening,
   type Deck,
-  type DeckProblem,
   type MatchClaim,
   type MatchRecord,
   type ProfileExport,
@@ -37,6 +35,7 @@ import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWit
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
+import { deckProblemText, errorText } from "./errors";
 import { followLanguage, formatNumber, language, setLanguage, translate, type Key, type Language } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot, type TrackerDeps } from "./profilematch";
 import "./profile.css";
@@ -146,29 +145,11 @@ function button(label: string, props: Partial<Record<string, string>> = {}, onCl
   return b;
 }
 
-function errMessage(e: unknown): string {
-  return e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
-}
-
-/// The server's refusals of the account routes, in the page's language.
-const ACCOUNT_ERRORS: Record<string, Key> = {
-  bad_name: "account.badName",
-  name_taken: "account.nameTaken",
-  passkey_refused: "account.passkeyRefused",
-  last_method: "account.lastMethod",
-  bad_email: "account.badEmail",
-  bad_password: "account.badPassword",
-  email_taken: "account.emailTaken",
-  password_refused: "account.passwordRefused",
-  wrong_name: "account.wrongName",
-};
-
 /// Why a passkey or account action failed, for the player.
 function accountError(e: unknown): string {
-  if (e instanceof ProfileError && ACCOUNT_ERRORS[e.code]) return translate(ACCOUNT_ERRORS[e.code]);
   // The browser's passkey dialog closed (cancelled, or timed out).
   if ((e as { name?: string })?.name === "NotAllowedError") return translate("account.passkeyCancelled");
-  return errMessage(e);
+  return errorText(e);
 }
 
 const isAbort = (e: unknown) => (e as { name?: string })?.name === "AbortError";
@@ -198,14 +179,6 @@ export function stampText(c: CardInstance): string {
     s.date,
   ];
   return parts.filter(Boolean).join(" · ");
-}
-
-function deckProblemText(p: DeckProblem, names: Map<string, string>): string {
-  if (p.error === "not_owned") return `a card that is not in your collection (${p.instanceId})`;
-  if (p.error === "duplicate_instance") return `the same card twice (${names.get(p.instanceId) ?? p.instanceId})`;
-  let m = deckErrorMessage(p);
-  if ("card" in p) m = m.replace(`"${p.card}"`, `"${cardName(p.card)}"`);
-  return m;
 }
 
 function cardRow(c: CardInstance): HTMLElement {
@@ -318,7 +291,7 @@ export class ProfileUi {
       if (!this.profile.persistent) console.warn("profile: IndexedDB is not available, the profile is kept in memory only");
     } catch (e) {
       this.profile = null;
-      this.error = errMessage(e);
+      this.error = errorText(e);
       console.error("profile: could not open", e);
     }
     await this.refreshBar();
@@ -352,7 +325,7 @@ export class ProfileUi {
     try {
       await this.profile?.setLanguage(l);
     } catch (e) {
-      this.d.toast(errMessage(e));
+      this.d.toast(errorText(e));
       return false;
     }
     setLanguage(l);
@@ -493,11 +466,11 @@ export class ProfileUi {
   async matchSetup(place: IssuedPlace): Promise<MatchSetupResult> {
     await this.ready;
     const p = this.profile;
-    if (!p) return { ok: false, message: `No profile: ${this.error ?? "it could not be opened"}. Go back to the map to use a temporary profile.` };
+    if (!p) return { ok: false, message: translate("setup.noProfile", { error: this.error ?? translate("setup.noProfileReason") }) };
     const deckId = this.deckSel.value || STARTER_DECK;
     const tier = (this.tierSel.value || "recruit") as Tier;
     const tiers = await p.tiers();
-    if (!tiers.unlocked.includes(tier)) return { ok: false, message: `${tierName(tier)} is locked: clear a match on the tier below first.` };
+    if (!tiers.unlocked.includes(tier)) return { ok: false, message: translate("setup.tierLocked", { tier: tierLabel(tier) }) };
     let deck: string[];
     try {
       deck = await p.deckCardIds(deckId);
@@ -506,11 +479,11 @@ export class ProfileUi {
       const name = d ? deckName(d) : deckId;
       const problems = (await p.getDeck(deckId)) ? await p.checkDeck((await p.getDeck(deckId))!.instanceIds) : [];
       const names = new Map((await p.listCards()).map((c) => [c.instanceId, cardName(c.cardId)]));
-      const why = problems.length ? problems.map((x) => deckProblemText(x, names)).join("; ") : errMessage(e);
-      return { ok: false, message: `The deck "${name}" is not legal: ${why}. Fix it in the deck builder.` };
+      const why = problems.length ? problems.map((x) => deckProblemText(x, names)).join("; ") : errorText(e);
+      return { ok: false, message: translate("setup.illegalDeck", { name, why }) };
     }
     const k = populationMultiplier(await p.difficulty(tier));
-    if (!(k >= MULTIPLIER_RANGE[0] && k <= MULTIPLIER_RANGE[1])) return { ok: false, message: `The ${tierName(tier)} population multiplier ${k} is outside the accepted range.` };
+    if (!(k >= MULTIPLIER_RANGE[0] && k <= MULTIPLIER_RANGE[1])) return { ok: false, message: translate("setup.multiplier", { tier: tierLabel(tier), k: String(k) }) };
     const hometown = this.home.checked;
     if (!("issueMatch" in p)) return { ok: true, setup: { deck, population_multiplier: k }, tier, deckId, hometown };
     // On the server: the match is played with what the server issued.
@@ -518,7 +491,7 @@ export class ProfileUi {
       const m = await p.issueMatch((await p.getDeck(deckId))!.instanceIds, tier, place);
       return { ok: true, setup: { deck: m.deck, population_multiplier: m.populationMultiplier }, tier, deckId, hometown, issued: { matchId: m.matchId, seed: m.seed } };
     } catch (e) {
-      return { ok: false, message: `The server did not start the match: ${errMessage(e)}` };
+      return { ok: false, message: translate("setup.serverRefused", { error: errorText(e) }) };
     }
   }
 
@@ -562,7 +535,7 @@ export class ProfileUi {
       box.hidden = true;
       return;
     }
-    box.replaceChildren(el("h3", { text: "Run not verified" }), el("p", { class: "po-refused", text: errMessage(e) }));
+    box.replaceChildren(el("h3", { text: "Run not verified" }), el("p", { class: "po-refused", text: errorText(e) }));
     if (!intoResult) box.append(el("div", { class: "row" }, button("Close", { id: "payout-close" }, () => (box.hidden = true))));
     box.hidden = false;
   }
@@ -615,7 +588,7 @@ export class ProfileUi {
               void this.refreshBar();
             },
             (e) => {
-              this.d.toast(errMessage(e));
+              this.d.toast(errorText(e));
             },
           ),
         );
@@ -832,7 +805,7 @@ export class ProfileUi {
             document.getElementById("cr-result")?.replaceChildren(this.crateView(o));
           },
           (e) => {
-            this.d.toast(errMessage(e));
+            this.d.toast(errorText(e));
             open.disabled = false;
           },
         ),
@@ -990,7 +963,7 @@ export class ProfileUi {
           if (!confirm(translate(key))) return;
           await profile.signOut(everywhere);
           await reopen();
-        })().catch((e) => void (status.textContent = translate("account.signOutFailed", { error: errMessage(e) }))),
+        })().catch((e) => void (status.textContent = translate("account.signOutFailed", { error: errorText(e) }))),
       );
     const signOutRow = el(
       "div",
@@ -1079,7 +1052,7 @@ export class ProfileUi {
         (async () => {
           const next = other.value.trim();
           if (next === code) return void (status.textContent = translate("account.same"));
-          const problem = await recoveryCodeProblem(next).catch((e) => translate("account.checkFailed", { error: errMessage(e) }));
+          const problem = await recoveryCodeProblem(next).catch((e) => translate("account.checkFailed", { error: errorText(e) }));
           if (problem) return void (status.textContent = problem);
           if (!confirm(translate("account.confirmSwitch"))) return;
           localStorage.setItem(TOKEN_KEY, next);

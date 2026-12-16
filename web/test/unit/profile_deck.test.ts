@@ -3,9 +3,10 @@
 // and the profile adds ownership checks.
 
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TABLES, deckErrorMessage, mirrorValidateDeck, starterCardIds, type CardsTable } from "../../src/profile/data";
+import { DEFAULT_TABLES, mirrorValidateDeck, starterCardIds, type CardsTable } from "../../src/profile/data";
 import { memoryProfile } from "../../src/profile/service";
 import type { DeckError } from "../../src/profile/types";
+import { deckProblemText } from "../../src/ui/errors";
 
 const db = DEFAULT_TABLES.cards;
 const v = (deck: string[], t: CardsTable = db) => mirrorValidateDeck(t, deck);
@@ -67,6 +68,7 @@ describe("mirrorValidateDeck = sim-core validate_deck (t3_cards.rs cases)", () =
     const errs = v(many);
     expect(errs.length).toBe(4);
     expect(errs).toContainEqual({ error: "too_many_copies", card: "rifles", rarity: "common", copies: 4, max: 3 });
+    const deckErrorMessage = (e: DeckError) => deckProblemText(e, new Map(), "en");
     expect(errs.map(deckErrorMessage).some((m) => m.includes("at most 1 of a legendary card"))).toBe(true);
     expect(deckErrorMessage(errs[0])).toContain("exactly 20 cards");
     expect(deckErrorMessage({ error: "too_many_legendaries", count: 3, max: 2 })).toBe("3 legendary cards: at most 2 per deck");

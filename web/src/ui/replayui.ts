@@ -11,6 +11,8 @@
 import type { ReplayCheck, ReplayProgressMsg, VerifyErrorJson } from "../protocol";
 import { NeedsMap, classifyFile, resolveReplay, type RecordView, type ReplayFile, type ReplaySource, type ResolveDeps } from "../replay";
 import { setText } from "./dom";
+import { errorText } from "./errors";
+import { translate } from "../i18n";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -240,7 +242,7 @@ export class ReplayUi {
       this.closePicker();
       this.d.start(src);
     } catch (e) {
-      this.pickerMsg = e instanceof NeedsMap ? e.message : `Can't replay this run: ${e instanceof Error ? e.message : String(e)}`;
+      this.pickerMsg = e instanceof NeedsMap ? e.message : translate("error.replayStart", { error: errorText(e) });
       $("replay-picker").hidden = false;
       $("replay-picker").dataset.need = e instanceof NeedsMap ? e.need : "";
       this.renderPicker();
