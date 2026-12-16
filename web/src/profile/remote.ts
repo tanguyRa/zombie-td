@@ -12,6 +12,7 @@
 // A guest registers with a passkey (`createAccount`), and a passkey signs
 // another browser in (`signInWithPasskey`), through @simplewebauthn/browser.
 // An email and a password do the same (`setPassword`, `signInWithPassword`).
+// The guest left there may be merged into the account (`mergeGuest`).
 // A registered user deletes its account (`deleteAccount`), signing in again
 // first when its session is over 5 minutes old.
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -161,22 +162,28 @@ export async function recoveryCodeProblem(code: string): Promise<string | null> 
 
 /// Sign in with a passkey (the browser lists the site's, or offers them in
 /// the sign-in field's autofill with `autofill`): the token of the new
-/// session, not yet this browser's.
-export async function signInWithPasskey(autofill = false): Promise<string> {
+/// session, not yet this browser's, and the account's display name.
+export async function signInWithPasskey(autofill = false): Promise<{ token: string; displayName: string }> {
   const { challengeId, options } = (await post("/api/auth/passkey/login/options", null)) as { challengeId: string; options: never };
   const response = await startAuthentication({ optionsJSON: options, useBrowserAutofill: autofill });
-  return ((await post("/api/auth/passkey/login/verify", null, { challengeId, response })) as { token: string }).token;
+  return (await post("/api/auth/passkey/login/verify", null, { challengeId, response })) as { token: string; displayName: string };
 }
 
 /// Sign in with an email and a password: the token of the new session, not
-/// yet this browser's.
-export async function signInWithPassword(email: string, password: string): Promise<string> {
-  return ((await post("/api/auth/password/login", null, { email, password })) as { token: string }).token;
+/// yet this browser's, and the account's display name.
+export async function signInWithPassword(email: string, password: string): Promise<{ token: string; displayName: string }> {
+  return (await post("/api/auth/password/login", null, { email, password })) as { token: string; displayName: string };
 }
 
 /// End the session of `token` (a sign-in the player turned down).
 export async function endSession(token: string): Promise<void> {
   await post("/api/me/sign-out", token);
+}
+
+/// Merge the guest of `guestToken` into the account of `token`: its
+/// progress moves over and the guest is closed (its token stops working).
+export async function mergeGuest(token: string, guestToken: string): Promise<void> {
+  await post("/api/me/merge", token, { guestToken });
 }
 
 /// The server's profile for this browser's account (created on the first

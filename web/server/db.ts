@@ -6,6 +6,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { BlockVersion } from "../src/map/cache";
+import { mergeProfiles, type ProfileSnapshot } from "../src/profile/merge";
 import type { IssuedMatch } from "../src/profile/remote";
 import { ProfileError, type Commit, type ProfileBackend } from "../src/profile/store";
 import type { CoverageCell, LatLon, MatchRecord, ProfileState, Tier } from "../src/profile/types";
@@ -542,6 +543,55 @@ export function unclaimedCentres(db: DatabaseSync, account: string): LatLon[] {
   return rows.map((r) => ({ lat: r.center_lat, lon: r.center_lon }));
 }
 
+/// Account `account`'s whole profile, read synchronously.
+function snapshotOf(db: DatabaseSync, account: string) {
+  const rows = (sql: string) => (db.prepare(sql).all(account) as { v: string }[]).map((r) => JSON.parse(r.v) as unknown);
+  return {
+    state: rows("SELECT state AS v FROM profile_state WHERE account_id = ?")[0] as ProfileState | undefined,
+    matches: rows("SELECT record AS v FROM matches WHERE account_id = ? ORDER BY rowid") as MatchRecord[],
+    coverage: rows("SELECT data AS v FROM coverage WHERE account_id = ? ORDER BY rowid") as CoverageCell[],
+  };
+}
+
+/// Write commit `c` of account `account`'s profile, inside a transaction:
+/// ProfileError("conflict") when the stored revision isn't the expected one.
+function writeCommit(db: DatabaseSync, account: string, c: Commit) {
+  const row = db.prepare("SELECT revision FROM profile_state WHERE account_id = ?").get(account) as { revision: number } | undefined;
+  const cur = row ? Number(row.revision) : null;
+  if (cur !== c.expectedRevision) throw new ProfileError("conflict", `profile revision ${cur}, expected ${c.expectedRevision}`);
+  if (c.replaceAll) {
+    db.prepare("DELETE FROM matches WHERE account_id = ?").run(account);
+    db.prepare("DELETE FROM coverage WHERE account_id = ?").run(account);
+  }
+  db.prepare("INSERT INTO profile_state (account_id, revision, state) VALUES (?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET revision = excluded.revision, state = excluded.state").run(
+    account,
+    c.state.revision,
+    JSON.stringify(c.state),
+  );
+  const putMatch = db.prepare("INSERT INTO matches (account_id, id, record) VALUES (?, ?, ?) ON CONFLICT (account_id, id) DO UPDATE SET record = excluded.record");
+  for (const m of c.matches ?? []) putMatch.run(account, m.summary.matchId, JSON.stringify(m));
+  const putCell = db.prepare("INSERT INTO coverage (account_id, cell, data) VALUES (?, ?, ?) ON CONFLICT (account_id, cell) DO UPDATE SET data = excluded.data");
+  for (const cell of c.cells ?? []) putCell.run(account, cell.cell, JSON.stringify(cell));
+}
+
+/// Merge guest `guestId`'s profile into user `userId`'s and delete the
+/// guest, in one transaction (DECISIONS.md, "Merging a guest"): the merged
+/// profile replaces the user's, the matches issued to the guest (and so
+/// their stored runs) and the blocks it uploaded become the user's, and
+/// its sessions go with it (ON DELETE CASCADE). Both profiles must exist.
+export function mergeGuest(db: DatabaseSync, userId: string, guestId: string) {
+  transaction(db, () => {
+    const target = snapshotOf(db, userId) as ProfileSnapshot;
+    const merged = mergeProfiles(target, snapshotOf(db, guestId) as ProfileSnapshot);
+    merged.state.revision = target.state.revision + 1;
+    writeCommit(db, userId, { expectedRevision: target.state.revision, state: merged.state, matches: merged.matches, cells: merged.coverage, replaceAll: true });
+    db.prepare("UPDATE issued_matches SET account_id = ? WHERE account_id = ?").run(userId, guestId);
+    db.prepare("UPDATE map_blocks SET account_id = ? WHERE account_id = ?").run(userId, guestId);
+    for (const table of ["matches", "coverage", "profile_state"]) db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(guestId);
+    db.prepare(`DELETE FROM "user" WHERE id = ?`).run(guestId);
+  });
+}
+
 /// One account's profile (store.ts `ProfileBackend`). Every call is
 /// synchronous underneath, so a commit's revision check and its writes are
 /// one transaction that no other request can interleave with.
@@ -575,29 +625,10 @@ export class SqliteProfileBackend implements ProfileBackend {
     return this.rows("SELECT data AS v FROM coverage WHERE account_id = ? ORDER BY rowid").map((c) => JSON.parse(c) as CoverageCell);
   }
   async snapshot() {
-    return { state: await this.loadState(), matches: await this.allMatches(), coverage: await this.allCells() };
+    return snapshotOf(this.db, this.account);
   }
   async commit(c: Commit) {
-    const db = this.db;
-    const account = this.account;
-    transaction(db, () => {
-      const row = db.prepare("SELECT revision FROM profile_state WHERE account_id = ?").get(account) as { revision: number } | undefined;
-      const cur = row ? Number(row.revision) : null;
-      if (cur !== c.expectedRevision) throw new ProfileError("conflict", `profile revision ${cur}, expected ${c.expectedRevision}`);
-      if (c.replaceAll) {
-        db.prepare("DELETE FROM matches WHERE account_id = ?").run(account);
-        db.prepare("DELETE FROM coverage WHERE account_id = ?").run(account);
-      }
-      db.prepare("INSERT INTO profile_state (account_id, revision, state) VALUES (?, ?, ?) ON CONFLICT (account_id) DO UPDATE SET revision = excluded.revision, state = excluded.state").run(
-        account,
-        c.state.revision,
-        JSON.stringify(c.state),
-      );
-      const putMatch = db.prepare("INSERT INTO matches (account_id, id, record) VALUES (?, ?, ?) ON CONFLICT (account_id, id) DO UPDATE SET record = excluded.record");
-      for (const m of c.matches ?? []) putMatch.run(account, m.summary.matchId, JSON.stringify(m));
-      const putCell = db.prepare("INSERT INTO coverage (account_id, cell, data) VALUES (?, ?, ?) ON CONFLICT (account_id, cell) DO UPDATE SET data = excluded.data");
-      for (const cell of c.cells ?? []) putCell.run(account, cell.cell, JSON.stringify(cell));
-    });
+    transaction(this.db, () => writeCommit(this.db, this.account, c));
   }
   close() {}
 }

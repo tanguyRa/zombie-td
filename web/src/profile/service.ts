@@ -162,6 +162,12 @@ function randomId(): string {
   return "p" + Math.floor(Math.random() * 2 ** 52).toString(36) + Date.now().toString(36);
 }
 
+/// A new id of `kind` in profile `s`: its id prefix and the next of its sequence.
+export function nextId(s: ProfileState, kind: string): string {
+  s.nextSeq += 1;
+  return `${s.profileId.slice(0, 8)}-${kind}${s.nextSeq.toString().padStart(6, "0")}`;
+}
+
 interface Tx {
   state: ProfileState;
   matches: MatchRecord[];
@@ -263,11 +269,6 @@ export class LocalProfileService implements ProfileService {
     return this.serial(async () => fn(await this.load()));
   }
 
-  private nextId(s: ProfileState, kind: string): string {
-    s.nextSeq += 1;
-    return `${s.profileId.slice(0, 8)}-${kind}${s.nextSeq.toString().padStart(6, "0")}`;
-  }
-
   /// Create the profile if missing (with the starter deck), migrate an older one.
   private ensure(): Promise<void> {
     return this.serial(async () => {
@@ -314,7 +315,7 @@ export class LocalProfileService implements ProfileService {
     // The starter deck "Civil Defence Issue": account-bound, no stamp.
     const ids: string[] = [];
     for (const cardId of starterCardIds(this.tables.cards)) {
-      const instanceId = this.nextId(s, "s");
+      const instanceId = nextId(s, "s");
       ids.push(instanceId);
       s.instances.push({ instanceId, cardId, source: "starter", stamp: null, foil: false, accountBound: true, tradeable: false, salvageable: false, acquiredAt: now });
     }
@@ -389,7 +390,7 @@ export class LocalProfileService implements ProfileService {
       if (errors.length) return { ok: false as const, errors };
       if (input.id !== undefined && !s.decks.some((d) => d.id === input.id)) throw new ProfileError("unknown_deck", `no deck ${input.id}`);
       const deck: Deck = {
-        id: input.id ?? this.nextId(s, "d"),
+        id: input.id ?? nextId(s, "d"),
         name: input.name.trim().slice(0, 40) || "Deck",
         instanceIds: [...input.instanceIds],
         updatedAt: this.nowIso(),
@@ -431,7 +432,7 @@ export class LocalProfileService implements ProfileService {
 
   private ticket(s: ProfileState, source: TicketSource, p: { matchId: string; district: string; city: string; tier: Tier; wave: number; populationSaved: number; mvpCard: string | null }): Ticket {
     return {
-      id: this.nextId(s, "t"),
+      id: nextId(s, "t"),
       source,
       matchId: p.matchId,
       district: sanitizePlace(p.district),
@@ -613,10 +614,10 @@ export class LocalProfileService implements ProfileService {
     const rolled = rollCrate(rng, this.tables.cards, this.tables.rewards, t.tier, count);
     const lore = crateLore(rng, this.tables.rewards, source, t.district, t.city, t.wave, t.tier);
     s.rng = rng.toJSON();
-    const crateId = this.nextId(s, "k");
+    const crateId = nextId(s, "k");
     const now = this.nowIso();
     const cards: CardInstance[] = rolled.map((r) => ({
-      instanceId: this.nextId(s, "c"),
+      instanceId: nextId(s, "c"),
       cardId: r.cardId,
       source: "crate",
       stamp: {

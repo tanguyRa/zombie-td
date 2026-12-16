@@ -791,24 +791,24 @@ describe("shared map cache", () => {
   });
 });
 
-describe("passkeys", () => {
-  /// Register `displayName` for the guest of `token` with a new passkey of
-  /// `auth` (or, once registered, add one).
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const register = async (post: Post, token: string, auth: Authenticator, displayName?: string): Promise<any> => {
-    const opts = await post("/api/auth/passkey/register/options", { displayName }, token);
-    const o = await opts.json();
-    if (!opts.ok) return { status: opts.status, ...o };
-    const res = await post("/api/auth/passkey/register/verify", { challengeId: o.challengeId, response: auth.create(o.options) }, token);
-    return { status: res.status, options: o.options, ...(await res.json()) };
-  };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const signIn = async (post: Post, auth: Authenticator, which = 0): Promise<any> => {
-    const { challengeId, options } = await (await post("/api/auth/passkey/login/options", null)).json();
-    const res = await post("/api/auth/passkey/login/verify", { challengeId, response: auth.get(options, which) });
-    return { status: res.status, ...(await res.json()) };
-  };
+/// Register `displayName` for the guest of `token` with a new passkey of
+/// `auth` (or, once registered, add one).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const register = async (post: Post, token: string, auth: Authenticator, displayName?: string): Promise<any> => {
+  const opts = await post("/api/auth/passkey/register/options", { displayName }, token);
+  const o = await opts.json();
+  if (!opts.ok) return { status: opts.status, ...o };
+  const res = await post("/api/auth/passkey/register/verify", { challengeId: o.challengeId, response: auth.create(o.options) }, token);
+  return { status: res.status, options: o.options, ...(await res.json()) };
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const signIn = async (post: Post, auth: Authenticator, which = 0): Promise<any> => {
+  const { challengeId, options } = await (await post("/api/auth/passkey/login/options", null)).json();
+  const res = await post("/api/auth/passkey/login/verify", { challengeId, response: auth.get(options, which) });
+  return { status: res.status, ...(await res.json()) };
+};
 
+describe("passkeys", () => {
   it("a guest with a played match registers with a passkey and keeps its user, collection and matches; another browser signs in with it", async () => {
     const db = openDb(":memory:");
     const { base, post, me, account } = await start({ db, now: () => T0, matchSeed: () => 12n });
@@ -835,6 +835,7 @@ describe("passkeys", () => {
     const login = await signIn(post, auth);
     expect(login.status).toBe(200);
     expect(login.token).not.toBe(a.token);
+    expect(login.displayName).toBe("Night_Owl");
     const second = await post("/api/rpc/listCards", [], login.token);
     expect(await second.json()).toEqual(before.cards);
     expect((await me(login.token)).sessions).toHaveLength(2);
@@ -1082,6 +1083,7 @@ describe("email and password", () => {
     const signedIn = await login(post, "NIGHT.OWL@example.com", "ten chars!");
     expect(signedIn.status).toBe(200);
     expect(signedIn.token).not.toBe(a.token);
+    expect(signedIn.displayName).toBe("Night_Owl"); // for the merge prompt
     expect(await (await post("/api/rpc/listCards", [], signedIn.token)).json()).toEqual(before.cards);
     expect((await me(signedIn.token)).sessions).toHaveLength(2);
   });
@@ -1175,6 +1177,83 @@ describe("password hash (Better Auth's format)", () => {
     const random = await hashPassword("first-password-1");
     expect(random).toMatch(/^[0-9a-f]{32}:[0-9a-f]{128}$/);
     expect(await verifyPassword(random, "ﬁrst-password-1")).toBe(true);
+  });
+});
+
+describe("merging a guest", () => {
+  /// A registered user (its passkey of `auth`) and its token.
+  const registered = async (post: Post, account: Awaited<ReturnType<typeof start>>["account"], auth: Authenticator, name: string) => {
+    const a = await account();
+    expect((await register(post, a.token, auth, name)).status).toBe(200);
+    return a;
+  };
+  const merge = async (post: Post, token: string, guestToken: unknown) => {
+    const r = await post("/api/me/merge", { guestToken }, token);
+    return { status: r.status, ...(await r.json()) };
+  };
+
+  it("moves a guest's progress into the account and deletes the guest: its token answers 401, and a match issued to it is paid once under the account", async () => {
+    const db = openDb(":memory:");
+    const { base, post, me, account } = await start({ db, now: () => T0, matchSeed: () => 12n });
+    const target = await registered(post, account, new Authenticator(base), "Night_Owl");
+    const guest = await account();
+    const played = await guest.issue();
+    expect(await guest.claim(played.matchId, maraisRun(played, true))).toMatchObject({ status: 200, paid: true });
+    const crate = await guest.rpc("openCrate");
+    const unclaimed = await guest.issue();
+    const guestId = (db.prepare(`SELECT userId FROM "session" WHERE token = ?`).get(createHash("sha256").update(guest.token).digest("hex")) as { userId: string }).userId;
+    const targetCards = await target.rpc("listCards");
+
+    expect(await merge(post, target.token, guest.token)).toMatchObject({ status: 200, ok: true });
+    expect((await me(guest.token)).status).toBe(401);
+    expect(await me(target.token)).toMatchObject({ status: 200, registered: true, displayName: "Night_Owl" });
+    const cards = await target.rpc("listCards");
+    expect(cards.slice(0, targetCards.length)).toEqual(targetCards);
+    const moved = cards.slice(targetCards.length);
+    expect(moved.map((c: { cardId: string }) => c.cardId)).toEqual(crate.cards.map((c: { cardId: string }) => c.cardId));
+    expect(moved.every((c: { tradeable: boolean }) => !c.tradeable)).toBe(true);
+    expect((await target.rpc("listMatches")).map((m: { summary: { matchId: string } }) => m.summary.matchId)).toEqual([played.matchId]);
+    // Nothing of the guest is left; what was issued to it is the account's.
+    for (const table of ["profile_state", "matches", "coverage"]) expect(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE account_id = ?`).get(guestId)).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT count(*) AS n FROM "user" WHERE id = ?`).get(guestId)).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT count(*) AS n FROM "session" WHERE userId = ?`).get(guestId)).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT id FROM "user"`).all()).toEqual(db.prepare("SELECT DISTINCT account_id AS id FROM issued_matches").all());
+
+    // The guest's unclaimed match pays once, to the account; its claimed one pays nothing again.
+    const tickets = (await target.rpc("listTickets")).length;
+    expect(await target.claim(unclaimed.matchId, maraisRun(unclaimed, true))).toMatchObject({ status: 200, paid: true });
+    expect(await target.claim(unclaimed.matchId, maraisRun(unclaimed, true))).toMatchObject({ status: 200, paid: false });
+    expect(await target.claim(played.matchId, maraisRun(played, true))).toMatchObject({ status: 200, paid: false });
+    expect((await target.rpc("listTickets")).length).toBe(tickets + 1);
+  });
+
+  it("refuses a registered user's token, an unknown one or the account's own, and changes nothing", async () => {
+    const db = openDb(":memory:");
+    // Every refusal counts against the merge limit: raised for this test.
+    const { base, post, account } = await start({ db, now: () => T0, limits: { mergesPerUser: 10 } });
+    const auth = new Authenticator(base);
+    const target = await registered(post, account, auth, "Night_Owl");
+    const other = await registered(post, account, auth, "Early_Bird");
+    await target.rpc("saveDeck", { name: "Mine", instanceIds: (await target.rpc("listDecks"))[0].instanceIds });
+    const guest = await account();
+    const dump = () => ["user", "session", "profile_state", "matches", "coverage", "issued_matches"].map((t) => db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all());
+    const before = dump();
+    for (const token of [other.token, target.token, "not-a-token", guest.token.slice(1), undefined, 42]) {
+      expect(await merge(post, target.token, token)).toMatchObject({ status: 400, code: "bad_guest" });
+    }
+    expect(dump()).toEqual(before);
+    // A guest can't be merged under a token that isn't a session either.
+    expect((await post("/api/me/merge", { guestToken: guest.token }, "not-a-token")).status).toBe(401);
+    expect(dump()).toEqual(before);
+  });
+
+  it("merges past 5 per user per window answer 429", async () => {
+    const { post, account } = await start({ now: () => T0 });
+    const target = await account();
+    for (let i = 0; i < 5; i++) expect(await merge(post, target.token, (await account()).token)).toMatchObject({ status: 200 });
+    const sixth = await account();
+    expect(await merge(post, target.token, sixth.token)).toMatchObject({ status: 429, code: "rate_limited" });
+    expect((await sixth.rpc("info")).profileId).toBeTruthy();
   });
 });
 

@@ -33,7 +33,7 @@ import {
   type Tier,
 } from "../profile";
 import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
-import { DISPLAY_NAME, endSession, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
+import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
 import { cardText, starterDeckName } from "./cardface";
@@ -985,16 +985,50 @@ export class ProfileUi {
         await this.render();
       }),
     );
-    // Signing in leaves this guest as it is: with progress, its recovery
-    // code is shown first, and switching needs a yes.
-    const signIn = async (token: string) => {
-      const [matches, decks, info] = await Promise.all([profile.listMatches(), profile.listDecks(), profile.info()]);
-      if ((matches.length > 0 || decks.length > 1 || info.hometownCrateClaimed) && !confirm(translate("account.confirmSignIn", { code: profile.recoveryCode }))) {
-        await endSession(token).catch(() => undefined);
-        return;
-      }
+    const code = profile.recoveryCode;
+    /// The recovery code, read-only, with a button that copies it.
+    const codeRow = (id: string, copyId: string) => {
+      const shown = el("input", { id, type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
+      const copy = button(translate("account.copy"), { id: copyId, class: "small" }, () => {
+        shown.select();
+        // No clipboard API outside a secure context: the code stays selected.
+        Promise.resolve(code).then((c) => navigator.clipboard.writeText(c)).then(
+          () => (status.textContent = translate("account.copied")),
+          () => (status.textContent = translate("account.copyByHand")),
+        );
+      });
+      return el("div", { class: "p-row" }, shown, copy);
+    };
+    // Signing in with progress (a match, or a card beyond the starter deck)
+    // asks first: merge this guest into the account, or keep it apart on its
+    // recovery code, shown to copy before switching (DECISIONS.md, "Merging
+    // a guest"). Without progress it just switches.
+    const switchTo = async (token: string) => {
       localStorage.setItem(TOKEN_KEY, token);
       await reopen();
+    };
+    const signIn = async ({ token, displayName: name }: { token: string; displayName: string }) => {
+      const [matches, cards] = await Promise.all([profile.listMatches(), profile.listCards()]);
+      if (!matches.length && cards.every((c) => c.source === "starter")) return switchTo(token);
+      section.querySelector("#pa-merge")?.remove();
+      const ask = el(
+        "div",
+        { id: "pa-merge" },
+        el("p", { text: translate("account.mergeAsk", { name }) }),
+        el(
+          "div",
+          { class: "p-row" },
+          button(translate("account.merge"), { id: "pa-merge-yes", class: "small" }, () => act(async () => (await mergeGuest(token, code), await switchTo(token)))),
+          button(translate("account.keepApart"), { id: "pa-keep-apart", class: "small" }, () =>
+            ask.replaceChildren(
+              el("p", { text: translate("account.keptApart") }),
+              codeRow("pa-keep-code", "pa-keep-copy"),
+              button(translate("account.continueAs", { name }), { id: "pa-keep-go", class: "small" }, () => act(() => switchTo(token))),
+            ),
+          ),
+        ),
+      );
+      status.before(ask);
     };
     // The field's autofill offers the site's passkeys (conditional
     // mediation), once the field is on the page. Not tracked: it waits for
@@ -1008,16 +1042,6 @@ export class ProfileUi {
       .catch((e) => void (isAbort(e) || (status.textContent = accountError(e))));
     const loginEmail = el("input", { id: "pa-login-email", type: "email", autocomplete: "username", placeholder: translate("account.email"), "aria-label": translate("account.email") });
     const loginPassword = el("input", { id: "pa-login-password", type: "password", autocomplete: "current-password", placeholder: translate("account.password"), "aria-label": translate("account.password") });
-    const code = profile.recoveryCode;
-    const shown = el("input", { id: "pa-code", type: "text", readonly: "", value: code, "aria-label": translate("account.code") });
-    const copy = button(translate("account.copy"), { id: "pa-copy", class: "small" }, () => {
-      shown.select();
-      // No clipboard API outside a secure context: the code stays selected.
-      Promise.resolve(code).then((c) => navigator.clipboard.writeText(c)).then(
-        () => (status.textContent = translate("account.copied")),
-        () => (status.textContent = translate("account.copyByHand")),
-      );
-    });
     const other = el("input", { id: "pa-other", type: "text", autocomplete: "off", "aria-label": translate("account.other") });
     const use = button(translate("account.use"), { id: "pa-use", class: "small" }, () => {
       void this.track(
@@ -1032,7 +1056,7 @@ export class ProfileUi {
         })(),
       );
     });
-    return el(
+    const section = el(
       "section",
       { id: "account" },
       el("h3", { text: translate("account.title") }),
@@ -1049,12 +1073,13 @@ export class ProfileUi {
       ),
       el("div", { class: "p-row" }, loginEmail, loginPassword, button(translate("account.signInWithPassword"), { id: "pa-login", class: "small" }, () => act(async () => signIn(await signInWithPassword(loginEmail.value, loginPassword.value))))),
       el("p", { class: "hint", text: translate("account.intro") }),
-      el("div", { class: "p-row" }, shown, copy),
+      codeRow("pa-code", "pa-copy"),
       el("p", { class: "hint", text: translate("account.useHint") }),
       el("div", { class: "p-row" }, other, use),
       signOutRow,
       status,
     );
+    return section;
   }
 
   // A registered user: its display name (renamable), its passkeys (rename,
@@ -1113,7 +1138,7 @@ export class ProfileUi {
         if (typed !== me.displayName) return void (status.textContent = translate("account.wrongName"));
         await profile.deleteAccount(typed, () => {
           status.textContent = translate("account.reauth");
-          return deletePassword?.value ? signInWithPassword(me.email!, deletePassword.value) : signInWithPasskey();
+          return deletePassword?.value ? signInWithPassword(me.email!, deletePassword.value).then((r) => r.token) : signInWithPasskey().then((r) => r.token);
         });
         await reopen();
       }),

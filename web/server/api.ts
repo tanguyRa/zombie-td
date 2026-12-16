@@ -24,8 +24,9 @@
 //                             -> stores the passkey; a guest is registered
 //   POST /api/auth/passkey/login/options  (no auth) -> { challengeId, options }
 //   POST /api/auth/passkey/login/verify   (no auth) body { challengeId,
-//                             response } -> { token }: a new session of the
-//                             passkey's user, or 400 passkey_refused
+//                             response } -> { token, displayName }: a new
+//                             session of the passkey's user, or 400
+//                             passkey_refused
 //   POST /api/auth/password/set  body { email, password, currentPassword
 //                             (once one is set), displayName (a guest
 //                             registering) } -> sets the sign-in email and
@@ -33,10 +34,14 @@
 //                             bad_password, or password_refused (the current
 //                             password is wrong)
 //   POST /api/auth/password/login  (no auth) body { email, password } ->
-//                             { token }: a new session, or 400
+//                             { token, displayName }: a new session, or 400
 //                             password_refused (wrong password or unknown email)
 //   POST /api/me/password/remove  refused (400 last_method) for the user's
 //                             last way to sign in
+//   POST /api/me/merge        body { guestToken } -> merges that guest's
+//                             profile into this user's and deletes the guest
+//                             (400 bad_guest unless it is another live guest's
+//                             session token)
 //   POST /api/me/sign-out     ends this session
 //   POST /api/me/sign-out-everywhere  ends every session of the user
 //   POST /api/rpc/<method>    body: the method's arguments as a JSON array,
@@ -81,10 +86,11 @@
 // Every route: a body over its size limit answers 413 { code: "too_large" }
 // (from Content-Length, or as soon as a streamed body passes it), and past
 // a rate limit (account creation per client IP; issues, claims, block
-// lookups and block uploads per account; failed passkey sign-ins per user
-// and per client IP; failed password sign-ins per email and per client IP)
-// 429 { code: "rate_limited", retryAfter } with a Retry-After header, in
-// seconds. The limits are LIMITS unless ApiOptions.limits says.
+// lookups, block uploads and guest merges per account; failed passkey
+// sign-ins per user and per client IP; failed password sign-ins per email
+// and per client IP) 429 { code: "rate_limited", retryAfter } with a
+// Retry-After header, in seconds. The limits are LIMITS unless
+// ApiOptions.limits says.
 import type http from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
@@ -114,6 +120,7 @@ import {
   endSessions,
   issuedTo,
   issueMatch,
+  mergeGuest,
   passkeyByCredential,
   passkeysOf,
   passkeyUsed,
@@ -181,6 +188,8 @@ export const LIMITS = {
   passwordFailsPerIp: 50,
   /// Deleting an account needs a session at most this old (ms).
   reauthMs: 5 * 60_000,
+  /// Guests one user may merge into its profile per window.
+  mergesPerUser: 5,
 };
 
 /// The built-in levels, by the name their records' shells carry: a run on
@@ -328,7 +337,8 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
   const open = (account: string, seed?: bigint) => LocalProfileService.open({ backend: new SqliteProfileBackend(o.db, account), clock, seed });
   const passkeyRoute = /^\/api\/me\/passkeys\/([^/]+)\/(rename|remove)$/.exec(path);
   const removePasswordRoute = path === "/api/me/password/remove";
-  const me = path === "/api/me" || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null || removePasswordRoute;
+  const merge = path === "/api/me/merge";
+  const me = path === "/api/me" || merge || path === "/api/me/sign-out" || path === "/api/me/sign-out-everywhere" || passkeyRoute !== null || removePasswordRoute;
   const register = path === "/api/auth/passkey/register/options" || path === "/api/auth/passkey/register/verify" || path === "/api/auth/password/set";
   const login = path === "/api/auth/passkey/login/options" || path === "/api/auth/passkey/login/verify" || path === "/api/auth/password/login";
   if (req.method !== "POST" && !((req.method === "GET" || req.method === "DELETE") && path === "/api/me")) return false;
@@ -383,12 +393,21 @@ export async function handleApi(o: ApiOptions, req: http.IncomingMessage, res: h
     json(res, 200, { registered: !user.isAnonymous, displayName: user.displayUsername, email, methods: { passkeys, password: email !== null, google: false, twoFactor: false }, sessions });
     return true;
   }
-  if (register || path === "/api/me" || passkeyRoute || removePasswordRoute) {
+  if (register || path === "/api/me" || passkeyRoute || removePasswordRoute || merge) {
     try {
       const user = userOf(o.db, account);
       const b = await body();
       const now = clock.now();
-      if (path === "/api/auth/password/set") await setPasswordRoute(o, res, user, b);
+      if (merge) {
+        if (limited(o, res, `merge ${account}`, limits.mergesPerUser)) return true;
+        // Another live guest's session: never a registered user's, nor this user's own.
+        const guest = typeof b.guestToken === "string" ? sessionOf(o.db, b.guestToken, now) : null;
+        if (!guest || guest.userId === account || !userOf(o.db, guest.userId).isAnonymous) throw new ApiError(400, "bad_guest", "That is not another guest's recovery code.");
+        await open(account);
+        await open(guest.userId); // both profiles exist and are on the current schema
+        mergeGuest(o.db, account, guest.userId);
+        json(res, 200, { ok: true });
+      } else if (path === "/api/auth/password/set") await setPasswordRoute(o, res, user, b);
       else if (register) await passkeyRegister(o, req, res, user, path.endsWith("/options"), b);
       else if (removePasswordRoute) {
         const r = removePassword(o.db, account);
@@ -552,7 +571,7 @@ async function passkeyLogin(o: ApiOptions, req: http.IncomingMessage, res: http.
   }
   passkeyUsed(o.db, pk!.id, v.authenticationInfo.newCounter, v.authenticationInfo.credentialBackedUp);
   accountOfRequest.set(req, pk!.userId);
-  json(res, 200, { token: createSession(o.db, pk!.userId, now, req.headers["user-agent"] ?? null) });
+  json(res, 200, { token: createSession(o.db, pk!.userId, now, req.headers["user-agent"] ?? null), displayName: userOf(o.db, pk!.userId).displayUsername });
 }
 
 /// Set the user's sign-in email and password (DECISIONS.md, "Email and
@@ -595,7 +614,7 @@ async function passwordLogin(o: ApiOptions, req: http.IncomingMessage, res: http
     throw passwordRefused();
   }
   accountOfRequest.set(req, found.userId);
-  json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null) });
+  json(res, 200, { token: createSession(o.db, found.userId, (o.now ?? Date.now)(), req.headers["user-agent"] ?? null), displayName: userOf(o.db, found.userId).displayUsername });
 }
 
 /// Issue a match: the deck must be the account's and legal, the tier

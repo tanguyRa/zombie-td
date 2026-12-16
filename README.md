@@ -211,7 +211,9 @@ Auth's table layout: the first visit creates it and this browser's session
 everywhere" end them. A guest registers with a passkey and a display name,
 keeping its progress, and signs in with that passkey on any other browser
 (`POST /api/auth/passkey/{register,login}/{options,verify}`), or with an
-email and a password (`POST /api/auth/password/{set,login}`). The page calls the profile's methods through `POST /api/rpc/<method>`
+email and a password (`POST /api/auth/password/{set,login}`); a guest
+with progress signing in is asked whether to merge into the account
+(`POST /api/me/merge`). The page calls the profile's methods through `POST /api/rpc/<method>`
 (`web/server/api.ts`, `web/src/profile/remote.ts`); a match starts from
 what the server issues (`POST /api/matches`: seed, deck, multiplier, for
 the match's centre or built-in level) and

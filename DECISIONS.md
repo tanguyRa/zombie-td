@@ -1125,9 +1125,8 @@ Every choice the spec left open, and every simplification, in one place.
   `registration_required` for a guest). Sign-in uses discoverable
   credentials (no username typed, also offered in the field's autofill,
   `mediation: "conditional"`) and answers a new session of the passkey's
-  user; the guest left behind is untouched, and with progress (a played
-  match, a saved deck or the hometown crate) the browser first shows its
-  recovery code and asks, ending the new session on a no.
+  user and its display name; a guest left behind with progress is merged
+  or kept apart, as the player chooses ("Merging a guest", below).
   `GET /api/me`'s `methods.passkeys` is the list (id, name, created,
   synced = backed up), renamed and removed through
   `/api/me/passkeys/<id>/{rename,remove}`; removing the user's last way to
@@ -1136,6 +1135,44 @@ Every choice the spec left open, and every simplification, in one place.
   header, which Traefik keeps; the origin's scheme from
   `X-Forwarded-Proto`), so `zombies.racinet.net` in production and
   `localhost` in tests, with no setting.
+- **Merging a guest, asked first:** signing in (with a passkey or a
+  password) on a browser whose guest has progress (any match, or any card
+  beyond the starter deck: a saved deck alone is none) asks "Merge this
+  guest's progress into *Name*?", **Merge** or **Keep apart**; without
+  progress it just switches. The
+  browser keeps the guest's token until the choice. Keep apart shows the
+  guest's recovery code to copy, then switches ("Continue as *Name*"),
+  the guest intact. Merge sends `POST /api/me/merge { guestToken }` under
+  the account's token: refused (400 `bad_guest`, nothing changed) unless
+  the token is a live session of another user that is a guest
+  (`isAnonymous = 1`); then, in one transaction (`mergeGuest`, db.ts),
+  the merged profile replaces the account's as one replace-all commit,
+  the matches issued to the guest (so their stored runs and claims) and
+  the blocks it uploaded become the account's, and the guest's user and
+  profile rows are deleted, its sessions by cascade (its token answers
+  401). An unclaimed match issued to the guest is then paid to the account,
+  once; one the guest claimed is in the merged `claimedMatches`.
+- **The merge rules** are one pure function on the two profiles,
+  `mergeProfiles` (`src/profile/merge.ts`): the guest's non-starter cards,
+  its tickets and its crates (opened ones too, so a moved card still names
+  its crate) move over under new ids from the account's `nextSeq`, crates
+  naming their cards' new ids; its starter cards stay behind, as the
+  account has its own. Decks are copied under new ids, a guest starter
+  card becoming an account starter card of the same card id not yet used
+  in that deck (dropped when none is left: the deck is copied anyway and
+  `checkDeck` flags it as usual). Matches, `claimedMatches` and
+  `dailyKeys` are unioned (a match both have keeps the account's record);
+  coverage keeps per cell the higher tier and per city of a cell the
+  higher tier; achievements are unioned with the earliest date;
+  `highestClearedTier` is the max, `hometownCrateClaimed` the or. The
+  `daily` counts, the crate `rng`, the language and the profile id stay
+  the account's: a guest's day never adds to today's caps.
+- **Farming guard:** guests are free to create, so merging many of them
+  would get around the daily caps. Every card merged in arrives with
+  `tradeable: false`: fully playable, but it can never reach the market. A
+  guest that registers itself (a passkey on its own user) keeps its cards
+  as they are. Merges are also limited to 5 per user per hour
+  (`LIMITS.mergesPerUser`, refusals counted).
 - **Passkey challenges live in `"verification"`**, never in memory: each
   ceremony's options store `{ challenge, userId, displayName }` under
   `identifier` `passkey:<id>` for 5 minutes, and the browser sends the id
@@ -1154,8 +1191,9 @@ Every choice the spec left open, and every simplification, in one place.
   password (or its email) asks for the current one (400
   `password_refused`, counted against the stored email's limit). A
   password is at least 10 characters, no other rule. `POST
-  /api/auth/password/login` answers a new session, through the same
-  recovery-code prompt as a passkey's sign-in; a wrong password and an
+  /api/auth/password/login` answers a new session and the display name,
+  through the same Merge / Keep apart prompt as a passkey's sign-in
+  ("Merging a guest"); a wrong password and an
   unknown email answer the same 400 `password_refused`, after the same
   scrypt (an unknown email runs it on a dummy hash). `POST
   /api/me/password/remove` refuses the last way to sign in (400
@@ -1223,7 +1261,7 @@ Every choice the spec left open, and every simplification, in one place.
   10 failed passkey sign-ins per user (the credential's) and 50 per client
   IP, and 10 failed password sign-ins per email (known or not, so a 429
   doesn't tell emails apart) and 50 per client IP (only failures count,
-  checked before the answer is verified);
+  checked before the answer is verified), 5 guest merges per user;
   past one, 429 `rate_limited` with `Retry-After` (seconds) and
   `retryAfter` in the body. The windows are fixed and aligned on the
   clock, the counts in memory and cleared when the window turns, so they

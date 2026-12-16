@@ -6,9 +6,10 @@
 // another browser, and so does the language chosen; signing out (here or
 // everywhere) ends the session and starts a fresh guest; a guest registers
 // with a passkey and another browser signs in with it (Chromium's virtual
-// authenticator), and so with an email and a password; a registered player
-// deletes its account, signing in again (with its passkey or its password)
-// when its session is old; a match is played
+// authenticator), and so with an email and a password; a guest with
+// progress signing in merges into the account or keeps apart on its
+// recovery code; a registered player deletes its account, signing in again
+// (with its passkey or its password) when its session is old; a match is played
 // with what the server issued (seed, deck, multiplier) and its claim pays
 // once; the server replays a played match before it pays from the replay,
 // and refuses a tampered record; the blocks one player downloaded from
@@ -22,7 +23,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import golden from "../../crates/sim-core/tests/fixtures/run_record_golden.json" with { type: "json" };
 import rewards from "../../rewards.json" with { type: "json" };
-import type { Page } from "@playwright/test";
+import type { Browser, BrowserContext, Page, Request } from "@playwright/test";
+import type { CardInstance } from "../src/profile/types";
 import { expect, hook, hookWith, isLocal, test } from "./offline";
 import { fixtureOverpass, OVERPASS } from "./streamfixture";
 import { LOAD_WAIT_MS, OPEN_LEVEL_MS, openMenu } from "./ui";
@@ -295,14 +297,10 @@ test("a guest registers with a passkey and keeps its progress; another browser s
     await expect(page.locator("#pa-status")).toContainText("last way to sign in");
     await expect(page.locator("#pa-passkeys li")).toHaveCount(1);
 
-    // The second browser holds the same passkey (synced, as a password manager would).
+    // The second browser: a guest with a saved deck, first with no passkey.
     await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
     other.on("request", (r) => requests.push(r));
     const p2 = await other.newPage();
-    const second = await authenticator(p2);
-    const { credentials } = await first.cdp.send("WebAuthn.getCredentials", { authenticatorId: first.authenticatorId });
-    expect(credentials).toHaveLength(1);
-    await second.cdp.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: credentials[0] });
     await openApp(p2);
     await saveDeck(p2, "Second Guest");
     const own = await token(p2);
@@ -312,19 +310,20 @@ test("a guest registers with a passkey and keeps its progress; another browser s
     await p2.locator("#pa-create").click();
     await hook(p2, (h) => h.profile.settle());
     await expect(p2.locator("#pa-status")).toHaveText("That name is taken: pick another.");
-    // This guest has progress: its recovery code is shown, and turning it down keeps it.
-    const dialogs: string[] = [];
-    let accept = false;
-    p2.on("dialog", (d) => (dialogs.push(d.message()), void (accept ? d.accept() : d.dismiss())));
-    await p2.locator("#pa-sign-in").click();
-    await hook(p2, (h) => h.profile.settle());
-    expect(dialogs).toHaveLength(1);
-    expect(dialogs[0]).toContain(own);
-    expect(await token(p2)).toBe(own);
-    accept = true;
-    await p2.locator("#pa-sign-in").click();
-    await hook(p2, (h) => h.profile.settle());
+    // Now it holds the same passkey (synced, as a password manager would).
+    // Chromium's virtual authenticator answers the sign-in field's autofill
+    // at once, so the account section signs in by itself. A saved deck is no
+    // progress (no match, no card beyond the starter deck): it switches
+    // without asking.
+    const second = await authenticator(p2);
+    const { credentials } = await first.cdp.send("WebAuthn.getCredentials", { authenticatorId: first.authenticatorId });
+    expect(credentials).toHaveLength(1);
+    await second.cdp.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: credentials[0] });
+    await openApp(p2);
+    await hook(p2, (h) => h.profile.openScreen("progress"));
     await expect.poll(() => token(p2)).not.toBe(own);
+    await hook(p2, (h) => h.profile.settle());
+    await expect(p2.locator("#pa-merge")).toHaveCount(0);
     expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift"]);
     expect(await hook(p2, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId))).toEqual(cards);
     await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
@@ -338,11 +337,10 @@ test("a guest registers with a passkey and keeps its progress; another browser s
   }
 });
 
-test("a guest registers with an email and a password and keeps its progress; another browser signs in with them", async ({ page, browser, baseURL, local, requests, handled }) => {
+test("a guest registers with an email and a password and keeps its progress; in another browser a guest with progress signs in with them and merges", async ({ page, browser, baseURL, local, requests, handled }) => {
   const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
   const server = await startServer(baseURL!, db);
   const other = await browser.newContext();
-  const token = (p: Page) => p.evaluate(() => localStorage.getItem("ztd.token")!);
   try {
     // The first browser: a guest with a saved deck creates its account.
     await openApp(page);
@@ -370,16 +368,15 @@ test("a guest registers with an email and a password and keeps its progress; ano
     await hook(page, (h) => h.profile.settle());
     await expect(page.locator("#pa-status")).toContainText("last way to sign in");
 
-    // The second browser: a guest with progress signs in, after a wrong password.
+    // The second browser: a guest with progress (a card beyond the starter
+    // deck) signs in, after a wrong password.
     await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
     other.on("request", (r) => requests.push(r));
     const p2 = await other.newPage();
     await openApp(p2);
-    await saveDeck(p2, "Second Guest");
     const own = await token(p2);
+    const opened = await openACrate(baseURL!, own, "e2e-first-blood");
     await hook(p2, (h) => h.profile.openScreen("progress"));
-    const dialogs: string[] = [];
-    p2.on("dialog", (d) => (dialogs.push(d.message()), void d.accept()));
     await p2.locator("#pa-login-email").fill("OWL@example.com");
     await p2.locator("#pa-login-password").fill("wrong password");
     await p2.locator("#pa-login").click();
@@ -387,16 +384,97 @@ test("a guest registers with an email and a password and keeps its progress; ano
     await expect(p2.locator("#pa-status")).toHaveText("Wrong email or password.");
     await p2.locator("#pa-login-password").fill("ten chars!");
     await p2.locator("#pa-login").click();
-    await hook(p2, (h) => h.profile.settle());
+    // Asked first, as after a passkey: it merges.
+    await expect(p2.locator("#pa-merge")).toContainText("Merge this guest's progress into Night_Owl?");
+    expect(await token(p2)).toBe(own);
+    await p2.locator("#pa-merge-yes").click();
     await expect.poll(() => token(p2)).not.toBe(own);
-    expect(dialogs).toHaveLength(1);
-    expect(dialogs[0]).toContain(own);
-    expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift"]);
-    expect(await hook(p2, async (h) => (await h.profile.state()).cards.map((c) => c.instanceId))).toEqual(cards);
+    // The guest's decks are copied over: its starter deck too.
+    expect(await decks(p2)).toEqual(["Civil Defence Issue", "Night Shift", "Civil Defence Issue"]);
+    const mine = await hook(p2, async (h) => (await h.profile.state()).cards);
+    expect(mine.filter((c) => c.source === "starter").map((c) => c.instanceId)).toEqual(cards);
+    expect(mine.filter((c) => c.source === "crate").map((c) => c.cardId)).toEqual(opened.map((c) => c.cardId));
     await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
     await expect(p2.locator("#pa-sessions li")).toHaveCount(2);
   } finally {
     await other.close();
+    await stopServer(server);
+  }
+});
+
+/** A merge test's setup: an account registered as Night_Owl in `page`, and
+ *  a guest in a second browser of `browser` holding the same passkey. */
+async function accountAndGuest(page: Page, browser: Browser, local: string, requests: Request[], handled: Set<Request>) {
+  const first = await authenticator(page);
+  await openApp(page);
+  await hook(page, (h) => h.profile.openScreen("progress"));
+  await page.locator("#pa-name").fill("Night_Owl");
+  await page.locator("#pa-create").click();
+  await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
+  const other = await browser.newContext();
+  await other.route((u) => !isLocal(u.href, local), (r) => (handled.add(r.request()), r.abort("internetdisconnected")));
+  other.on("request", (r) => requests.push(r));
+  const p2 = await other.newPage();
+  const second = await authenticator(p2);
+  const { credentials } = await first.cdp.send("WebAuthn.getCredentials", { authenticatorId: first.authenticatorId });
+  await second.cdp.send("WebAuthn.addCredential", { authenticatorId: second.authenticatorId, credential: credentials[0] });
+  await openApp(p2);
+  return { other, p2 };
+}
+
+/** Call profile method `method` under `token` on the server at `baseURL`. */
+async function rpc(baseURL: string, token: string, method: string, ...args: unknown[]) {
+  const r = await fetch(`${baseURL}/api/rpc/${method}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(args) });
+  return { status: r.status, body: await r.json() };
+}
+
+/** A first blood in match `matchId` (a ticket, unless that match already
+ *  had one), then a crate opened: cards beyond the starter deck. */
+async function openACrate(baseURL: string, token: string, matchId: string): Promise<CardInstance[]> {
+  await rpc(baseURL, token, "recordDailyEvent", { kind: "first_blood", matchId, wave: 1, city: "Paris", district: "Le Marais", tier: "recruit", populationSaved: 0 });
+  const opened = await rpc(baseURL, token, "openCrate");
+  expect(opened.status).toBe(200);
+  return opened.body.cards;
+}
+
+test("a guest with a played match signs in to an account and merges: the match and its cards are the account's, not tradeable", async ({ page, browser, browserName, baseURL, local, requests, handled }) => {
+  test.skip(browserName !== "chromium", "Playwright's virtual authenticator is Chromium's (CDP WebAuthn)");
+  test.setTimeout(OPEN_LEVEL_MS + 60_000);
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  let other: BrowserContext | undefined;
+  try {
+    const setup = await accountAndGuest(page, browser, local, requests, handled);
+    other = setup.other;
+    const p2 = setup.p2;
+    // The guest plays a match on the Marais, claimed and paid, then opens a crate.
+    await p2.getByRole("button", { name: "Paris — Le Marais" }).click();
+    await expect.poll(() => hook(p2, (h) => (h.phase === "prep" && h.profile.match?.live ? h.hand.length : 0)), { timeout: LOAD_WAIT_MS }).toBe(5);
+    const matchId = (await hook(p2, (h) => h.profile.match))!.matchId;
+    expect(await hook(p2, (h) => h.startWave())).toBeNull();
+    expect(await hook(p2, (h) => h.profile.fastForwardClear())).toMatchObject({ paid: true });
+    const guest = await token(p2);
+    const cards = await openACrate(baseURL!, guest, matchId);
+    expect(cards.every((c) => c.tradeable)).toBe(true);
+
+    // Back on the map screen, the guest signs in: asked first, it merges.
+    await openApp(p2);
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    await p2.locator("#pa-sign-in").click();
+    await expect(p2.locator("#pa-merge")).toContainText("Merge this guest's progress into Night_Owl? Its cards, decks, crates, matches and map coverage move to Night_Owl, and the guest is closed.");
+    expect(await token(p2)).toBe(guest);
+    await p2.locator("#pa-merge-yes").click();
+    await expect.poll(() => token(p2)).not.toBe(guest);
+    await hook(p2, (h) => h.profile.settle());
+    await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
+    expect(await hookWith(p2, (h, id) => h.profile.getMatch(id), matchId)).not.toBeNull();
+    const merged = (await hook(p2, async (h) => (await h.profile.state()).cards)).filter((c) => c.source === "crate");
+    expect(merged.map((c) => c.cardId)).toEqual(cards.map((c) => c.cardId));
+    expect(merged.every((c) => !c.tradeable)).toBe(true);
+    // The guest is closed: its recovery code no longer opens anything.
+    expect((await rpc(baseURL!, guest, "info")).status).toBe(401);
+  } finally {
+    await other?.close();
     await stopServer(server);
   }
 });
@@ -496,6 +574,39 @@ test("a registered player with a password signs in again with it to delete its a
     expect(left.prepare(`SELECT count(*) AS n FROM "account"`).get()).toEqual({ n: 0 });
     left.close();
   } finally {
+    await stopServer(server);
+  }
+});
+
+test("a guest with progress signs in to an account and keeps apart: its recovery code is shown, then the browser switches and the guest is intact", async ({ page, browser, browserName, baseURL, local, requests, handled }) => {
+  test.skip(browserName !== "chromium", "Playwright's virtual authenticator is Chromium's (CDP WebAuthn)");
+  const db = join(mkdtempSync(join(tmpdir(), "zt-server-e2e-")), "zt.sqlite");
+  const server = await startServer(baseURL!, db);
+  let other: BrowserContext | undefined;
+  try {
+    const setup = await accountAndGuest(page, browser, local, requests, handled);
+    other = setup.other;
+    const p2 = setup.p2;
+    // Progress without a match: a card beyond the starter deck.
+    const guest = await token(p2);
+    const cards = await openACrate(baseURL!, guest, "e2e-first-blood");
+    await hook(p2, (h) => h.profile.openScreen("progress"));
+    await p2.locator("#pa-sign-in").click();
+    await expect(p2.locator("#pa-merge")).toContainText("into Night_Owl?");
+    await p2.locator("#pa-keep-apart").click();
+    await expect(p2.locator("#pa-keep-code")).toHaveValue(guest);
+    expect(await token(p2)).toBe(guest);
+    await p2.locator("#pa-keep-go").click();
+    await expect.poll(() => token(p2)).not.toBe(guest);
+    await hook(p2, (h) => h.profile.settle());
+    await expect(p2.locator("#pa-display")).toHaveValue("Night_Owl");
+    expect((await hook(p2, async (h) => (await h.profile.state()).cards)).filter((c) => c.source === "crate")).toEqual([]);
+    // The guest is as it was, on its recovery code.
+    const kept = await rpc(baseURL!, guest, "listCards");
+    expect(kept.status).toBe(200);
+    expect(kept.body.filter((c: CardInstance) => c.source === "crate")).toEqual(cards);
+  } finally {
+    await other?.close();
     await stopServer(server);
   }
 });
