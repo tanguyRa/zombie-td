@@ -95,6 +95,16 @@ export interface Structure {
     | { type: "broadcast"; building: number };
 }
 
+/** sim-core `AppliedBuff`: a buff applying to a building, the strongest
+ *  of its type. `bonus` is a fraction for range and fire rate, HP a second
+ *  for repair. */
+export interface AppliedBuff {
+  building: number;
+  structure: number;
+  type: "range" | "fire_rate" | "repair";
+  bonus: number;
+}
+
 /** The buildings a structure's building card is on (none for a fence or zone). */
 export function structureBuildings(s: Structure): number[] {
   return s.kind.type === "garrison" ? s.kind.buildings : s.kind.type === "buff" || s.kind.type === "shelter" || s.kind.type === "broadcast" ? [s.kind.building] : [];
@@ -300,7 +310,7 @@ export type FromWorker =
   /** HUD numbers; sent after every published tick batch and every action. */
   | { type: "status"; status: MatchStatus; perf: Perf }
   /** Hand, structures, results: after actions and phase changes. */
-  | { type: "state"; hand: HandCard[]; structures: Structure[]; results: WaveResult[]; attempts: WaveAttempt[] }
+  | { type: "state"; hand: HandCard[]; structures: Structure[]; buffs: AppliedBuff[]; results: WaveResult[]; attempts: WaveAttempt[] }
   /** Shooters (`TOWER_STRIDE` numbers each), fence and gate cells [x, y, hp
    *  share, gate 0/1], spike strip cells and mines not burst yet [x, y],
    *  lures and gas traps [x, y, radius], fuel ditch cells [x, y, burning 0/1],

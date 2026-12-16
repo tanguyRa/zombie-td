@@ -87,6 +87,13 @@ describe("formatPercent", () => {
 });
 
 describe("the match screen", () => {
+  it("names a building's buffs in the hover tooltip in each language", () => {
+    const range = (lang: "en" | "fr", card: string) => translate("match.buff.range", { card, pct: formatPercent(15, 0, lang) }, lang);
+    expect(range("en", "Observation post")).toBe("Observation post +15% range");
+    expect(range("fr", "Poste d'observation")).toBe("Poste d'observation +15\u202f% de portée");
+    expect(translate("match.buff.fireRate", { card: "Dépôt de munitions", pct: formatPercent(25, 0, "fr") }, "fr")).toBe("Dépôt de munitions +25\u202f% de cadence");
+    expect(translate("match.buff.repair", { card: "Engineer corps", hp: 5 }, "en")).toBe("Engineer corps +5 HP/s");
+  });
   // index.html names its texts' keys in data-t attributes (translatePage):
   // each is an English key, and an element's inline text is that key's.
   const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");

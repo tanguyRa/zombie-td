@@ -3999,8 +3999,9 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   sets every garrison's weapon from its card after any building card is
   played or a buff pulled down: range `card range × band scale × (1 +
   range bonuses)`, fire rate `card rate × (1 + fire-rate bonuses)`.
-  Bonuses add up (two Observation posts: +30%), and the order of placing
-  buffs and garrisons doesn't matter. With no buff the factors are
+  Bonuses of one type don't add up since #71 ("Buffs don't stack": two
+  Observation posts give +15%), and the order of placing buffs and
+  garrisons doesn't matter. With no buff the factors are
   exactly 1, so every existing garrison keeps its weapon bit for bit.
 - **Hashes:** the buff structure enters `Match::state_hash` (tag 4, its
   building, after fences' 1, garrisons' 2 and quarantine zones' 3). The
@@ -4378,7 +4379,7 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   known full HP) are not repaired, a broken cell (open ground) is not
   rebuilt mid-wave (the grid only changes by `break_fence_cell` during a
   wave) and an overrun building stays overrun (its crew is gone). Two
-  engineers add up. Nothing happens in prep. Computed from the structures
+  engineers don't add up since #71 ("Buffs don't stack"). Nothing happens in prep. Computed from the structures
   each tick, so it adds no state to hash (cached since #70, still unhashed).
 - **Looting depot** (`Effect::Income {supply: 2}`, `StructureKind::Buff`):
   when a prep opens (`enter_prep`), each depot on the map pays
@@ -4477,11 +4478,11 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   distance to the engineers' building (`level::dist2_between_polygons`,
   "Garrison buffs") is within the same radius, or the two overlap: a
   corner in reach is enough. Broken cells stay broken and overrun
-  buildings overrun during a wave; the paid Repair action and stacking
-  (two engineers add up) are unchanged.
+  buildings overrun during a wave; the paid Repair action is unchanged
+  (and two engineers no longer add up since #71, "Buffs don't stack").
 - **Cached, not hashed:** the covered cells and buildings
-  (`RepairReach`, per engineer in structure order, with their gain a
-  tick) sit beside the structures in `CardState`, so a retry restores
+  (`RepairReach`, with their gain a tick: per engineer in structure
+  order until #71, the strongest per cell or building since) sit beside the structures in `CardState`, so a retry restores
   them with the structures they came from. Placing or pulling down any
   structure clears them, and `repair_structures` rebuilds them when they
   are cleared or the grid's `version` moved, which during a wave only a
@@ -4948,3 +4949,43 @@ never see a language.
   verify, accepted pre-launch. No balance run: the station is not in the
   starter deck and the bots don't play it, so `sim-headless match` plays
   the same matches.
+
+## Buffs don't stack
+
+- **Of each buff type, only the strongest applies** (#71), as for zones
+  ("Zones don't stack"): two Observation posts reaching a garrison give
+  +15% range, not +30%, and a fence segment or a held building two
+  Engineer corps cover heals at one's rate. Different types combine: an
+  Observation post and an Ammo depot both apply. Stacking copies of one
+  card on one garrison was hard to read, like stacked zones.
+- **The buff types** are garrison range and garrison fire rate (an
+  `Effect::GarrisonBuff` offers both, each judged on its own) and repair
+  (`Effect::Repair`). Corridor speed is a cell flag and can't stack;
+  income and draw cards (Looting depot, logistics) are not buffs.
+- **Strongest is the largest bonus** (range or fire-rate fraction, repair
+  HP a second), the older structure (placed first) on a tie: structures
+  are kept oldest first, so a later buff replaces the applied one only
+  when strictly larger. Bands scale a buff's radius, never its bonus.
+- **One function decides**: `Match::applied_buffs` lists, per building,
+  the buff of each type that applies (`AppliedBuff {building, structure,
+  type, bonus}`). `update_garrison_weapons` reads range and fire rate from
+  it, `repair_reach` the held buildings' repair; fence cells covered by
+  several engineers keep the largest gain a tick (a cell's own card's
+  cell HP still caps it). `RepairReach` cells are sorted and unique, so
+  `repaired_cells` no longer sorts.
+- **Rules version 32** (on top of 31, engineers by segment). No buff or
+  engineer is in the starter deck, so the golden record's hashes are those
+  of 31 (`GOLDEN_HASHES`: final `0c030abec6678c16`); records of 31 with
+  two buffs of a type on one target would replay differently, hence the
+  bump. No fixture hash moved.
+- **UI:** the card faces of garrison buffs and Engineer corps end with
+  "Doesn't stack: only the strongest applies." (`face.noStack`, from the
+  effect, as for zones). The worker sends `applied_buffs_json` with the
+  structures (`state.buffs`), and a building's hover tooltip names each
+  buff that applies to it after its band and HP, "Observation post +15%
+  range", "Ammo depot +25% fire rate", "Engineer corps +5 HP/s", in the
+  player's language like the rest of that tooltip (`match.buff.*`, the
+  card's name through `cardText`: "Poste d'observation +15 % de
+  portée"). French `face.noStack` reads "Ne se cumule pas : seul l'effet
+  le plus fort s'applique.", which fits zones, strikes, buffs and
+  engineers alike (it said "seule la plus forte", a zone's feminine).

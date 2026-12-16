@@ -565,6 +565,11 @@ impl WasmMatch {
     pub fn structures_json(&self) -> String {
         serde_json::to_string(self.m.structures()).unwrap()
     }
+    /// `AppliedBuff[]` JSON: the buffs applying to each building, the
+    /// strongest of each type.
+    pub fn applied_buffs_json(&self) -> String {
+        serde_json::to_string(&self.m.applied_buffs()).unwrap()
+    }
     pub fn repair_cost(&self, fence_id: u32) -> i32 {
         self.m.repair_cost(fence_id).map_or(-1, |c| c as i32)
     }

@@ -46,9 +46,12 @@ A safe zone is a building with a card that takes people in (safe house,
 training center, ...) or an area fully enclosed by fences. The broadcast
 station and the evac bus send civilians to the nearest one.
 
-## Buffs stack
+## Buffs don't stack
 
-Two buffs of the same kind on one target both apply.
+A target gets only the strongest buff of each type: garrison range
+(observation post), garrison fire rate (ammo depot) and repair (engineer
+corps). Two observation posts apply like one; an observation post and an
+ammo depot both apply.
 
 ## Zones don't stack
 

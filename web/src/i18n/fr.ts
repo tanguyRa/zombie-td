@@ -239,7 +239,7 @@ export const fr: Catalogue = {
   "deck.duplicate_instance": "la même carte deux fois ({name})",
 
   // Game terms follow CONTEXT.md, "French game terms".
-  "face.noStack": "Ne se cumule pas : seule la plus forte s'applique.",
+  "face.noStack": "Ne se cumule pas : seul l'effet le plus fort s'applique.",
   "badge.wave": "Vague seulement",
   "badge.prep": "Préparation seulement",
   "badge.supply": "Ravitaillement insuffisant",
@@ -538,6 +538,9 @@ export const fr: Catalogue = {
   "match.hp": "PV {hp} / {max}",
   "match.overrun": "submergé",
   "match.inside": "{occupancy} à l'intérieur",
+  "match.buff.range": "{card} +{pct} de portée",
+  "match.buff.fireRate": "{card} +{pct} de cadence",
+  "match.buff.repair": "{card} +{hp} PV/s",
   "match.inspect.name": "{card} (vague {wave})",
   "match.inspect.buildings": { one: "{n} bâtiment : {hp}", other: "{n} bâtiments : {hp}" },
   "match.inspect.shelter": "1 bâtiment : {hp} · {occupancy} à l'intérieur",

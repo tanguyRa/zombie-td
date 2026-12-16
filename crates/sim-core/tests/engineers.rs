@@ -5,7 +5,7 @@ mod common;
 use sim_core::cards::CardDb;
 use sim_core::grid::{GATE, WALK};
 use sim_core::level::{self, Building, BuildingKind, LevelPack};
-use sim_core::match_::{Action, BuildingChunk, DebugCardEdit, Match, MatchSetup, Phase, StructureKind, Target};
+use sim_core::match_::{Action, AppliedBuff, BuffType, BuildingChunk, DebugCardEdit, Match, MatchSetup, Phase, StructureKind, Target};
 use sim_core::sim::{CIVILIAN, INFECTED, ZOMBIE};
 use sim_core::Config;
 
@@ -39,7 +39,7 @@ const R: f32 = 60.0;
 
 /// A match on an open field holding building 0, `others`, then a block of
 /// flats south-west for people to live in, with `need` in its first hand
-/// and 50 supply.
+/// (a card twice: two copies) and 50 supply.
 fn dealt(others: &[[f32; 4]], deck: &[(&str, usize)], need: &[&str]) -> Match {
     let cfg = cfg();
     let mut db = CardDb::default_cards();
@@ -52,7 +52,7 @@ fn dealt(others: &[[f32; 4]], deck: &[(&str, usize)], need: &[&str]) -> Match {
     let deck: Vec<String> = deck.iter().flat_map(|&(c, n)| std::iter::repeat(c.to_string()).take(n)).collect();
     let mut m = (1..5000)
         .map(|seed| Match::new_streaming_with_cards(&shell, cfg.clone(), db.clone(), MatchSetup::new(seed, &cfg).with_deck(deck.clone()), vec![chunk.clone()]).unwrap())
-        .find(|m| need.iter().all(|c| m.hand_ids().contains(c)))
+        .find(|m| need.iter().all(|c| m.hand_ids().iter().filter(|h| *h == c).count() >= need.iter().filter(|n| *n == c).count()))
         .expect("a seed deals every card needed");
     m.debug_edit_cards(DebugCardEdit::Supply(50));
     assert_eq!(m.building_band(0), Some(0));
@@ -212,4 +212,31 @@ fn a_held_building_with_only_a_corner_in_reach_heals_an_overrun_one_does_not() {
     assert!((t[tc].hp - (max - 95.0)).abs() < 1e-3, "a corner in reach is enough: {}", t[tc].hp);
     assert_eq!(t[to].hp, 0.0, "overrun buildings stay overrun");
     assert_eq!(t[tf].hp, max - 100.0, "out of reach");
+}
+
+#[test]
+fn two_engineers_on_one_segment_and_one_building_heal_at_one_rate() {
+    // A second engineers' building 12 m east of the first, a garrison both
+    // reach, and a fence both cover.
+    let need = ["engineer_corps", "engineer_corps", "rifles", "light_fence"];
+    let mut m = dealt(&[[16.0, -4.0, 24.0, 4.0], [10.0, 20.0, 22.0, 32.0]], &[("engineer_corps", 10), ("rifles", 5), ("light_fence", 5)], &need);
+    play(&mut m, "engineer_corps", Target::Buildings(vec![0]));
+    play(&mut m, "engineer_corps", Target::Buildings(vec![1]));
+    play(&mut m, "rifles", Target::Buildings(vec![2]));
+    let line = vec![at(&m, 40.0, -20.0), at(&m, 40.0, -40.0)];
+    play(&mut m, "light_fence", Target::Polyline(line));
+    let fence = cells_of(&m, "light_fence");
+    // One engineer corps applies to the garrison: the older on this tie.
+    let older = m.structures()[0].id;
+    let repairs: Vec<_> = m.applied_buffs().into_iter().filter(|a| a.buff == BuffType::Repair).collect();
+    assert_eq!(repairs, [AppliedBuff { building: 2, structure: older, buff: BuffType::Repair, bonus: 5.0 }]);
+    let t = m.sim().towers.iter().position(|t| t.building == 2).unwrap();
+    start(&mut m);
+    set_hp(&mut m, &fence, 100.0);
+    let s = m.debug_sim_mut();
+    let max = s.towers[t].max_hp;
+    s.towers[t].hp = max - 100.0;
+    second(&mut m);
+    assert!(fence.iter().all(|&c| (hp(&m, c) - 105.0).abs() < 1e-3), "5 HP/s, not 10: {:?}", fence.iter().map(|&c| hp(&m, c)).collect::<Vec<_>>());
+    assert!((m.sim().towers[t].hp - (max - 95.0)).abs() < 1e-3, "5 HP/s, not 10: {}", m.sim().towers[t].hp);
 }

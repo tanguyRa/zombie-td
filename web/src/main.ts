@@ -29,6 +29,7 @@ import type { MatchPlace } from "./ui/profilematch";
 import {
   Action,
   ActionError,
+  AppliedBuff,
   CardKind,
   FromWorker,
   FromWorkerTagged,
@@ -166,6 +167,7 @@ let status: MatchStatus | null = null;
 let perf: Perf | null = null;
 let hand: HandCard[] = [];
 let structures: Structure[] = [];
+let buffs: AppliedBuff[] = [];
 let results: WaveResult[] = [];
 let attempts: WaveAttempt[] = [];
 type F32 = Float32Array<ArrayBufferLike>;
@@ -216,6 +218,19 @@ function bandText(b: Bld, card?: string): string {
     : e?.type === "income" ? translate("match.reach.income", { n: Math.floor(e.supply * b.scale) })
     : translate("match.reach.scale", { scale: b.scale });
   return `${translate(`match.building.${b.band}` as Key)} · ${reach}`;
+}
+/** The buffs applying to building `b`, as "Observation post +15% range"
+ *  (DECISIONS.md, "Buffs don't stack"), each after " · ". */
+function buffsText(b: number): string {
+  return buffs
+    .filter((a) => a.building === b)
+    .map((a) => {
+      const card = cardName(structures.find((s) => s.id === a.structure)?.card ?? "");
+      const text = a.type === "repair" ? translate("match.buff.repair", { card, hp: a.bonus })
+        : translate(a.type === "range" ? "match.buff.range" : "match.buff.fireRate", { card, pct: formatPercent(a.bonus * 100) });
+      return ` · ${text}`;
+    })
+    .join("");
 }
 /** A held building's HP as the map shows it. */
 function hpText([hp, max]: [number, number]): string {
@@ -419,7 +434,7 @@ const overlay = new MapboxOverlay({
     const b = object as Bld;
     const { hp, occupancy } = placementData();
     const [h, o] = [hp.get(b.index), occupancy.get(b.index)];
-    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (h ? ` · ${hpText(h)}` : "") + (o ? ` · ${translate("match.inside", { occupancy: occupancyText(o) })}` : "");
+    return bandText(b, sel?.card.target === "buildings" ? sel.card.card : undefined) + (h ? ` · ${hpText(h)}` : "") + (o ? ` · ${translate("match.inside", { occupancy: occupancyText(o) })}` : "") + buffsText(b.index);
   },
 });
 map.addControl(overlay);
@@ -2143,6 +2158,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
     case "state":
       hand = m.hand;
       structures = m.structures;
+      buffs = m.buffs;
       results = m.results;
       attempts = m.attempts;
       if (sel) {

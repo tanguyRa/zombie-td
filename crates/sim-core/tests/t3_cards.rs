@@ -4,7 +4,7 @@ mod common;
 use sim_core::cards::{CardDb, CardKind, DeckError, Effect, Keyword, Rarity, TargetKind, STARTER_DECK};
 use sim_core::grid::{FENCE, GATE, WALK, WALL};
 use sim_core::level::{self, LevelPack};
-use sim_core::match_::{Action, ActionError, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
+use sim_core::match_::{Action, ActionError, AppliedBuff, BuffType, DebugCardEdit, Match, MatchError, MatchSetup, Phase, StructureKind, TakenCell, Target};
 use sim_core::sim::{AreaEffect, FuelDitch, GasTrap, Mine, Sim, SpikeStrip, Tower, ABSENT, HEAVY, INFECTED, RUNNER, SHELTERED, SOLDIER, ZOMBIE};
 use sim_core::Config;
 
@@ -973,23 +973,35 @@ fn garrison_buffs_reach_the_garrisons_within_their_radius_of_its_walls() {
     m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "rifles"), target: Target::Buildings(vec![near, far]) }).unwrap();
     assert!(close(tower(&m, near).range_m, base(near) * 1.15), "{:?}", tower(&m, near));
     assert_eq!(tower(&m, far).range_m, base(far), "out of reach: no buff");
-    // A second buff of the same kind adds up; a fire-rate buff too.
+    // A second buff of the same kind doesn't stack: +15%, not +30%, the
+    // older one applying (a tie); a fire-rate buff combines with it.
     m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "observation_post"), target: Target::Buildings(vec![buffs[1]]) }).unwrap();
-    assert!(close(tower(&m, near).range_m, base(near) * 1.30), "{:?}", tower(&m, near));
+    assert!(close(tower(&m, near).range_m, base(near) * 1.15), "{:?}", tower(&m, near));
     m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "ammo_depot"), target: Target::Buildings(vec![buffs[2]]) }).unwrap();
     assert_eq!(tower(&m, near).period_ticks, cfg.period_ticks(2.0 * 1.25));
     assert_eq!(tower(&m, far).period_ticks, cfg.period_ticks(2.0));
-    assert!(close(tower(&m, near).range_m, base(near) * 1.30));
+    assert!(close(tower(&m, near).range_m, base(near) * 1.15));
     assert_eq!(tower(&m, far).range_m, base(far));
+    let id = |m: &Match, b: u32| m.structure_of_building(b).unwrap().id;
+    let on_near: Vec<AppliedBuff> = m.applied_buffs().into_iter().filter(|a| a.building == near).collect();
+    assert_eq!(
+        on_near,
+        [
+            AppliedBuff { building: near, structure: id(&m, buffs[0]), buff: BuffType::Range, bonus: 0.15 },
+            AppliedBuff { building: near, structure: id(&m, buffs[2]), buff: BuffType::FireRate, bonus: 0.25 },
+        ]
+    );
+    assert!(m.applied_buffs().iter().all(|a| a.building != far));
     assert_eq!(m.structures()[2].kind, StructureKind::Buff { building: buffs[1] });
     // Buffs are building cards: one card per building, one building per buff.
     assert_eq!(m.structure_of_building(buffs[0]).unwrap().card, "observation_post");
     m.debug_edit_cards(DebugCardEdit::Supply(50));
-    // Pulling a buff down takes its bonus away.
-    let id = m.structure_of_building(buffs[0]).unwrap().id;
-    m.apply(Action::PullDown { placement_id: id }).unwrap();
+    // Pulling a buff down takes its bonus away: the other Observation post
+    // applies in its place.
+    m.apply(Action::PullDown { placement_id: id(&m, buffs[0]) }).unwrap();
     assert!(close(tower(&m, near).range_m, base(near) * 1.15), "{:?}", tower(&m, near));
     assert_eq!(tower(&m, near).period_ticks, cfg.period_ticks(2.5));
+    assert_eq!(m.applied_buffs().iter().find(|a| a.building == near && a.buff == BuffType::Range).unwrap().structure, id(&m, buffs[1]));
     let op = hand_index_of(&m, "observation_post");
     assert_eq!(m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![near]) }), Err(ActionError::BuildingHasCard { building: near }));
     assert_eq!(m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![buffs[1]]) }), Err(ActionError::BuildingHasCard { building: buffs[1] }));
@@ -997,6 +1009,43 @@ fn garrison_buffs_reach_the_garrisons_within_their_radius_of_its_walls() {
         m.apply(Action::PlayCard { hand_index: op, target: Target::Buildings(vec![buffs[0], free[0]]) }),
         Err(ActionError::TooManyBuildings { card: "observation_post".into(), max: 1 })
     );
+    m.apply(Action::PullDown { placement_id: id(&m, buffs[1]) }).unwrap();
+    assert_eq!(tower(&m, near).range_m, base(near));
+}
+
+#[test]
+fn of_two_range_buffs_only_the_larger_applies() {
+    // A made-up stronger Observation post (+40% range).
+    let mut db = relaxed();
+    let mut strong = db.get("observation_post").unwrap().clone();
+    strong.id = "strong_post".into();
+    strong.effect = Effect::GarrisonBuff { radius_m: 60.0, range_bonus: 0.4, fire_rate_bonus: 0.0 };
+    db.cards.push(strong);
+    let deck = ids(&[("rifles", 4), ("observation_post", 8), ("strong_post", 8)]);
+    let mut m = (1..500)
+        .map(|seed| Match::new_with_cards(&marais(), common::cfg(), db.clone(), MatchSetup::new(seed, &common::cfg()).with_deck(deck.clone())).unwrap())
+        .find(|m| ["rifles", "observation_post", "strong_post"].iter().all(|c| m.hand_ids().contains(c)))
+        .expect("a seed deals all three");
+    m.debug_edit_cards(DebugCardEdit::Supply(50));
+    let free = free_buildings(&m, 10_000);
+    let grid = &m.sim().grid;
+    let reaches = |buff: u32, g: u32| level::dist2_between_polygons(&grid.buildings[buff as usize].polygon, &grid.buildings[g as usize].polygon).sqrt() <= 60.0 * band_scale(&m, buff);
+    let (g, a, b) = free
+        .iter()
+        .find_map(|&g| {
+            let mut bs = free.iter().copied().filter(|&b| b != g && reaches(b, g));
+            Some((g, bs.next()?, bs.next()?))
+        })
+        .expect("a garrison two buff buildings reach");
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "rifles"), target: Target::Buildings(vec![g]) }).unwrap();
+    let range = |m: &Match| m.sim().towers.iter().find(|t| t.building == g).unwrap().weapon.range_m;
+    let base = range(&m);
+    // The stronger one, placed second, outranks the older.
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "observation_post"), target: Target::Buildings(vec![a]) }).unwrap();
+    m.apply(Action::PlayCard { hand_index: hand_index_of(&m, "strong_post"), target: Target::Buildings(vec![b]) }).unwrap();
+    assert!((range(&m) - base * 1.4).abs() < 1e-3, "{} vs {base}", range(&m));
+    let strong_id = m.structure_of_building(b).unwrap().id;
+    assert_eq!(m.applied_buffs(), [AppliedBuff { building: g, structure: strong_id, buff: BuffType::Range, bonus: 0.4 }]);
 }
 
 #[test]

@@ -513,6 +513,27 @@ impl StructureKind {
     }
 }
 
+/// A buff applying to a building: of each type in reach, only the strongest
+/// (the older on a tie) applies (DECISIONS.md, "Buffs don't stack").
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct AppliedBuff {
+    pub building: u32,
+    /// The buff structure's id.
+    pub structure: u32,
+    #[serde(rename = "type")]
+    pub buff: BuffType,
+    /// A fraction for range and fire rate (0.15 = +15%), HP a second for repair.
+    pub bonus: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuffType {
+    Range,
+    FireRate,
+    Repair,
+}
+
 /// Take `cells` away from the fence structures that hold them, remembering
 /// where each came from (`TakenCell`) for a pull-down.
 fn take_over(structures: &mut [Structure], cells: &[u32]) -> Vec<TakenCell> {
@@ -685,9 +706,9 @@ struct CardState {
 
 /// The engineer corps' reach, cached: rebuilt when a structure comes or goes
 /// or the grid changes (a fence cell breaking during a wave), not every
-/// tick. Per engineer, in structure order: the cells of the fence segments
-/// it covers with their cell HP, and the held buildings it reaches, each
-/// with its HP a tick.
+/// tick. The cells of the fence segments they cover, sorted, with their
+/// cell HP, and the held buildings they reach, each with the strongest
+/// engineers' HP a tick.
 #[derive(Clone)]
 struct RepairReach {
     grid_version: u32,
@@ -1705,11 +1726,12 @@ impl Match {
         Ok(t)
     }
 
-    /// Engineer corps at work, once per running tick: each gives `hp_per_s`
-    /// back (up to full HP) to every standing cell of the fence segments it
-    /// covers and to every held building (garrison, safe zone, broadcast
-    /// station) not overrun it reaches (`repair_reach`). Several engineers
-    /// add up. Broken cells and overrun buildings stay as they are.
+    /// Engineer corps at work, once per running tick: every standing cell of
+    /// the fence segments they cover and every held building (garrison, safe
+    /// zone, broadcast station) not overrun they reach gets the strongest
+    /// covering engineers' `hp_per_s` back, up to full HP (`repair_reach`):
+    /// several engineers don't add up. Broken cells and overrun buildings
+    /// stay as they are.
     fn repair_structures(&mut self) {
         if self.state.cards.repair_reach.as_ref().is_none_or(|r| r.grid_version != self.state.sim.grid.version) {
             self.state.cards.repair_reach = Some(self.repair_reach());
@@ -1731,23 +1753,63 @@ impl Match {
     /// segment"), measured from their building's walls, the radius scaled by
     /// its band: the fence segments with a cell centre within it, and the
     /// held buildings with any part within it.
+    /// A cell covered by several engineers gets the strongest one's gain.
     fn repair_reach(&self) -> RepairReach {
-        let (mc, sim) = (&self.cfg.match_, &self.state.sim);
+        let dt = self.cfg.dt();
         let segments = self.fence_segments();
-        let mut reach = RepairReach { grid_version: sim.grid.version, cells: Vec::new(), buildings: Vec::new() };
+        let mut cells: BTreeMap<u32, (f32, f32)> = BTreeMap::new();
         for st in &self.state.cards.structures {
             let (StructureKind::Buff { building }, Effect::Repair { radius_m, hp_per_s }) = (&st.kind, &self.cards.get(&st.card).expect("known card").effect) else { continue };
-            let gain = hp_per_s * self.cfg.dt();
-            reach.cells.extend(self.covered_cells(&segments, *building, *radius_m).map(|(c, cell_hp)| (c, cell_hp, gain)));
-            let info = &sim.grid.buildings[*building as usize];
+            let gain = hp_per_s * dt;
+            for (c, cell_hp) in self.covered_cells(&segments, *building, *radius_m) {
+                let e = cells.entry(c).or_insert((cell_hp, gain));
+                e.1 = e.1.max(gain);
+            }
+        }
+        RepairReach {
+            grid_version: self.state.sim.grid.version,
+            cells: cells.into_iter().map(|(c, (cell_hp, gain))| (c, cell_hp, gain)).collect(),
+            buildings: self.applied_buffs().iter().filter(|a| a.buff == BuffType::Repair).map(|a| (a.building, a.bonus * dt)).collect(),
+        }
+    }
+
+    /// The buffs applying to each building (DECISIONS.md, "Buffs don't
+    /// stack"): a garrison buff's range and fire-rate bonuses to the
+    /// garrisons with any part within its radius (scaled by its building's
+    /// band) of its building's walls, an engineer corps' repair to the held
+    /// buildings within its radius the same way. Of each type, only the
+    /// largest bonus applies to a building, the older structure's on a tie;
+    /// types combine. In structure order of the first buff of each type.
+    pub fn applied_buffs(&self) -> Vec<AppliedBuff> {
+        let (mc, sim) = (&self.cfg.match_, &self.state.sim);
+        let structures = &self.state.cards.structures;
+        let garrisons: Vec<u32> = structures.iter().flat_map(|st| if let StructureKind::Garrison { buildings } = &st.kind { buildings.as_slice() } else { &[] }).copied().collect();
+        let held: Vec<u32> = sim.towers.iter().filter(|t| !t.is_unit()).map(|t| t.building).collect();
+        let mut applied: Vec<AppliedBuff> = Vec::new();
+        for st in structures {
+            let StructureKind::Buff { building } = st.kind else { continue };
+            let (radius_m, offers, targets) = match self.cards.get(&st.card).expect("known card").effect {
+                Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus } => (radius_m, vec![(BuffType::Range, range_bonus), (BuffType::FireRate, fire_rate_bonus)], &garrisons),
+                Effect::Repair { radius_m, hp_per_s } => (radius_m, vec![(BuffType::Repair, hp_per_s)], &held),
+                _ => continue,
+            };
+            let info = &sim.grid.buildings[building as usize];
             let r = radius_m * mc.building_band_scale[mc.building_band(info.area_m2)];
-            for t in sim.towers.iter().filter(|t| !t.is_unit()) {
-                if level::dist2_between_polygons(&sim.grid.buildings[t.building as usize].polygon, &info.polygon) <= r * r {
-                    reach.buildings.push((t.building, gain));
+            for &b in targets {
+                if level::dist2_between_polygons(&sim.grid.buildings[b as usize].polygon, &info.polygon) > r * r {
+                    continue;
+                }
+                for &(buff, bonus) in offers.iter().filter(|o| o.1 > 0.0) {
+                    let new = AppliedBuff { building: b, structure: st.id, buff, bonus };
+                    match applied.iter_mut().find(|a| a.building == b && a.buff == buff) {
+                        Some(a) if bonus > a.bonus => *a = new,
+                        Some(_) => {}
+                        None => applied.push(new),
+                    }
                 }
             }
         }
-        reach
+        applied
     }
 
     /// The fence segments: maximal 8-connected runs of standing fence and
@@ -1812,10 +1874,7 @@ impl Match {
     /// The fence cells the placed engineer corps repair, sorted (the
     /// browser highlights them).
     pub fn repaired_cells(&self) -> Vec<u32> {
-        let mut cells: Vec<u32> = self.repair_reach().cells.iter().map(|&(c, ..)| c).collect();
-        cells.sort_unstable();
-        cells.dedup();
-        cells
+        self.repair_reach().cells.iter().map(|&(c, ..)| c).collect()
     }
 
     /// The open cells, sorted, under a trap's line (spike strip, fuel ditch):
@@ -1887,36 +1946,26 @@ impl Match {
     }
 
     /// Every garrison's weapon from its card: the range scaled by its
-    /// building's band, then range and fire rate raised by the buffs whose
-    /// radius (scaled by their own building's band) reaches its building's
-    /// walls from theirs, bonuses adding up; its reach mask is rebuilt when its range changed.
-    /// Run whenever a garrison or a buff comes or goes.
+    /// building's band, then range and fire rate raised by the buffs that
+    /// apply to it (`applied_buffs`: the strongest of each type); its reach
+    /// mask is rebuilt when its range changed. Run whenever a garrison or a
+    /// buff comes or goes.
     fn update_garrison_weapons(&mut self) {
+        let applied = self.applied_buffs();
+        let bonus = |b: u32, buff: BuffType| applied.iter().find(|a| a.building == b && a.buff == buff).map_or(0.0, |a| a.bonus);
         let mc = &self.cfg.match_;
         let sim = &mut self.state.sim;
         let grid = &sim.grid;
         let scale = |b: u32| mc.building_band_scale[mc.building_band(grid.buildings[b as usize].area_m2)];
-        let mut buffs = Vec::new();
         let mut garrisons = Vec::new();
         for st in &self.state.cards.structures {
-            match (&st.kind, &self.cards.get(&st.card).expect("known card").effect) {
-                (StructureKind::Buff { building }, Effect::GarrisonBuff { radius_m, range_bonus, fire_rate_bonus }) => {
-                    buffs.push((&grid.buildings[*building as usize].polygon, radius_m * scale(*building), *range_bonus, *fire_rate_bonus));
-                }
-                (StructureKind::Garrison { buildings }, Effect::Garrison { weapon, .. }) => garrisons.extend(buildings.iter().map(|&b| (b, *weapon))),
-                _ => {}
+            if let (StructureKind::Garrison { buildings }, Effect::Garrison { weapon, .. }) = (&st.kind, &self.cards.get(&st.card).expect("known card").effect) {
+                garrisons.extend(buildings.iter().map(|&b| (b, *weapon)));
             }
         }
         for t in sim.towers.iter_mut() {
             let Some(&(b, def)) = garrisons.iter().find(|g| g.0 == t.building) else { continue };
-            let polygon = &grid.buildings[b as usize].polygon;
-            let (mut range_bonus, mut rate_bonus) = (0.0f32, 0.0f32);
-            for &(buff, r, rb, fb) in &buffs {
-                if level::dist2_between_polygons(polygon, buff) <= r * r {
-                    range_bonus += rb;
-                    rate_bonus += fb;
-                }
-            }
+            let (range_bonus, rate_bonus) = (bonus(b, BuffType::Range), bonus(b, BuffType::FireRate));
             let w = WeaponDef { fire_rate: def.fire_rate * (1.0 + rate_bonus), ..def }.weapon(&self.cfg);
             let range_m = w.range_m * scale(b) * (1.0 + range_bonus);
             if t.reach.dist.is_empty() || range_m != t.weapon.range_m {

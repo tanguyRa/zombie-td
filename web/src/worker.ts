@@ -186,6 +186,7 @@ function sendState() {
     type: "state",
     hand: JSON.parse(m.hand_json()),
     structures,
+    buffs: JSON.parse(m.applied_buffs_json()),
     results: JSON.parse(m.results_json()),
     attempts: JSON.parse(m.attempts_json()),
   });

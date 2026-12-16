@@ -1,9 +1,9 @@
 {
   "format": 1,
   "sim": {
-    "rules": 31,
+    "rules": 32,
     "crate_version": "0.1.0",
-    "git": "b03f6b8daaf2"
+    "git": "ddffa73876d3"
   },
   "config_hash": "e4a860ff7588a0b2",
   "cards_hash": "7db4b51c45c8d60e",

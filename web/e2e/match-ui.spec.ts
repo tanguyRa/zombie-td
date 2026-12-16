@@ -585,7 +585,7 @@ test("targeting ring: the selected card's reach follows the pointer, gone on can
   await expect.poll(reach).toEqual({ on: false, reach: null });
 });
 
-test("garrison buffs: placing one shows its radius around the building scaled by its band, a placed one marks its building and its reach; a Looting depot is drawn too, with no reach", async ({ page }) => {
+test("garrison buffs: placing one shows its radius around the building scaled by its band, a placed one marks its building and its reach; a Looting depot is drawn too, with no reach; a garrison next to the buff names it in its tooltip", async ({ page }) => {
   test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
   await page.goto("/?test=1");
   await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
@@ -613,11 +613,12 @@ test("garrison buffs: placing one shows its radius around the building scaled by
   const hand = () => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.map((c) => c.card) : []));
   await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
   expect(await hook(page, (h) => h.profile.match!.deckId)).toBe("deck-buffs");
-  // The first seed whose opening hand holds an Observation post and a
-  // Looting depot.
-  const both = (h: string[]) => h.includes("observation_post") && h.includes("looting_depot");
+  // The first seed whose opening hand holds an Observation post, a
+  // Looting depot and a garrison.
+  const GARRISONS = ["rifles", "hunting_rifles", "machine_gun_nest", "mortar"];
+  const both = (h: string[]) => h.includes("observation_post") && h.includes("looting_depot") && h.some((c) => GARRISONS.includes(c));
   for (let seed = 2; !both(await hand()); seed++) {
-    expect(seed, "no Observation post and Looting depot in 30 opening hands").toBeLessThan(30);
+    expect(seed, "no Observation post, Looting depot and garrison in 30 opening hands").toBeLessThan(30);
     await openMenu(page);
     await page.locator("#seed").fill(String(seed));
     await page.locator("#seed").press("Enter");
@@ -661,6 +662,24 @@ test("garrison buffs: placing one shows its radius around the building scaled by
   expect(await hookWith(page, (h, a) => h.playCard(a.loot, { buildings: [a.b2] }), { loot, b2 })).toBeNull();
   await expect.poll(() => hook(page, (h) => h.drawn.buffs)).toEqual([b, b2]);
   expect((await hook(page, (h) => h.drawn.buffRanges)).map((r) => r.building)).toEqual([b]);
+  // A garrison on the building nearest the Observation post: hovering it
+  // names the buff that applies (DECISIONS.md, "Buffs don't stack").
+  const g = (await hookWith(
+    page,
+    (h, a) => {
+      const o = h.buildings[a.b];
+      const free = h.buildings.filter((x) => x.cells > 0 && x.wave === 1 && x.index !== a.b && x.index !== a.b2);
+      return free.sort((p, q) => (p.x - o.x) ** 2 + (p.y - o.y) ** 2 - (q.x - o.x) ** 2 - (q.y - o.y) ** 2)[0].index;
+    },
+    { b, b2 },
+  ))!;
+  const gi = (await hand()).findIndex((c) => GARRISONS.includes(c));
+  expect(await hookWith(page, (h, a) => h.playCard(a.gi, { buildings: [a.g] }), { gi, g })).toBeNull();
+  const gp = (await hookWith(page, (h, i) => h.buildingPoint(i), g))!;
+  const gs = await centreOn(page, gp[0], gp[1]);
+  await page.mouse.move(gs.x + 1, gs.y);
+  await page.mouse.move(gs.x, gs.y);
+  await expect(page.locator(".deck-tooltip")).toContainText(" · Observation post +15% range");
 });
 
 test("engineer corps: targeting shows its reach around the building and the fence segments it would repair, both still drawn once placed", async ({ page }) => {

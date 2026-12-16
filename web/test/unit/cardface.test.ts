@@ -85,7 +85,9 @@ const LINES: Record<string, string> = {
   evacuation_corridor: "Civilians on it run to its safe zone, x1.5, untired.",
   broadcast_station: "Sends civilians around it to a safe zone.",
   megaphone: "Sends civilians nearby to a safe zone now.",
-  engineer_corps: "Repairs fences and buildings nearby during the wave.",
+  engineer_corps: "Repairs fences and buildings nearby during the wave. Doesn't stack: only the strongest applies.",
+  observation_post: "Doesn't stack: only the strongest applies.",
+  ammo_depot: "Doesn't stack: only the strongest applies.",
   looting_depot: "+2 supply every later wave (scales).",
   training_center: "Shelters 10; one leaves as militia every 10 s.",
   evac_bus: "Picks civilians up and drives them to a safe zone.",
@@ -482,8 +484,8 @@ describe("in French", () => {
     expect(cardFace(card("mortar"), "fr").stats).toEqual([["buildings", "×2"], ["range", "90 m"], ["damage", "60"], ["fire_rate", "0,5/s"], ["dead_zone", "20 m"], ["splash", "8 m"]]);
     expect(cardFace(card("heavy_stockade"), "fr").stats).toEqual([["length", "100 m"], ["toughness", "2400"]]);
     expect(cardFace(card("observation_post"), "fr").stats[1][1]).toMatch(/^\+15\s%$/);
-    expect(cardFace(card("napalm"), "fr").line).toBe("Ne se cumule pas : seule la plus forte s'applique.");
-    expect(cardFace(card("gas_trap"), "fr").line).toBe("Blesse tous ceux qui s'y trouvent, humains compris. Ne se cumule pas : seule la plus forte s'applique.");
+    expect(cardFace(card("napalm"), "fr").line).toBe("Ne se cumule pas : seul l'effet le plus fort s'applique.");
+    expect(cardFace(card("gas_trap"), "fr").line).toBe("Blesse tous ceux qui s'y trouvent, humains compris. Ne se cumule pas : seul l'effet le plus fort s'applique.");
     expect(cardFace(card("airstrike"), "fr").keywords).toEqual(["Consommable"]);
     expect(cardFace(card("barbed_wire"), "fr").keywords).toEqual(["Surplus"]);
     expect(unplayableBadge("wave", "prep", "fr")).toBe("Vague seulement");
