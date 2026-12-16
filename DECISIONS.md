@@ -2642,9 +2642,8 @@ T7b, "Profile UI (T7b)" below).
   (`validateDeck: (cardIds) => DeckError[]`, sim-core's `validate_deck`
   through WASM in T5); the default is `mirrorValidateDeck`, a TS mirror of
   `CardDb::validate_deck` with the same error shape
-  (`{ error: "wrong_size", ... }`, sim-core's serde tag), the same order and
-  the same messages (`deckErrorMessage`). `profile_deck.test.ts` replays the
-  cases of `t3_cards.rs`.
+  (`{ error: "wrong_size", ... }`, sim-core's serde tag) and the same
+  order. `profile_deck.test.ts` replays the cases of `t3_cards.rs`.
 - **Payout** (`computePayout`, numbers in `rewards.json` → `payout`):
   `furthest_wave_tickets[furthestWave − 1]` + `cleared_tickets` if wave 8 was
   won + `min(max_civilian_tickets, floor(max(savedPerWave) /
@@ -4771,7 +4770,9 @@ never see a language.
   `locale`), the match setup block, and the replay viewer (picker, panel,
   check rows and verdicts). Place names from OpenStreetMap and Nominatim
   stay as they come; a built-in level's place name too, its "(suburb)"
-  aside translated.
+  aside translated. Then the other profile screens: collection (stamps),
+  deck builder, crates, match history and the payout panel, through
+  `ui/profiletext.ts` (the words, unit-tested outside a browser).
 - **The page's static texts** (`index.html`) name their keys: `data-t`
   for an element's text, `data-t-tip`, `data-t-title`, `data-t-label` and
   `data-t-placeholder` for its tooltip, title, aria-label and
@@ -4795,6 +4796,20 @@ never see a language.
 - **Match numbers** go through `formatNumber` and `formatPercent` (a
   percentage out of 100, French `21,7 %`); lengths, HP and radii stay
   ungrouped integers like the card face's stat values.
+- **Crate lore** is stored in English (the crate record, in the profile
+  and on the server). It is shown in the page's language by reading the
+  line back as its `rewards.json` template (`readLore`, the parser
+  `rebuildLore` already used) and filling the language's template of the
+  same source and index (a catalogue's `lore` section, beside its card
+  words) with the place as read, the wave's ordinal word and the tier's
+  name. A line no template reads, or a language without that template,
+  shows as stored. Storing a template id instead would change the crate
+  record and every stored profile, for a display concern.
+- **Card order** in the deck builder is rarity, then the card's name in
+  the page's language with `localeCompare(…, language)` (French puts
+  "Équipe" with the E's).
+- **A refused run** says so in the language ("Run not verified"), with
+  the server's reason through `errorText` like any other error.
 - **Card words** stay English in `cards.json`, which a translation never
   edits: its names and texts are in the cards hash, so a change would bump
   `SIM_RULES_VERSION` and orphan every stored run record. A catalogue file
@@ -4831,9 +4846,10 @@ never see a language.
   unit tests run outside a browser. `e2e/i18n.spec.ts` overrides the locale
   for the French cases and checks the Progress screen, a French match
   (prep, targeting, the menu, a wave's result), the map screen (with a
-  place search) and the replay viewer (a whole replay to its verdict)
-  hold none of the English catalogue's texts that French does
-  not share.
+  place search), the replay viewer (a whole replay to its verdict), and
+  after a fast-forwarded clear the payout panel, collection, deck builder,
+  crates and history hold none of the English catalogue's texts that
+  French does not share.
 
 ## Garrison reach
 

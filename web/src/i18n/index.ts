@@ -21,10 +21,12 @@ export type Template = string | { one: string; other: string; zero?: string; two
 export type Key = keyof typeof en;
 export type Catalogue = Partial<Record<Key, Template>>;
 /** A language's card words, by card id (and starter deck names, by deck
- *  id): cards.json holds the English, which a missing entry shows. */
+ *  id): cards.json holds the English, which a missing entry shows. Crate
+ *  lore templates too, by crate source in rewards.json's order. */
 export interface CardCatalogue {
   cards: Record<string, { name?: string; text?: string; line?: string }>;
   starterDecks: Record<string, string>;
+  lore?: Record<string, string[]>;
 }
 
 export const LANGUAGES = {

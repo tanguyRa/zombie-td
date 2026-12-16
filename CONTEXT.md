@@ -37,6 +37,17 @@ translation uses these exact words, so a term reads the same on every screen.
 | Stats: Cost, Length, Toughness, Gates, Buildings, Units, Range, Damage, Fire rate, Dead zone, Splash, Delay, Area, Burn, Scatter, Route, Pull, Duration, Draw, Shelter, Repair, Income, Training, Seats | Coût, Longueur, Résistance, Portes, Bâtiments, Unités, Portée, Dégâts, Cadence, Angle mort, Explosion, Délai, Zone, Brûlure, Dispersion, Parcours, Attraction, Durée, Pioche, Abri, Réparation, Revenu, Formation, Places |
 | Difficulty tiers: Recruit, Veteran, Elite, Nightmare | Niveaux de difficulté : Recrue, Vétéran, Élite, Cauchemar |
 | Crate | Caisse |
+| Hometown crate | Caisse de la ville natale |
+| Resupply ticket | Bon de ravitaillement |
+| Starter deck | Deck de départ |
+| Stamp (a card's provenance) | Tampon |
+| Account-bound | Liée au compte |
+| Foil | Brillante |
+| Retry | Nouvel essai |
+| Cleared (a match) / Abandoned | Réussie / Abandonnée |
+| Run record | Enregistrement de la partie |
+| Achievement | Succès |
+| MVP card | Meilleure carte |
 | Recovery code | Code de récupération |
 | Seed (match seed) | Graine |
 | Retry the wave / Restart the match | Rejouer la vague / Recommencer la partie |

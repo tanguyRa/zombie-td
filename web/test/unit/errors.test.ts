@@ -151,6 +151,7 @@ describe("deckProblemText", () => {
       [{ error: "wrong_size", size: 19, expected: 20 }, "a deck has exactly 20 cards, this one has 19", "un deck a exactement 20 cartes, celui-ci en a 19"],
       [{ error: "unknown_card", card: "mystery" }, 'unknown card "mystery"', "carte inconnue « mystery »"],
       [{ error: "too_many_copies", card: "armored_patrol", rarity: "legendary", copies: 2, max: 1 }, '2 copies of "Armored patrol": at most 1 of a legendary card', "2 exemplaires de « Patrouille blindée » : 1 au plus pour une carte légendaire"],
+      [{ error: "too_many_copies", card: "mortar", rarity: "uncommon", copies: 3, max: 2 }, '3 copies of "Mortar": at most 2 of a uncommon card', "3 exemplaires de « Mortier » : 2 au plus pour une carte peu commune"],
       [{ error: "too_many_legendaries", count: 3, max: 2 }, "3 legendary cards: at most 2 per deck", "3 cartes légendaires : 2 au plus par deck"],
       [{ error: "not_owned", instanceId: "c9" }, "a card that is not in your collection (c9)", "une carte qui n'est pas dans votre collection (c9)"],
       [{ error: "duplicate_instance", instanceId: "c1" }, "the same card twice (Rifles)", "la même carte deux fois (Rifles)"],

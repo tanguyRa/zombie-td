@@ -2,16 +2,17 @@
 // visit, the switcher on the map screen (saved in the profile and in this
 // browser, then a reload), the profile's choice over this browser's,
 // <html lang>, the Progress screen, the match screen, the map screen with
-// its place search and match setup, and the replay viewer with no English
-// left in French, and a simulation refusal in French. Every other spec runs
-// in English (playwright.config.ts pins the locale).
+// its place search and match setup, the replay viewer and the other profile
+// screens (collection, deck builder, crates, history, the payout panel) with
+// no English left in French, and a simulation refusal in French. Every other
+// spec runs in English (playwright.config.ts pins the locale).
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { en } from "../src/i18n/en";
 import { fr } from "../src/i18n/fr";
 import { REPO } from "../test/unit/fixtures";
 import { expect, hook, test } from "./offline";
-import { LOAD_WAIT_MS, clickCard, clickSim, openLevel, openMenu, uiAction, waitMapIdle } from "./ui";
+import { LOAD_WAIT_MS, OPEN_LEVEL_MS, clickCard, clickSim, openLevel, openMenu, uiAction, waitMapIdle } from "./ui";
 
 async function openApp(page: Page) {
   await page.goto("/?test=1");
@@ -37,6 +38,8 @@ const englishOnly = (keys: RegExp) =>
 const ENGLISH_ONLY = englishOnly(/^(screen|progress|tier)\./);
 /** The match screen's. */
 const MATCH_ENGLISH_ONLY = englishOnly(/^match\./);
+/** The other profile screens' and the payout panel's. */
+const PROFILE_ENGLISH = englishOnly(/^(screen|tier|wave|stamp|card|deck|collection|crates|history|payout)\./);
 
 test.describe("a French browser", () => {
   test.use({ locale: "fr-FR" });
@@ -162,6 +165,48 @@ test.describe("a French browser", () => {
     await expect(page.locator("#rv-title")).toContainText("carte : niveau intégré");
     const panel = await page.locator("#replay-panel").innerText();
     expect(english.filter((s) => panel.includes(s))).toEqual([]);
+  });
+
+  test("the profile screens and the payout panel hold no English", async ({ page }) => {
+    test.setTimeout(OPEN_LEVEL_MS + 60_000);
+    expect(PROFILE_ENGLISH.length).toBeGreaterThan(50);
+    const english = (text: string) => PROFILE_ENGLISH.filter((s) => text.includes(s));
+    await openApp(page);
+    await page.locator("#p-home").check();
+    await page.getByRole("button", { name: "Paris — Le Marais" }).click();
+    await expect.poll(() => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.length : 0)), { timeout: OPEN_LEVEL_MS }).toBe(5);
+    expect(await hook(page, (h) => h.startWave())).toBeNull();
+    expect(await hook(page, (h) => h.profile.fastForwardClear())).toMatchObject({ paid: true });
+    await expect(page.locator("#payout h3")).toHaveText("Partie réussie : ravitaillement");
+    await expect(page.locator("#payout .po-total")).toHaveText(/^\+\d+ bons de ravitaillement$/);
+    await expect(page.locator("#payout .po-unlock")).toHaveText("Débloqué : Vétéran");
+    await page.locator("#hometown-open").click();
+    await expect(page.locator("#payout .crate-open .lore")).toContainText("secteur Le Marais, Paris");
+    expect(english(await page.locator("#payout").innerText())).toEqual([]);
+    await page.locator("#payout-close").click();
+    await openMenu(page);
+    await page.locator("#back").click();
+
+    await page.locator("#p-open-collection").click();
+    await expect(page.locator("#collection .coll-card .bound").first()).toHaveText("liée au compte");
+    expect(english(await page.locator("#profile-screen").innerText())).toEqual([]);
+
+    await page.locator('#profile-screen [data-screen="deck"]').click();
+    await expect(page.locator("#db-errors")).toHaveText("Deck valide.");
+    await page.locator("#db-new").click();
+    await page.locator("#deck-builder .db-entry .db-remove").first().click();
+    await expect(page.locator("#db-count")).toHaveText("19 / 20 cartes");
+    await expect(page.locator("#db-errors")).toHaveText("un deck a exactement 20 cartes, celui-ci en a 19");
+    expect(english(await page.locator("#profile-screen").innerText())).toEqual([]);
+
+    await page.locator('#profile-screen [data-screen="crates"]').click();
+    await expect(page.locator("#cr-tickets")).toContainText("bons de ravitaillement");
+    await expect(page.locator("#crates .crate-item .lore")).toContainText("secteur Le Marais, Paris");
+    expect(english(await page.locator("#profile-screen").innerText())).toEqual([]);
+
+    await page.locator('#profile-screen [data-screen="history"]').click();
+    await expect(page.locator("#history .hist-outcome")).toHaveText("Réussie");
+    expect(english(await page.locator("#profile-screen").innerText())).toEqual([]);
   });
 
   test("the switcher saves English over the browser's French", async ({ page }) => {

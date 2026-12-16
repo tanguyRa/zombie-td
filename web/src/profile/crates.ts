@@ -57,6 +57,13 @@ export function tierName(t: Tier): string {
   return TIER_NAMES[t];
 }
 
+/// A lore template with its placeholders filled. Function replacements: a
+/// replacement string would expand `$&`, `` $` ``, `$'` and `$$` in the
+/// place label (T7a review).
+function fillLore(t: string, place: string, waveWord: string, tierWord: string): string {
+  return t.replace(/\{place\}/g, () => place).replace(/\{wave\}/g, () => waveWord).replace(/\{tier\}/g, () => tierWord);
+}
+
 /// "Where and how it was recovered", from a lore template of the crate's
 /// source. `{place}` is the sanitised "District, City"; `{wave}` is a word
 /// ("eighth"), so a lore line has no digit; `{tier}` the tier name.
@@ -65,14 +72,31 @@ export function crateLore(rng: Rng, rewards: RewardsTable, source: CrateSource, 
   const templates = Object.hasOwn(rewards.crates.lore, source) ? rewards.crates.lore[source] : undefined;
   if (!Array.isArray(templates) || templates.length === 0) throw new ProfileError("bad_ticket", `no lore for crate source ${String(source)}`);
   const t = templates[rng.below(templates.length)];
-  const w = WAVE_WORDS[Math.min(8, Math.max(1, wave)) - 1];
-  // Function replacements: a replacement string would expand `$&`, `` $` ``,
-  // `$'` and `$$` in the place label (T7a review).
-  const place = placeLabel(district, city);
-  return t.replace(/\{place\}/g, () => place).replace(/\{wave\}/g, () => w).replace(/\{tier\}/g, () => TIER_NAMES[tier]);
+  return fillLore(t, placeLabel(district, city), WAVE_WORDS[Math.min(8, Math.max(1, wave)) - 1], TIER_NAMES[tier]);
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/// A stored lore line read back: the index of the source's template it
+/// reads as, with its place, wave (1..8; 1 when the template has none) and
+/// tier. null when no template matches (unknown source, or a line from
+/// other tables). The UI shows a line in the page's language from it.
+export function readLore(rewards: RewardsTable, source: string, lore: string): { template: number; place: string; wave: number; tier: Tier } | null {
+  const templates = Object.hasOwn(rewards.crates.lore, source) ? rewards.crates.lore[source as CrateSource] : undefined;
+  if (!Array.isArray(templates) || typeof lore !== "string") return null;
+  const word = (ws: string[]) => `(${ws.map(escapeRe).join("|")})`;
+  for (const [i, t] of templates.entries()) {
+    const parts = t.split(/(\{place\}|\{wave\}|\{tier\})/);
+    const pattern = parts.map((p) => (p === "{place}" ? "([\\s\\S]*?)" : p === "{wave}" ? word(WAVE_WORDS) : p === "{tier}" ? word(Object.values(TIER_NAMES)) : escapeRe(p)));
+    const m = new RegExp(`^${pattern.join("")}$`).exec(lore);
+    if (!m) continue;
+    const got: Record<string, string> = {};
+    parts.filter((p) => p === "{place}" || p === "{wave}" || p === "{tier}").forEach((p, g) => (got[p] = m[g + 1]));
+    const tier = (Object.keys(TIER_NAMES) as Tier[]).find((k) => TIER_NAMES[k] === got["{tier}"]) ?? "recruit";
+    return { template: i, place: got["{place}"] ?? "", wave: WAVE_WORDS.indexOf(got["{wave}"]) + 1 || 1, tier };
+  }
+  return null;
+}
 
 /// Rebuild a stored lore line (import): when `lore` reads as one of the
 /// source's templates, the same line with `{place}` made again from the
@@ -80,23 +104,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /// kept: they can only be one of the fixed words. null when no template
 /// matches (unknown source, or a line from other tables): the caller decides.
 export function rebuildLore(rewards: RewardsTable, source: string, lore: string, district: string, city: string): string | null {
-  const templates = Object.hasOwn(rewards.crates.lore, source) ? rewards.crates.lore[source as CrateSource] : undefined;
-  if (!Array.isArray(templates) || typeof lore !== "string") return null;
-  const word = (ws: string[]) => `(${ws.map(escapeRe).join("|")})`;
-  for (const t of templates) {
-    const parts = t.split(/(\{place\}|\{wave\}|\{tier\})/);
-    const pattern = parts.map((p) => (p === "{place}" ? "([\\s\\S]*?)" : p === "{wave}" ? word(WAVE_WORDS) : p === "{tier}" ? word(Object.values(TIER_NAMES)) : escapeRe(p)));
-    const m = new RegExp(`^${pattern.join("")}$`).exec(lore);
-    if (!m) continue;
-    const place = placeLabel(district, city);
-    let g = 0;
-    return parts
-      .map((p) => {
-        if (p !== "{place}" && p !== "{wave}" && p !== "{tier}") return p;
-        g += 1;
-        return p === "{place}" ? place : m[g];
-      })
-      .join("");
-  }
-  return null;
+  const r = readLore(rewards, source, lore);
+  if (!r) return null;
+  return fillLore(rewards.crates.lore[source as CrateSource][r.template], placeLabel(district, city), WAVE_WORDS[r.wave - 1], TIER_NAMES[r.tier]);
 }

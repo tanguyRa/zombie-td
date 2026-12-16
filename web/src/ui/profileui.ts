@@ -9,18 +9,15 @@
 // comes from the profile (`ProfileService`) or the core (the deck
 // validator is sim-core's `validate_deck` through WASM).
 import type { Map as MlMap, GeoJSONSource } from "maplibre-gl";
-import cardsText from "../../../cards.json";
 import config from "../../../config.default.json";
 import {
   DEFAULT_TABLES,
   LocalProfileService,
   ProfileError,
-  STARTER_DECK_ID,
   TIERS,
   memoryProfile,
   placeLabel,
   populationMultiplier,
-  tierName,
   type CardInstance,
   type CrateOpening,
   type Deck,
@@ -34,41 +31,22 @@ import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
 import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, takeGoogleResult, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
-import { cardText, starterDeckName } from "./cardface";
 import { deckProblemText, errorText } from "./errors";
+import { CARD, STARTER_DECK, cardName, compareCards, crateLoreText, deckName, lowerWord, stampText, tierLabel } from "./profiletext";
 import { followLanguage, formatNumber, language, setLanguage, translate, type Key, type Language } from "../i18n";
 import { MatchTracker, type ClaimNotice, type ClaimReason, type MatchContext, type MatchPlace, type MatchSnapshot, type TrackerDeps } from "./profilematch";
 import "./profile.css";
 
 const DECK_KEY = "ztd.activeDeck";
 const TIER_KEY = "ztd.tier";
-export const STARTER_DECK = `deck-${STARTER_DECK_ID}`;
 
 /** `match.population_multiplier` of the config: the tier's factor applies on top. */
 const BASE_MULTIPLIER = (config as unknown as { match: { population_multiplier: number } }).match.population_multiplier;
 /** The verifier's accepted range (sim-core `population_multiplier_range`): [0.25, 4] × the base. */
 const MULTIPLIER_RANGE: [number, number] = [0.25 * BASE_MULTIPLIER, 4 * BASE_MULTIPLIER];
 
-interface CardText {
-  id: string;
-  name: string;
-  rarity: string;
-  kind: string;
-  cost: number;
-  text: string;
-}
-const CARD = new Map<string, CardText>((cardsText as unknown as { cards: CardText[] }).cards.map((c) => [c.id, c]));
-const cardName = (id: string | null) => {
-  const def = id ? CARD.get(id) : undefined;
-  return def ? cardText(def, "name")! : (id ?? "");
-};
-/** A deck's name: the starter deck's in the page's language. */
-const deckName = (d: Deck) => (d.id === STARTER_DECK ? starterDeckName(STARTER_DECK_ID, d.name) : d.name);
-
 export type ScreenName = "deck" | "collection" | "crates" | "history" | "progress";
 const SCREENS: ScreenName[] = ["deck", "collection", "crates", "history", "progress"];
-/** A tier's name in the page's language (tierName is the English one). */
-const tierLabel = (t: Tier) => translate(`tier.${t}` as Key);
 
 const PERCENT: Intl.NumberFormatOptions = { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 };
 
@@ -164,32 +142,15 @@ async function hasProgress(profile: RemoteProfile): Promise<boolean> {
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString(language);
 
-const WAVE_WORDS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
-
-/** The provenance stamp, as shown on a card. */
-export function stampText(c: CardInstance): string {
-  if (!c.stamp) return "Account-bound · starter deck (no stamp, not tradeable)";
-  const s = c.stamp;
-  const parts = [
-    placeLabel(s.district, s.city),
-    `${WAVE_WORDS[Math.min(8, Math.max(1, s.wave)) - 1]} wave`,
-    tierName(s.tier),
-    `${s.populationSaved.toLocaleString("en-US")} saved`,
-    s.mvpCard ? `MVP ${cardName(s.mvpCard)}` : null,
-    s.date,
-  ];
-  return parts.filter(Boolean).join(" · ");
-}
-
 function cardRow(c: CardInstance): HTMLElement {
   const def = CARD.get(c.cardId);
   return el(
     "div",
     { class: `coll-card rarity-${def?.rarity ?? "common"}${c.foil ? " is-foil" : ""}`, "data-instance": c.instanceId, "data-card": c.cardId },
     el("span", { class: "cc-name", text: cardName(c.cardId) }),
-    el("span", { class: "cc-rarity", text: def?.rarity ?? "" }),
-    c.foil ? el("span", { class: "foil", text: "foil" }) : null,
-    c.accountBound ? el("span", { class: "bound", text: "account-bound" }) : null,
+    el("span", { class: "cc-rarity", text: def ? lowerWord(def.rarity) : "" }),
+    c.foil ? el("span", { class: "foil", text: translate("card.foil") }) : null,
+    c.accountBound ? el("span", { class: "bound", text: translate("card.bound") }) : null,
     el("span", { class: c.stamp ? "stamp" : "stamp none", text: stampText(c) }),
   );
 }
@@ -523,7 +484,7 @@ export class ProfileUi {
   private onClaimStart(ctx: MatchContext, reason: ClaimReason) {
     if (!this.profile || !("issueMatch" in this.profile)) return;
     const { box } = this.payoutBox(ctx, reason);
-    box.replaceChildren(el("h3", { text: reason === "cleared" ? "Match cleared: resupply" : "Match abandoned: resupply" }), el("p", { class: "po-verifying", text: "Verifying the run on the server…" }));
+    box.replaceChildren(el("h3", { text: translate(reason === "cleared" ? "payout.cleared" : "payout.abandoned") }), el("p", { class: "po-verifying", text: translate("payout.verifying") }));
     box.hidden = false;
   }
 
@@ -535,8 +496,8 @@ export class ProfileUi {
       box.hidden = true;
       return;
     }
-    box.replaceChildren(el("h3", { text: "Run not verified" }), el("p", { class: "po-refused", text: errorText(e) }));
-    if (!intoResult) box.append(el("div", { class: "row" }, button("Close", { id: "payout-close" }, () => (box.hidden = true))));
+    box.replaceChildren(el("h3", { text: translate("payout.refusedTitle") }), el("p", { class: "po-refused", text: errorText(e) }));
+    if (!intoResult) box.append(el("div", { class: "row" }, button(translate("screen.close"), { id: "payout-close" }, () => (box.hidden = true))));
     box.hidden = false;
   }
 
@@ -559,26 +520,26 @@ export class ProfileUi {
     const p = c.payout;
     const extra = c.daily?.granted.length ?? 0;
     const lines: (HTMLElement | null)[] = [
-      el("h3", { text: n.reason === "cleared" ? "Match cleared: resupply" : "Match abandoned: resupply" }),
-      c.paid
-        ? el("p", { class: "po-total", text: `+${p.total} resupply ticket${p.total === 1 ? "" : "s"}` })
-        : el("p", { class: "po-total", text: "Already claimed: this match pays nothing more." }),
+      el("h3", { text: translate(n.reason === "cleared" ? "payout.cleared" : "payout.abandoned") }),
+      el("p", { class: "po-total", text: c.paid ? translate("payout.total", { n: p.total }) : translate("payout.alreadyClaimed") }),
       c.paid
         ? el(
             "p",
             { class: "po-breakdown" },
-            `Furthest wave ${n.summary.furthestWave}: ${p.waveTickets} · cleared: ${p.clearedTickets} · civilians saved: ${p.civilianTickets} · `,
-            el("span", { class: p.noRetryBonus ? "po-bonus" : "po-nobonus", text: p.noRetryBonus ? `no-retry bonus: +${p.noRetryBonus}` : "no-retry bonus: none (retried)" }),
+            translate("payout.breakdown", { wave: n.summary.furthestWave, waves: p.waveTickets, cleared: p.clearedTickets, civilians: p.civilianTickets }),
+            el("span", { class: p.noRetryBonus ? "po-bonus" : "po-nobonus", text: p.noRetryBonus ? translate("payout.bonus", { n: p.noRetryBonus }) : translate("payout.noBonus") }),
           )
         : null,
-      extra ? el("p", { text: `Match victory (daily): +${extra} ticket${extra === 1 ? "" : "s"}` }) : null,
-      c.unlockedTiers.length ? el("p", { class: "po-unlock", text: `Unlocked: ${c.unlockedTiers.map(tierName).join(", ")}` }) : null,
-      c.newAchievements.length ? el("p", { text: `Achievement: ${c.newAchievements.map((a) => `${a.city} cleared (${tierName(a.tier)})${a.provisional ? ", provisional" : ""}`).join(", ")}` }) : null,
+      extra ? el("p", { text: translate("payout.daily", { n: extra }) }) : null,
+      c.unlockedTiers.length ? el("p", { class: "po-unlock", text: translate("payout.unlocked", { tiers: c.unlockedTiers.map((t) => tierLabel(t)).join(", ") }) }) : null,
+      c.newAchievements.length
+        ? el("p", { text: translate("payout.achievement", { list: c.newAchievements.map((a) => translate("progress.achievement", { city: a.city, tier: tierLabel(a.tier) }) + (a.provisional ? `, ${translate("progress.provisional")}` : "")).join(", ") }) })
+        : null,
     ];
     box.replaceChildren(...lines.filter((x): x is HTMLElement => !!x));
     const row = el("div", { class: "row" });
     if (n.reason === "cleared" && n.ctx.hometown) {
-      const hb = button("Open the Hometown crate", { id: "hometown-open", class: "primary" });
+      const hb = button(translate("payout.hometown"), { id: "hometown-open", class: "primary" });
       hb.addEventListener("click", () => {
         hb.disabled = true;
         void this.track(
@@ -596,8 +557,8 @@ export class ProfileUi {
       void this.profile?.info().then((i) => (hb.hidden = i.hometownCrateClaimed));
       row.append(hb);
     }
-    row.append(button("Open a crate", { class: "po-crates" }, () => void this.openScreen("crates")));
-    if (closable) row.append(button("Close", { id: "payout-close" }, () => (box.hidden = true)));
+    row.append(button(translate("payout.openCrate"), { class: "po-crates" }, () => void this.openScreen("crates")));
+    if (closable) row.append(button(translate("screen.close"), { id: "payout-close" }, () => (box.hidden = true)));
     box.append(row);
   }
 
@@ -645,19 +606,15 @@ export class ProfileUi {
     const inDeck = new Set(draft.ids);
     const owner = new Map(cards.map((c) => [c.instanceId, c.cardId]));
     const countIn = (cardId: string) => draft.ids.filter((i) => owner.get(i) === cardId).length;
-    const order = [...byCard.keys()].sort((a, b) => {
-      const ra = ["common", "uncommon", "rare", "legendary"].indexOf(CARD.get(a)?.rarity ?? "");
-      const rb = ["common", "uncommon", "rare", "legendary"].indexOf(CARD.get(b)?.rarity ?? "");
-      return ra - rb || cardName(a).localeCompare(cardName(b));
-    });
+    const order = [...byCard.keys()].sort((a, b) => compareCards(a, b));
     const rerender = () => void this.track(this.render());
 
-    const coll = el("section", { class: "db-coll" }, el("h3", { text: `Collection (${cards.length} cards)` }));
+    const coll = el("section", { class: "db-coll" }, el("h3", { text: translate("deck.collection", { n: cards.length }) }));
     for (const id of order) {
       const own = byCard.get(id)!;
       const free = own.filter((c) => !inDeck.has(c.instanceId));
       const def = CARD.get(id);
-      const add = button("Add", { class: "small db-add" }, () => {
+      const add = button(translate("deck.add"), { class: "small db-add" }, () => {
         if (!free.length) return;
         // A stamped copy before a starter one, the newest first.
         const pick = [...free].sort((a, b) => Number(a.accountBound) - Number(b.accountBound) || (a.acquiredAt < b.acquiredAt ? 1 : -1))[0];
@@ -670,22 +627,22 @@ export class ProfileUi {
           "div",
           { class: `db-card rarity-${def?.rarity ?? "common"}`, "data-card": id },
           el("span", { class: "cc-name", text: cardName(id) }),
-          el("span", { class: "cc-rarity", text: `${def?.rarity ?? ""} · ${def?.kind ?? ""} · cost ${def?.cost ?? "?"}` }),
-          el("span", { class: "db-owned", text: `${countIn(id)} in deck / ${own.length} owned` }),
+          el("span", { class: "cc-rarity", text: translate("deck.meta", { rarity: def ? lowerWord(def.rarity) : "", kind: def ? lowerWord(def.kind) : "", cost: def?.cost ?? "?" }) }),
+          el("span", { class: "db-owned", text: translate("deck.owned", { inDeck: countIn(id), n: own.length }) }),
           add,
         ),
       );
     }
 
-    const pickSel = el("select", { id: "db-pick", "aria-label": "Deck to edit" });
-    pickSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: deckName(d) })), el("option", { value: "", text: "(new, unsaved)" }));
+    const pickSel = el("select", { id: "db-pick", "aria-label": translate("deck.pick") });
+    pickSel.replaceChildren(...decks.map((d) => el("option", { value: d.id, text: deckName(d) })), el("option", { value: "", text: translate("deck.newUnsaved") }));
     pickSel.value = draft.deckId ?? "";
     pickSel.addEventListener("change", () => {
       const d = decks.find((x) => x.id === pickSel.value);
       if (d) this.draft = { deckId: d.id, name: deckName(d), ids: [...d.instanceIds] };
       rerender();
     });
-    const nameIn = el("input", { id: "db-name", type: "text", value: draft.name, "aria-label": "Deck name" });
+    const nameIn = el("input", { id: "db-name", type: "text", value: draft.name, "aria-label": translate("deck.nameLabel") });
     nameIn.addEventListener("input", () => (draft.name = nameIn.value));
     const deckList = el("div", { class: "db-list" });
     const seen: string[] = [];
@@ -700,8 +657,8 @@ export class ProfileUi {
         el(
           "div",
           { class: `db-entry rarity-${CARD.get(c)?.rarity ?? "common"}`, "data-card": c },
-          el("span", { class: "cc-name", text: unknown ? "Unknown card" : `${cardName(c)} ×${n}` }),
-          button("Remove", { class: "small db-remove" }, () => {
+          el("span", { class: "cc-name", text: unknown ? translate("deck.unknown") : `${cardName(c)} ×${n}` }),
+          button(translate("deck.remove"), { class: "small db-remove" }, () => {
             const at = draft.ids.map((x) => owner.get(x) ?? "?").lastIndexOf(c);
             if (at >= 0) draft.ids.splice(at, 1);
             rerender();
@@ -712,15 +669,15 @@ export class ProfileUi {
     const problems = await p.checkDeck(draft.ids);
     const errors = el("ul", { id: "db-errors", class: problems.length ? "bad" : "ok" });
     if (problems.length) for (const x of problems) errors.append(el("li", { text: deckProblemText(x, names) }));
-    else errors.append(el("li", { text: "Legal deck." }));
+    else errors.append(el("li", { text: translate("deck.legal") }));
     const status = el("p", { id: "db-status", class: "hint" });
     const saved = decks.find((d) => d.id === draft.deckId);
     const unchanged = !!saved && deckName(saved) === draft.name && saved.instanceIds.length === draft.ids.length && saved.instanceIds.every((x, k) => x === draft.ids[k]);
     const isStarter = draft.deckId === STARTER_DECK;
     const save = async (asNew: boolean) => {
-      const r = await p.saveDeck({ id: asNew ? undefined : (draft.deckId ?? undefined), name: draft.name.trim() || "My deck", instanceIds: draft.ids });
+      const r = await p.saveDeck({ id: asNew ? undefined : (draft.deckId ?? undefined), name: draft.name.trim() || translate("deck.defaultName"), instanceIds: draft.ids });
       if (!r.ok) {
-        status.textContent = `Not saved: ${r.errors.map((x) => deckProblemText(x, names)).join("; ")}.`;
+        status.textContent = translate("deck.notSaved", { why: r.errors.map((x) => deckProblemText(x, names)).join("; ") });
         status.classList.add("over");
         return;
       }
@@ -728,20 +685,20 @@ export class ProfileUi {
       await this.refreshBar();
       await this.render();
       const st = document.getElementById("db-status");
-      if (st) st.textContent = `Saved "${r.deck.name}".`;
+      if (st) st.textContent = translate("deck.saved", { name: r.deck.name });
     };
-    const saveBtn = button("Save", { id: "db-save" }, () => void this.track(save(false)));
+    const saveBtn = button(translate("deck.save"), { id: "db-save" }, () => void this.track(save(false)));
     saveBtn.disabled = isStarter || !draft.deckId;
-    saveBtn.title = isStarter ? "The starter deck can't be changed: save a copy as a new deck" : "";
-    const saveAs = button("Save as new deck", { id: "db-saveas" }, () => void this.track(save(true)));
-    const use = button(this.deckSel.value === draft.deckId ? "Used for matches" : "Use for matches", { id: "db-use", class: "primary" }, () => {
+    saveBtn.title = isStarter ? translate("deck.starterLocked") : "";
+    const saveAs = button(translate("deck.saveAs"), { id: "db-saveas" }, () => void this.track(save(true)));
+    const use = button(translate(this.deckSel.value === draft.deckId ? "deck.used" : "deck.use"), { id: "db-use", class: "primary" }, () => {
       if (!draft.deckId) return;
       this.deckSel.value = draft.deckId;
       this.deckSel.dispatchEvent(new Event("change"));
       rerender();
     });
     use.disabled = !unchanged || problems.length > 0 || this.deckSel.value === draft.deckId;
-    const del = button("Delete", { id: "db-delete" }, () => {
+    const del = button(translate("deck.delete"), { id: "db-delete" }, () => {
       if (!draft.deckId || isStarter) return;
       const id = draft.deckId;
       void this.track(
@@ -754,17 +711,17 @@ export class ProfileUi {
       );
     });
     del.disabled = !draft.deckId || isStarter;
-    const fresh = button("New deck from this one", { id: "db-new" }, () => {
-      this.draft = { deckId: null, name: `${draft.name} (copy)`, ids: [...draft.ids] };
+    const fresh = button(translate("deck.copy"), { id: "db-new" }, () => {
+      this.draft = { deckId: null, name: translate("deck.copyName", { name: draft.name }), ids: [...draft.ids] };
       rerender();
     });
     const deck = el(
       "section",
       { class: "db-deck" },
-      el("h3", { text: "Deck" }),
+      el("h3", { text: translate("deck.title") }),
       el("div", { class: "p-row" }, pickSel, fresh),
-      el("label", {}, "Name", nameIn),
-      el("p", { id: "db-count", class: draft.ids.length === DEFAULT_TABLES.cards.deck_rules.deck_size ? "" : "over", text: `${draft.ids.length} / ${DEFAULT_TABLES.cards.deck_rules.deck_size} cards` }),
+      el("label", {}, translate("deck.name"), nameIn),
+      el("p", { id: "db-count", class: draft.ids.length === DEFAULT_TABLES.cards.deck_rules.deck_size ? "" : "over", text: translate("deck.count", { n: draft.ids.length, size: DEFAULT_TABLES.cards.deck_rules.deck_size }) }),
       deckList,
       errors,
       el("div", { class: "row" }, saveBtn, saveAs, use, del),
@@ -779,14 +736,14 @@ export class ProfileUi {
     const list = el("div", { class: "coll-list" });
     for (const c of sorted) list.append(cardRow(c));
     const stamped = cards.filter((c) => c.stamp).length;
-    return el("div", { id: "collection" }, el("p", { class: "hint", text: `${cards.length} cards: ${stamped} recovered from crates, ${cards.length - stamped} account-bound starter cards.` }), list);
+    return el("div", { id: "collection" }, el("p", { class: "hint", text: translate("collection.summary", { n: cards.length, recovered: translate("collection.recovered", { n: stamped }), starter: translate("collection.starter", { n: cards.length - stamped }) }) }), list);
   }
 
   private crateView(o: CrateOpening): HTMLElement {
     return el(
       "div",
       { class: "crate-open", "data-crate": o.crate.id },
-      el("p", { class: "lore", text: o.crate.lore }),
+      el("p", { class: "lore", text: crateLoreText(o.crate) }),
       el("div", { class: "coll-list" }, ...o.cards.map(cardRow)),
     );
   }
@@ -795,7 +752,7 @@ export class ProfileUi {
     const [tickets, crates, cards] = await Promise.all([p.listTickets(), p.listCrates(), p.listCards()]);
     const byId = new Map(cards.map((c) => [c.instanceId, c]));
     const result = el("div", { id: "cr-result" });
-    const open = button(`Open a crate (1 ticket)`, { id: "cr-open", class: "primary" }, () => {
+    const open = button(translate("crates.open"), { id: "cr-open", class: "primary" }, () => {
       open.disabled = true;
       void this.track(
         p.openCrate().then(
@@ -818,7 +775,7 @@ export class ProfileUi {
         el(
           "div",
           { class: "crate-item", "data-crate": c.id },
-          el("p", { class: "lore", text: c.lore }),
+          el("p", { class: "lore", text: crateLoreText(c) }),
           el("p", { class: "hint", text: c.instanceIds.map((i) => cardName(byId.get(i)?.cardId ?? null)).join(", ") }),
         ),
       );
@@ -826,11 +783,11 @@ export class ProfileUi {
     return el(
       "div",
       { id: "crates" },
-      el("p", { id: "cr-tickets", text: `${tickets.length} resupply ticket${tickets.length === 1 ? "" : "s"}` }),
-      el("p", { class: "hint", text: "Lost and found military surplus: each crate holds three cards, stamped with where they were recovered." }),
+      el("p", { id: "cr-tickets", text: translate("crates.tickets", { n: tickets.length }) }),
+      el("p", { class: "hint", text: translate("crates.hint") }),
       open,
       result,
-      el("h3", { text: `Opened crates (${crates.length})` }),
+      el("h3", { text: translate("crates.opened", { n: crates.length }) }),
       past,
     );
   }
@@ -841,11 +798,11 @@ export class ProfileUi {
     for (const m of items) {
       const s = m.summary;
       const where = placeLabel(s.district, s.city);
-      const dl = button("Download run record", { class: "small hist-dl" }, () => {
+      const dl = button(translate("match.downloadRecord"), { class: "small hist-dl" }, () => {
         void this.track(
           p.getMatch(s.matchId).then((r) => {
             if (!r?.runRecord) {
-              this.d.toast("No run record stored for this match");
+              this.d.toast(translate("history.noRecord"));
               return;
             }
             saveFile(JSON.stringify(r.runRecord), `zombie-td-run-${slug(where)}-${m.claimedAt.slice(0, 10)}-${s.matchId.slice(0, 8)}.json`);
@@ -853,11 +810,11 @@ export class ProfileUi {
         );
       });
       // Replay: reads the stored record only (the viewer never writes the profile).
-      const rp = button("Replay", { class: "small hist-replay" }, () => {
+      const rp = button(translate("history.replay"), { class: "small hist-replay" }, () => {
         void this.track(
           p.getMatch(s.matchId).then((r) => {
             if (!r?.runRecord) {
-              this.d.toast("No run record stored for this match");
+              this.d.toast(translate("history.noRecord"));
               return;
             }
             this.closeScreen();
@@ -865,20 +822,26 @@ export class ProfileUi {
           }),
         );
       });
-      const outcome = m.cleared ? "Cleared" : `Abandoned in wave ${s.furthestWave}`;
+      const outcome = m.cleared ? translate("history.cleared") : translate("history.abandoned", { wave: s.furthestWave });
       list.append(
         el(
           "div",
           { class: "hist-item", "data-match": s.matchId },
-          el("strong", { text: `${where} · ${tierName(s.tier)}` }),
+          el("strong", { text: `${where} · ${tierLabel(s.tier)}` }),
           el("span", { class: m.cleared ? "hist-outcome won" : "hist-outcome", text: outcome }),
-          el(
-            "span",
-            { class: "hint" },
-            `${m.claimedAt.slice(0, 10)} · ${s.wavesWon} wave${s.wavesWon === 1 ? "" : "s"} won · ${s.retries} retr${s.retries === 1 ? "y" : "ies"} · ` +
-              `${(s.savedPerWave.length ? Math.max(...s.savedPerWave) : 0).toLocaleString("en-US")} saved · ${m.payout.total} ticket${m.payout.total === 1 ? "" : "s"}` +
-              (s.mvpCard ? ` · MVP ${cardName(s.mvpCard)}` : ""),
-          ),
+          el("span", {
+            class: "hint",
+            text: [
+              m.claimedAt.slice(0, 10),
+              translate("replay.wavesWon", { n: s.wavesWon }),
+              translate("history.retries", { n: s.retries }),
+              translate("stamp.saved", { n: s.savedPerWave.length ? Math.max(...s.savedPerWave) : 0 }),
+              translate("history.tickets", { n: m.payout.total }),
+              s.mvpCard ? translate("stamp.mvp", { card: cardName(s.mvpCard) }) : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          }),
           el("span", { class: "hist-buttons" }, rp, dl),
         ),
       );
@@ -886,7 +849,7 @@ export class ProfileUi {
     return el(
       "div",
       { id: "history" },
-      el("p", { class: "hint", text: items.length ? `${items.length} match${items.length === 1 ? "" : "es"}, newest first. Replay plays a run back with its hash checks. The map of a streamed match is not stored: a replay takes it from this browser's map cache, or from the map bundle downloaded from the match panel at the end of the match.` : "No match yet." }),
+      el("p", { class: "hint", text: items.length ? translate("history.count", { n: items.length }) : translate("history.none") }),
       list,
     );
   }
@@ -919,7 +882,7 @@ export class ProfileUi {
           el("strong", { text: pr.city }),
           pr.provisional ? el("span", { class: "provisional", title: translate("progress.provisionalTip", { area: pr.areaKm2 }), text: translate("progress.provisional") }) : null,
           el("span", { class: "hint", text: best.length ? best.map((t) => `${tierLabel(t)} ${formatNumber(pr.fractionByTier[t], PERCENT)}`).join(" · ") : translate("progress.nothingDefended") }),
-          el("span", { class: "hint", text: translate("progress.area", { area: pr.areaKm2 }) + (pr.clearedTiers.length ? translate("progress.cleared", { tiers: pr.clearedTiers.map(tierLabel).join(", ") }) : "") }),
+          el("span", { class: "hint", text: translate("progress.area", { area: pr.areaKm2 }) + (pr.clearedTiers.length ? translate("progress.cleared", { tiers: pr.clearedTiers.map((t) => tierLabel(t)).join(", ") }) : "") }),
         ),
       );
     }
