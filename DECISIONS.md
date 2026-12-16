@@ -3869,7 +3869,8 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   (`buff-ranges` layer, teal; the test hook's `drawn.buffRanges`), where
   before it drew none. Every placed buff card, Engineer corps and Looting
   depot too, is still drawn as a teal building (`drawn.buffs`); only
-  garrison buffs get a reach. The hover tooltip reads "medium building · radius 60 m around the
+  garrison buffs get a reach (and Engineer corps since #70, "Engineers
+  repair by segment"). The hover tooltip reads "medium building · radius 60 m around the
   building" and the card face's area "Reaches the garrisons with any part
   within 60 m around the building" (catalogue key `tip.area.buff`, in
   `en.ts` and `fr.ts`).
@@ -4250,13 +4251,14 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   every standing cell (`FENCE`, `GATE`) of a fence structure and every
   held building (garrison, safe zone, training center) not overrun whose
   centre is within `radius_m × the engineers' band scale` gets
-  `hp_per_s × dt` back, capped at its card's `cell_hp` / `max_hp`. It
+  `hp_per_s × dt` back, capped at its card's `cell_hp` / `max_hp` (by
+  segment and from the walls since #70, "Engineers repair by segment"). It
   repairs what the Repair action repairs: level fences (no structure, no
   known full HP) are not repaired, a broken cell (open ground) is not
   rebuilt mid-wave (the grid only changes by `break_fence_cell` during a
   wave) and an overrun building stays overrun (its crew is gone). Two
   engineers add up. Nothing happens in prep. Computed from the structures
-  each tick, so it adds no state to hash.
+  each tick, so it adds no state to hash (cached since #70, still unhashed).
 - **Looting depot** (`Effect::Income {supply: 2}`, `StructureKind::Buff`):
   when a prep opens (`enter_prep`), each depot on the map pays
   `floor(supply × its building's band scale)` (1 / 2 / 2 / 3), on top of
@@ -4335,6 +4337,52 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   center as a safe zone with its occupancy, the bus and the boat as unit
   markers. The hover tooltip of a building gives the engineers' radius,
   the training center's capacity and the depot's supply for its band.
+
+## Engineers repair by segment
+
+- **Fence segments** (#70): a segment is a maximal 8-connected run of
+  standing fence and gate cells (`FENCE | GATE`) placed by cards,
+  whichever cards (`Match::fence_segments`). A breach splits a segment and
+  touching fences, and the gates in them, join into one. OSM walls and
+  level fences belong to no card, so they neither join a segment nor are
+  repaired (as before, "OSM walls").
+- **Reach from the walls:** an Engineer corps covers a segment when the
+  centre of any of its cells is within `radius_m × the engineers' band
+  scale` of their building's polygon (`level::dist2_to_polygon_edge`), and
+  then every standing cell of the segment gets `hp_per_s × dt` back,
+  capped at its own card's `cell_hp`: a long fence with only its end in
+  reach heals whole. A held building (garrison, safe zone, broadcast
+  station, training center) not overrun heals when the polygon-to-polygon
+  distance to the engineers' building (`level::dist2_between_polygons`,
+  "Garrison buffs") is within the same radius, or the two overlap: a
+  corner in reach is enough. Broken cells stay broken and overrun
+  buildings overrun during a wave; the paid Repair action and stacking
+  (two engineers add up) are unchanged.
+- **Cached, not hashed:** the covered cells and buildings
+  (`RepairReach`, per engineer in structure order, with their gain a
+  tick) sit beside the structures in `CardState`, so a retry restores
+  them with the structures they came from. Placing or pulling down any
+  structure clears them, and `repair_structures` rebuilds them when they
+  are cleared or the grid's `version` moved, which during a wave only a
+  fence cell breaking does: no flood fill per tick. Derived from hashed
+  state, so they stay out of `Match::state_hash`.
+- **Rules version 31** (on top of 30, buff reach). No engineer is in the
+  starter deck, so the golden record's hashes are those of 30
+  (`GOLDEN_HASHES`: final `0c030abec6678c16`); records of 30 holding an
+  engineer would replay differently, hence the bump.
+- **UI:** the engineers' targeting preview over a building is its offset
+  outline (as for garrison buffs) instead of a circle, and a placed
+  Engineer corps draws its reach the same way (`buff-ranges`). The fence
+  and gate cells it covers are outlined in teal (`repair-cover` layer):
+  while targeting, those the core's `Match::repair_cover` gives for the
+  hovered building (a `repair_cover` worker query after the hover pick),
+  and those placed engineers repair (`Match::repaired_cells`, flag 4 on
+  the worker's fence cells); the test hook's `drawn.repairCover` counts
+  both. The hover tooltip reads "small building · radius 60 m around the
+  building" and the card face's area "Reaches the fence segments with any
+  cell, and the held buildings with any part, within 80 m around the
+  building" (`tip.area.repair`, `en.ts` and `fr.ts`); `tip.repair` says a
+  whole segment heals however long, and that broken cells stay so.
 
 ## Safe zones: fenced areas
 

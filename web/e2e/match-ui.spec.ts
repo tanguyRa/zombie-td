@@ -663,6 +663,77 @@ test("garrison buffs: placing one shows its radius around the building scaled by
   expect((await hook(page, (h) => h.drawn.buffRanges)).map((r) => r.building)).toEqual([b]);
 });
 
+test("engineer corps: targeting shows its reach around the building and the fence segments it would repair, both still drawn once placed", async ({ page }) => {
+  test.setTimeout(OPEN_LEVEL_MS + 2 * LOAD_WAIT_MS);
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt?.profile?.ready, null, { timeout: LOAD_WAIT_MS });
+  // The starter deck with Engineer corps in place of its stockades,
+  // imported like a profile export and used for matches.
+  await hook(page, async (h) => {
+    const x = await h.profile.exportProfile();
+    const st = x.state;
+    const starter = st.decks[0];
+    const swap: Record<string, string> = { heavy_stockade: "engineer_corps" };
+    const instanceIds = starter.instanceIds.map((id, k) => {
+      const inst = st.instances.find((c) => c.instanceId === id)!;
+      const to = swap[inst.cardId];
+      if (!to) return id;
+      st.instances.push({ ...inst, instanceId: `eng-${k}`, cardId: to });
+      return `eng-${k}`;
+    });
+    st.decks.push({ ...starter, id: "deck-engineers", name: "Engineers", instanceIds });
+    await h.profile.importProfile(x);
+    await h.profile.refresh();
+    h.profile.setDeck("deck-engineers");
+  });
+  await page.getByRole("button", { name: MARAIS }).click();
+  const hand = () => hook(page, (h) => (h.phase === "prep" && h.profile.match ? h.hand.map((c) => c.card) : []));
+  await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
+  // The first seed whose opening hand holds a Light fence and an Engineer corps.
+  const both = (h: string[]) => h.includes("light_fence") && h.includes("engineer_corps");
+  for (let seed = 2; !both(await hand()); seed++) {
+    expect(seed, "no Light fence and Engineer corps in 30 opening hands").toBeLessThan(30);
+    await openMenu(page);
+    await page.locator("#seed").fill(String(seed));
+    await page.locator("#seed").press("Enter");
+    await expect.poll(async () => (await hand()).length, { timeout: LOAD_WAIT_MS }).toBe(5);
+  }
+  await waitMapIdle(page);
+  // A fence, then the building nearest its middle for the engineers.
+  const [cx, cy] = (await hook(page, (h) => h.level!.center))!;
+  expect(await hookWith(page, (h, [i, p]) => h.playCard(i, { polyline: p }), [(await hand()).indexOf("light_fence"), [[cx - 20, cy - 50], [cx + 20, cy - 50]]] as [number, [number, number][]])).toBeNull();
+  const b = (await hookWith(page, (h, [x, y]) => {
+    const near = (k: { x: number; y: number }) => Math.hypot(k.x - x, k.y - y);
+    return h.buildings.filter((k) => k.cells > 0 && k.wave === 1).sort((p, q) => near(p) - near(q))[0].index;
+  }, [cx, cy - 50]))!;
+  const bld = (await hookWith(page, (h, i) => h.buildings[i], b))!;
+  const cover = () => hook(page, (h) => h.drawn.repairCover);
+  expect(await cover()).toEqual({ placed: 0, preview: 0 });
+
+  // Over the building: 80 m × its band scale around its walls, and the
+  // fence it would repair outlined.
+  await clickCard(page, (await hand()).indexOf("engineer_corps"));
+  const p = (await hookWith(page, (h, i) => h.buildingPoint(i), b))!;
+  const s = await centreOn(page, p[0], p[1]);
+  await page.mouse.move(s.x + 1, s.y);
+  await page.mouse.move(s.x, s.y);
+  await expect.poll(() => hook(page, (h) => h.drawn.reach?.radius)).toBe(80 * bld.scale);
+  const outlines = (await hook(page, (h) => h.drawn.reach?.outlines))!;
+  expect(outlines.length).toBe(1);
+  expectAround(outlines[0], bld.polygon, 80 * bld.scale);
+  await expect.poll(async () => (await cover()).preview).toBeGreaterThan(0);
+  const preview = (await cover()).preview;
+  expect(await hook(page, (h) => h.drawn.layers)).toContain("repair-cover");
+  const bands = ["small", "medium", "large", "landmark"];
+  await expect(page.locator(".deck-tooltip")).toHaveText(`${bands[bld.band]} building · radius ${(80 * bld.scale).toFixed(0)} m around the building`);
+  // Placed: its reach and the same cells stay drawn.
+  expect(await uiAction(page, () => clickSim(page, p[0], p[1]))).toBeNull();
+  await expect.poll(cover).toEqual({ placed: preview, preview: 0 });
+  const placed = await hook(page, (h) => h.drawn.buffRanges);
+  expect(placed.map((r) => r.building)).toEqual([b]);
+  expectAround(placed[0].rings[0], bld.polygon, 80 * bld.scale);
+});
+
 test("a safe house shows its occupancy on its building, filling as civilians take refuge", async ({ page }) => {
   // A profile deck with a Safe house as the starter's 2nd card; seed 1's
   // first hand holds it (sim-wasm's wasm_towers_carry_people_inside_and_capacity

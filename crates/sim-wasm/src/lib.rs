@@ -568,6 +568,15 @@ impl WasmMatch {
     pub fn repair_cost(&self, fence_id: u32) -> i32 {
         self.m.repair_cost(fence_id).map_or(-1, |c| c as i32)
     }
+    /// The fence cells an engineer corps of `radius_m` on `building` would
+    /// repair now (its targeting preview).
+    pub fn repair_cover(&self, building: u32, radius_m: f32) -> Vec<u32> {
+        self.m.repair_cover(building, radius_m)
+    }
+    /// The fence cells the placed engineer corps repair, sorted.
+    pub fn repaired_cells(&self) -> Vec<u32> {
+        self.m.repaired_cells()
+    }
     pub fn pull_down_refund(&self, id: u32) -> i32 {
         self.m.pull_down_refund(id).map_or(-1, |c| c as i32)
     }

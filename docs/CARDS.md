@@ -226,6 +226,7 @@ Range is measured from the building's walls, not its centre (a mortar's dead zon
 ### Buffs (P, building; radius scales)
 
 A garrison gets a buff when any part of its building is within the radius of the buff building's walls.
+Engineer corps repair, from their building's walls, every fence segment (touching fence and gate cells) with any cell within the radius, whole, and every held building with any part within it.
 
 | Card | Rarity | Cost | Effect |
 |---|---|---|---|

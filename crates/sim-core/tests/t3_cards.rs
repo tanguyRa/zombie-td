@@ -3942,7 +3942,7 @@ fn engineer_depot_training_bus_and_river_patrol_in_cards_json() {
 }
 
 #[test]
-fn engineer_corps_repairs_fences_and_buildings_in_range_during_the_wave() {
+fn engineer_corps_repairs_fences_and_buildings_in_reach_during_the_wave() {
     let mut cfg = frozen_cfg();
     cfg.zombie_hp = 60_000; // nothing dies: the wave runs on
     let deck = ids(&[("rifles", 6), ("light_fence", 6), ("engineer_corps", 8)]);
@@ -3955,13 +3955,15 @@ fn engineer_corps_repairs_fences_and_buildings_in_range_during_the_wave() {
     let free = free_buildings(&m, 10_000);
     let centroid = |b: u32| g.buildings[b as usize].centroid;
     let d = |p: [f32; 2], q: [f32; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
-    // The engineers' building `e` (80 m scaled by its band), a building `near`
-    // and a short fence within reach, a building `far` out of it.
+    // The engineers' building `e` (80 m scaled by its band, from its walls),
+    // a building `near` and a short fence within reach, a building `far` out
+    // of it.
     let [cx, cy] = m.center();
     let e = *free.iter().min_by(|&&a, &&b| d(centroid(a), [cx, cy]).total_cmp(&d(centroid(b), [cx, cy]))).unwrap();
     let r = 80.0 * band_scale(&m, e);
+    let walls = |b: u32| level::dist2_between_polygons(&g.buildings[b as usize].polygon, &g.buildings[e as usize].polygon).sqrt();
     let near = *free.iter().find(|&&b| b != e && d(centroid(b), centroid(e)) < r - 5.0).unwrap();
-    let far = *free.iter().find(|&&b| d(centroid(b), centroid(e)) > r + 5.0).unwrap();
+    let far = *free.iter().find(|&&b| walls(b) > r + 5.0).unwrap();
     let c = (0..g.kind.len())
         .find(|&c| c % g.w + 4 < g.w && (c..=c + 4).all(|k| g.kind[k] == WALK) && d(g.cell_center(c), centroid(e)) < r / 2.0)
         .expect("open ground near the engineers");

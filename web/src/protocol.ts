@@ -153,6 +153,8 @@ export type Query =
   | { q: "fence_length"; pts: number[] }
   /** Repair cost and pull-down refund of structure `id` now (the inspect panel). */
   | { q: "costs"; id: number }
+  /** The fence cells an engineer corps of `radius` m (the card's) on `building` would repair (its targeting preview). */
+  | { q: "repair_cover"; building: number; radius: number }
   | { q: "agents" }; // test hook only: positions and render states of the agents in play
 
 export type QueryResult =
@@ -160,6 +162,7 @@ export type QueryResult =
   | { q: "fence_length"; length: number | null; error: string | null }
   /** -1: nothing to repair / no refund. */
   | { q: "costs"; exists: boolean; repairCost: number; refund: number }
+  | { q: "repair_cover"; cells: number[] }
   | { q: "agents"; pts: number[]; states: number[] };
 
 // ------------------------------------------------------------ messages

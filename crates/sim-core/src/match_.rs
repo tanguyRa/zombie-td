@@ -678,6 +678,21 @@ struct CardState {
     next_structure_id: u32,
     income: SupplyIncome,
     reshuffles: u32,
+    /// What the engineer corps repair (`Match::repair_structures`), None
+    /// once a structure comes or goes.
+    repair_reach: Option<RepairReach>,
+}
+
+/// The engineer corps' reach, cached: rebuilt when a structure comes or goes
+/// or the grid changes (a fence cell breaking during a wave), not every
+/// tick. Per engineer, in structure order: the cells of the fence segments
+/// it covers with their cell HP, and the held buildings it reaches, each
+/// with its HP a tick.
+#[derive(Clone)]
+struct RepairReach {
+    grid_version: u32,
+    cells: Vec<(u32, f32, f32)>,
+    buildings: Vec<(u32, f32)>,
 }
 
 impl CardState {
@@ -698,6 +713,7 @@ impl CardState {
             next_structure_id: 1,
             income: SupplyIncome::default(),
             reshuffles: 0,
+            repair_reach: None,
         }
     }
 
@@ -1613,6 +1629,7 @@ impl Match {
             let id = cs.next_structure_id;
             cs.next_structure_id += 1;
             cs.structures.push(Structure { id, card: def.id.clone(), cost: def.cost, wave, kind });
+            cs.repair_reach = None;
         }
         cs.supply -= def.cost;
         cs.hand.remove(hand_index as usize);
@@ -1689,33 +1706,116 @@ impl Match {
     }
 
     /// Engineer corps at work, once per running tick: each gives `hp_per_s`
-    /// back (up to full HP) to the standing cells (`FENCE`, `GATE`) of every
-    /// fence structure and to every held building (garrison, safe zone) not
-    /// overrun within its radius, scaled by its building's band. Several
-    /// engineers add up. Broken cells and overrun buildings stay as they are.
+    /// back (up to full HP) to every standing cell of the fence segments it
+    /// covers and to every held building (garrison, safe zone, broadcast
+    /// station) not overrun it reaches (`repair_reach`). Several engineers
+    /// add up. Broken cells and overrun buildings stay as they are.
     fn repair_structures(&mut self) {
-        let mc = &self.cfg.match_;
-        let hp = |hp_per_s: f32| hp_per_s * self.cfg.dt();
+        if self.state.cards.repair_reach.as_ref().is_none_or(|r| r.grid_version != self.state.sim.grid.version) {
+            self.state.cards.repair_reach = Some(self.repair_reach());
+        }
+        let reach = self.state.cards.repair_reach.as_ref().expect("just built");
         let sim = &mut self.state.sim;
-        let structures = &self.state.cards.structures;
-        for st in structures {
-            let (StructureKind::Buff { building }, Effect::Repair { radius_m, hp_per_s }) = (&st.kind, &self.cards.get(&st.card).expect("known card").effect) else { continue };
-            let info = &sim.grid.buildings[*building as usize];
-            let ([ex, ey], r, gain) = (info.centroid, radius_m * mc.building_band_scale[mc.building_band(info.area_m2)], hp(*hp_per_s));
-            let near = |[x, y]: [f32; 2]| (x - ex) * (x - ex) + (y - ey) * (y - ey) <= r * r;
-            for f in structures {
-                let StructureKind::Fence { cells, cell_hp, .. } = &f.kind else { continue };
-                for &c in cells {
-                    let c = c as usize;
-                    if matches!(sim.grid.kind[c], FENCE | GATE) && near(sim.grid.cell_center(c)) {
-                        sim.grid.fence_hp[c] = (sim.grid.fence_hp[c] + gain).min(*cell_hp);
-                    }
-                }
-            }
-            for t in sim.towers.iter_mut().filter(|t| !t.is_unit() && t.hp > 0.0 && near([t.x, t.y])) {
+        for &(c, cell_hp, gain) in &reach.cells {
+            let hp = &mut sim.grid.fence_hp[c as usize];
+            *hp = (*hp + gain).min(cell_hp);
+        }
+        for &(b, gain) in &reach.buildings {
+            for t in sim.towers.iter_mut().filter(|t| t.building == b && t.hp > 0.0) {
                 t.hp = (t.hp + gain).min(t.max_hp);
             }
         }
+    }
+
+    /// The engineer corps' reach now (DECISIONS.md, "Engineers repair by
+    /// segment"), measured from their building's walls, the radius scaled by
+    /// its band: the fence segments with a cell centre within it, and the
+    /// held buildings with any part within it.
+    fn repair_reach(&self) -> RepairReach {
+        let (mc, sim) = (&self.cfg.match_, &self.state.sim);
+        let segments = self.fence_segments();
+        let mut reach = RepairReach { grid_version: sim.grid.version, cells: Vec::new(), buildings: Vec::new() };
+        for st in &self.state.cards.structures {
+            let (StructureKind::Buff { building }, Effect::Repair { radius_m, hp_per_s }) = (&st.kind, &self.cards.get(&st.card).expect("known card").effect) else { continue };
+            let gain = hp_per_s * self.cfg.dt();
+            reach.cells.extend(self.covered_cells(&segments, *building, *radius_m).map(|(c, cell_hp)| (c, cell_hp, gain)));
+            let info = &sim.grid.buildings[*building as usize];
+            let r = radius_m * mc.building_band_scale[mc.building_band(info.area_m2)];
+            for t in sim.towers.iter().filter(|t| !t.is_unit()) {
+                if level::dist2_between_polygons(&sim.grid.buildings[t.building as usize].polygon, &info.polygon) <= r * r {
+                    reach.buildings.push((t.building, gain));
+                }
+            }
+        }
+        reach
+    }
+
+    /// The fence segments: maximal 8-connected runs of standing fence and
+    /// gate cells (`FENCE`, `GATE`) placed by cards, whichever cards, each
+    /// cell with its card's cell HP. A breach splits a segment; touching
+    /// fences make one.
+    fn fence_segments(&self) -> Vec<Vec<(u32, f32)>> {
+        let g = &self.state.sim.grid;
+        let mut left: BTreeMap<u32, f32> = BTreeMap::new();
+        for st in &self.state.cards.structures {
+            if let StructureKind::Fence { cells, cell_hp, .. } = &st.kind {
+                left.extend(cells.iter().filter(|&&c| matches!(g.kind[c as usize], FENCE | GATE)).map(|&c| (c, *cell_hp)));
+            }
+        }
+        let mut segments = Vec::new();
+        while let Some(first) = left.pop_first() {
+            let (mut segment, mut k) = (vec![first], 0);
+            while k < segment.len() {
+                let c = segment[k].0 as usize;
+                let (cx, cy) = (c % g.w, c / g.w);
+                for y in cy.saturating_sub(1)..=(cy + 1).min(g.h - 1) {
+                    for x in cx.saturating_sub(1)..=(cx + 1).min(g.w - 1) {
+                        let n = (y * g.w + x) as u32;
+                        if let Some(cell_hp) = left.remove(&n) {
+                            segment.push((n, cell_hp));
+                        }
+                    }
+                }
+                k += 1;
+            }
+            segments.push(segment);
+        }
+        segments
+    }
+
+    /// The cells (with their cell HP) of the fence segments an engineer
+    /// corps of `radius_m` on `building` covers: those with a cell centre
+    /// within the radius, scaled by the building's band, of its walls.
+    fn covered_cells<'a>(&self, segments: &'a [Vec<(u32, f32)>], building: u32, radius_m: f32) -> impl Iterator<Item = (u32, f32)> + 'a {
+        let (mc, g) = (&self.cfg.match_, &self.state.sim.grid);
+        let info = &g.buildings[building as usize];
+        let r = radius_m * mc.building_band_scale[mc.building_band(info.area_m2)];
+        let covered: Vec<bool> = segments
+            .iter()
+            .map(|s| s.iter().any(|&(c, _)| {
+                let [x, y] = g.cell_center(c as usize);
+                level::dist2_to_polygon_edge(x, y, &info.polygon) <= r * r
+            }))
+            .collect();
+        segments.iter().zip(covered).filter(|(_, c)| *c).flat_map(|(s, _)| s.iter().copied())
+    }
+
+    /// The fence cells an engineer corps of `radius_m` (the card's) on
+    /// `building` would repair now: the browser's targeting preview.
+    pub fn repair_cover(&self, building: u32, radius_m: f32) -> Vec<u32> {
+        if building as usize >= self.state.sim.grid.buildings.len() {
+            return Vec::new();
+        }
+        self.covered_cells(&self.fence_segments(), building, radius_m).map(|(c, _)| c).collect()
+    }
+
+    /// The fence cells the placed engineer corps repair, sorted (the
+    /// browser highlights them).
+    pub fn repaired_cells(&self) -> Vec<u32> {
+        let mut cells: Vec<u32> = self.repair_reach().cells.iter().map(|&(c, ..)| c).collect();
+        cells.sort_unstable();
+        cells.dedup();
+        cells
     }
 
     /// The open cells, sorted, under a trap's line (spike strip, fuel ditch):
@@ -1980,6 +2080,7 @@ impl Match {
         let k = self.state.cards.structures.iter().position(|s| s.id == id).ok_or(ActionError::NoSuchStructure { placement_id: id })?;
         let refund = self.pull_down_refund(id).expect("structure exists");
         let st = self.state.cards.structures.remove(k);
+        self.state.cards.repair_reach = None;
         let sim = &mut self.state.sim;
         match &st.kind {
             StructureKind::Fence { cells, taken_over, .. } => {

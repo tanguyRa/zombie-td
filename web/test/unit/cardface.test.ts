@@ -367,8 +367,8 @@ const TIPS: Record<string, Record<string, string>> = {
     fire_rate: "2 shots per second: 68 damage per second, about one zombie every 1.5 s.",
   },
   engineer_corps: {
-    area: "Reaches the fences and held buildings within 80 m of its building, more on a big building (it scales with the building's size).",
-    repair: "While a wave runs, each fence segment and held building in the area gets back 5 HP per second, up to its full HP. Broken segments and overrun buildings stay so.",
+    area: "Reaches the fence segments with any cell, and the held buildings with any part, within 80 m around the building, more on a big building (it scales with the building's size).",
+    repair: "While a wave runs, each fence segment and held building in the area gets back 5 HP per second, up to its full HP: a whole segment, however long. Broken cells and overrun buildings stay so.",
   },
   looting_depot: {
     income: "Pays 2 supply at the start of every later wave while it stays on the map: 1 to 3 by the building's size. Nothing in the wave you play it.",

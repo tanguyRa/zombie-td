@@ -195,11 +195,13 @@ function sendState() {
 /** Fence and gate cells as [x, y, hp share, flags]: hp over the owning
  *  card's cell hp (OSM walls and the level's own fences use the config's);
  *  flags 1 for a gate, + 2 on an OSM wall (a player's fence rebuilt on a
- *  broken wall cell is the player's). */
+ *  broken wall cell is the player's), + 4 in a segment placed engineer
+ *  corps repair. */
 function fenceShares(): Float32Array {
   const raw = m!.fences();
   const full = new Map<number, number>();
   for (const s of structures) if (s.kind.type === "fence") for (const c of s.kind.cells) full.set(c, s.kind.cell_hp);
+  const repaired = new Set(m!.repaired_cells());
   const out = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i += 4) {
     const c = Math.floor(raw[i + 1] / cell) * gridW + Math.floor(raw[i] / cell);
@@ -208,7 +210,7 @@ function fenceShares(): Float32Array {
     out[i] = raw[i];
     out[i + 1] = raw[i + 1];
     out[i + 2] = raw[i + 2] / (own ?? (wall ? OSM_WALL_HP : LEVEL_FENCE_HP));
-    out[i + 3] = (raw[i + 3] % 2) + (wall ? 2 : 0);
+    out[i + 3] = (raw[i + 3] % 2) + (wall ? 2 : 0) + (repaired.has(c) ? 4 : 0);
   }
   return out;
 }
@@ -504,6 +506,8 @@ function query(q: Query): QueryResult {
       const exists = structures.some((s) => s.id === q.id);
       return { q: "costs", exists, repairCost: exists ? w.repair_cost(q.id) : -1, refund: exists ? w.pull_down_refund(q.id) : -1 };
     }
+    case "repair_cover":
+      return { q: "repair_cover", cells: Array.from(w.repair_cover(q.building, q.radius)) };
     case "agents": {
       w.pack();
       const n = w.count();

@@ -203,8 +203,7 @@ const BANDS = ["small", "medium", "large", "landmark"];
 function bandText(b: Bld, card?: string): string {
   const e = card ? CARDS.get(card)?.effect : undefined;
   const reach = e?.type === "garrison" ? `range ${(e.weapon.range_m * b.scale).toFixed(0)} m around the building`
-    : e?.type === "broadcast" || e?.type === "garrison_buff" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m around the building`
-    : e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m`
+    : e?.type === "broadcast" || e?.type === "garrison_buff" || e?.type === "repair" ? `radius ${(e.radius_m * b.scale).toFixed(0)} m around the building`
     : e?.type === "shelter" || e?.type === "training" ? `shelters ${Math.round(e.capacity * b.scale)}`
     : e?.type === "income" ? `+${Math.floor(e.supply * b.scale)} supply a wave`
     : `garrison range ×${b.scale}`;
@@ -248,6 +247,9 @@ interface Selection {
   /** A building card: the building at `hover` (the core's `pick`, as a
    *  click would), or -1; its band scales the targeting ring. */
   hoverBuilding: number;
+  /** An engineer corps over `hoverBuilding`: the cells of the fence
+   *  segments it would repair (the core's `repair_cover`). */
+  hoverCover: Pt[];
   /** Fence: placed length of the clicked corners alone (what Confirm plays). */
   placedInfo: { length: number | null; error: string | null } | null;
   /** Fence: corner clicks run one after another (each is checked first). */
@@ -896,7 +898,21 @@ async function pickHoverBuilding(s: Selection, p: number[]) {
   } catch {
     return; // the match stopped
   }
-  if (sel === s && s.hover === p) s.hoverBuilding = building; // drawn next frame
+  if (sel !== s || s.hover !== p) return;
+  s.hoverBuilding = building; // drawn next frame
+  const e = CARDS.get(s.card.card)?.effect;
+  if (e?.type !== "repair" || building < 0) {
+    s.hoverCover = [];
+    return;
+  }
+  let cells: number[];
+  try {
+    cells = ((await query({ q: "repair_cover", building, radius: e.radius_m })) as Extract<QueryResult, { q: "repair_cover" }>).cells;
+  } catch {
+    return;
+  }
+  const [w, c] = [level!.gridW, level!.cell];
+  if (sel === s && s.hover === p) s.hoverCover = cells.map((i) => ({ x: ((i % w) + 0.5) * c, y: (Math.floor(i / w) + 0.5) * c }));
 }
 map.on("mouseout", () => {
   if (!sel?.hover) return;
@@ -951,7 +967,7 @@ function selectCard(i: number) {
   }
   inspected = null;
   updateInspect();
-  sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false, order: c.choices.map((_, j) => j), pick: null };
+  sel = { handIndex: i, card: c, picked: [], gates: [], draft: null, draftInfo: null, hover: null, hoverBuilding: -1, hoverCover: [], placedInfo: null, cornerQueue: Promise.resolve(), refusal: null, busy: false, order: c.choices.map((_, j) => j), pick: null };
   // Patrol routes are dragged (no panning meanwhile); fence corners are
   // clicks, so a drag still pans the map.
   if (c.target === "polyline" && !isFence(sel)) map.dragPan.disable();
@@ -1331,15 +1347,17 @@ function frame() {
 // Layer data derived from placements, rebuilt only when the arrays change so
 // deck.gl doesn't re-process unchanged layers every frame.
 type Pt = { x: number; y: number };
-/** A fence or gate cell; `wall`: on an OSM wall (drawn apart from the player's fences). */
-type FenceCell = Pt & { hp: number; wall: boolean };
+/** A fence or gate cell; `wall`: on an OSM wall (drawn apart from the player's fences);
+ *  `repaired`: in a segment placed engineer corps repair. */
+type FenceCell = Pt & { hp: number; wall: boolean; repaired: boolean };
 let pdCache: {
   t: F32 | null;
   f: F32 | null;
   s: Structure[] | null;
   garrisonData: Bld[];
-  /** Garrison buffs' buildings and their reach: the building grown by the
-   *  radius (DECISIONS.md, "Garrison buffs"). */
+  /** Buff buildings and, for garrison buffs and engineer corps, their
+   *  reach: the building grown by the radius (DECISIONS.md, "Garrison
+   *  buffs", "Engineers repair by segment"). */
   buffData: (Bld & { rings: number[][][] })[];
   shelterData: Bld[];
   /** Broadcast stations' buildings and their reach: the building grown
@@ -1355,6 +1373,8 @@ let pdCache: {
   unitData: Pt[];
   fenceData: FenceCell[];
   gateData: FenceCell[];
+  /** Fence and gate cells placed engineer corps repair. */
+  repairedData: FenceCell[];
   junkData: Pt[];
   corridorData: Pt[];
 } = {
@@ -1371,6 +1391,7 @@ let pdCache: {
   unitData: [],
   fenceData: [],
   gateData: [],
+  repairedData: [],
   junkData: [],
   corridorData: [],
 };
@@ -1417,18 +1438,22 @@ function placementData() {
     pdCache.buffData = structures.flatMap((s) => {
       const e = CARDS.get(s.card)?.effect;
       if (s.kind.type !== "buff") return [];
-      // Every buff building is drawn; only a garrison buff has a reach.
+      // Every buff building is drawn; garrison buffs and engineers have a reach.
       const b = buildings[s.kind.building];
-      return [{ ...b, rings: e?.type === "garrison_buff" ? reachRings(b.polygon, e.radius_m * b.scale, 0) : [] }];
+      return [{ ...b, rings: e?.type === "garrison_buff" || e?.type === "repair" ? reachRings(b.polygon, e.radius_m * b.scale, 0) : [] }];
     });
   }
   if (pdCache.f !== fences) {
     const fenceData: FenceCell[] = [];
     const gateData: FenceCell[] = [];
-    for (let i = 0; i < fences.length; i += 4) (fences[i + 3] % 2 ? gateData : fenceData).push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2], wall: fences[i + 3] >= 2 });
+    for (let i = 0; i < fences.length; i += 4) {
+      const f = fences[i + 3];
+      (f & 1 ? gateData : fenceData).push({ x: fences[i], y: fences[i + 1], hp: fences[i + 2], wall: (f & 2) > 0, repaired: (f & 4) > 0 });
+    }
     pdCache.f = fences;
     pdCache.fenceData = fenceData;
     pdCache.gateData = gateData;
+    pdCache.repairedData = fenceData.concat(gateData).filter((d) => d.repaired);
   }
   return pdCache;
 }
@@ -1505,7 +1530,7 @@ function fogPolygons() {
 
 function renderLayers(pos: F32, col: U8) {
   if (!level || !geo) return;
-  const { garrisonData, buffData, shelterData, broadcastData, hp, occupancy, towerData, unitData, fenceData, gateData, junkData, corridorData } = placementData();
+  const { garrisonData, buffData, shelterData, broadcastData, hp, occupancy, towerData, unitData, fenceData, gateData, repairedData, junkData, corridorData } = placementData();
   // Broadcast stations still standing: their reach is drawn.
   const broadcastReach = broadcastData.filter((d) => hp.get(d.index)![0] > 0);
   const buffRangeData = buffData.filter((b) => b.rings.length > 0);
@@ -1516,6 +1541,9 @@ function renderLayers(pos: F32, col: U8) {
   const pickedSet = new Set(sel?.picked ?? []);
   const inspectedCells = inspectedFenceCells();
   const reach = targetingRing();
+  // Fence segments engineers repair: the placed ones', then the targeted one's.
+  const repairPreview = reach && sel ? sel.hoverCover : [];
+  const repairCover: Pt[] = repairPreview.length ? [...repairedData, ...repairPreview] : repairedData;
   const layers: unknown[] = [
     // Under the fog: the parts of a line beyond the revealed rings are dimmed.
     slowLines.length > 0 &&
@@ -1717,6 +1745,23 @@ function renderLayers(pos: F32, col: U8) {
         ],
         getFillColor: (d: { hp: number }) => gateColor(d.hp),
       }),
+    repairCover.length > 0 &&
+      new PolygonLayer({
+        ...g,
+        id: "repair-cover",
+        data: repairCover,
+        getPolygon: (d: Pt) => [
+          [d.x - half, d.y - half],
+          [d.x + half, d.y - half],
+          [d.x + half, d.y + half],
+          [d.x - half, d.y + half],
+        ],
+        filled: false,
+        stroked: true,
+        // Buff teal, like the engineers' building and reach.
+        getLineColor: [63, 184, 176, 230],
+        lineWidthMinPixels: 1.5,
+      }),
     spikeData.length > 0 &&
       new SolidPolygonLayer({
         ...g,
@@ -1897,7 +1942,7 @@ function renderLayers(pos: F32, col: U8) {
       new PolygonLayer({
         ...g,
         id: "reach",
-        // A garrison, broadcast or buff card over a building: its reach from the walls, then the dead zone (darkened).
+        // A garrison, broadcast, buff or engineer card over a building: its reach from the walls, then the dead zone (darkened).
         data: reach.outlines,
         getPolygon: (d: number[][]) => d,
         stroked: true,
@@ -1931,6 +1976,7 @@ function renderLayers(pos: F32, col: U8) {
     broadcastRanges: broadcastReach.map((d) => ({ building: d.index, ring: d.ring })),
     buffs: buffData.map((b) => b.index),
     buffRanges: buffRangeData.map((b) => ({ building: b.index, rings: b.rings })),
+    repairCover: { placed: repairedData.length, preview: repairPreview.length },
     ditchesBurning: ditchData.filter((d) => d.lit).length,
     occupancy: Object.fromEntries(shelterData.map((b) => [b.index, occupancyText(occupancy.get(b.index)!)])),
     safeAreaCells: safeAreaImage ? safeAreaCells.length : 0,
@@ -1942,7 +1988,7 @@ function renderLayers(pos: F32, col: U8) {
   overlay.setProps({ layers: layers as never });
 }
 // What the last frame drew (the test hook reads it).
-let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], broadcastRanges: [], buffs: [], buffRanges: [], ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
+let drawn: Drawn = { layers: [], fogRadius: { revealed: 0, next: 0 }, agents: 0, reach: null, ranges: [], broadcastRanges: [], buffs: [], buffRanges: [], repairCover: { placed: 0, preview: 0 }, ditchesBurning: 0, occupancy: {}, safeAreaCells: 0, wallCells: 0, wallGateCells: 0, gateCells: 0, slowLines: [0, 0, 0] };
 
 // Kind colours of the targeting ring (style.css's `--kc` for .hcard).
 const KIND_RGB: Record<CardKind, [number, number, number]> = {
@@ -1959,8 +2005,8 @@ const KIND_RGB: Record<CardKind, [number, number, number]> = {
  *  or null: no card, a fence (drawn corner by corner), no pointer on the map,
  *  or a replay (read-only: nothing is targeted). A building card over a
  *  building: the range that building's band gives it (the core's rule),
- *  and for a garrison, broadcast station or garrison buff its reach from the walls
- *  (`outlines`, else a circle). */
+ *  and for a garrison, broadcast station, garrison buff or engineer corps its
+ *  reach from the walls (`outlines`, else a circle). */
 function targetingRing(): { at: number[]; radius: number; deadZone: number; outlines: number[][][]; rgb: [number, number, number] } | null {
   if (!sel?.hover || isFence(sel) || !inGame() || replay) return null;
   const def = CARDS.get(sel.card.card);
@@ -1968,11 +2014,11 @@ function targetingRing(): { at: number[]; radius: number; deadZone: number; outl
   if (!r) return null;
   const b = sel.card.target === "buildings" ? buildings[sel.hoverBuilding] : undefined;
   const radius = r.radius * (b?.scale ?? 1);
-  const outlines = b && (def.effect.type === "garrison" || def.effect.type === "broadcast" || def.effect.type === "garrison_buff") ? reachRings(b.polygon, radius, r.deadZone) : [];
+  const outlines = b && ["garrison", "broadcast", "garrison_buff", "repair"].includes(def.effect.type) ? reachRings(b.polygon, radius, r.deadZone) : [];
   return { at: sel.hover, radius, deadZone: r.deadZone, outlines, rgb: KIND_RGB[def.kind] };
 }
 
-/** A garrison's, broadcast station's or buff's reach on the map: its building
+/** A garrison's, broadcast station's, buff's or engineers' reach on the map: its building
  *  grown by the range, then by the dead zone if it has one. */
 function reachRings(polygon: number[][], range: number, deadZone: number): number[][][] {
   return deadZone > 0 ? [offsetOutline(polygon, range), offsetOutline(polygon, deadZone)] : [offsetOutline(polygon, range)];
@@ -2057,7 +2103,7 @@ worker.onmessage = (ev: MessageEvent<FromWorkerTagged>) => {
       slowLines = [];
       safeAreaCells = new Uint32Array(0);
       fogCache = null;
-      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], broadcastData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], junkData: [], corridorData: [] };
+      pdCache = { t: null, f: null, s: null, garrisonData: [], buffData: [], shelterData: [], broadcastData: [], hp: new Map(), occupancy: new Map(), towerData: [], unitData: [], fenceData: [], gateData: [], repairedData: [], junkData: [], corridorData: [] };
       $("fallback").hidden = !!shared;
       $("result").hidden = true;
       shownResult = null;

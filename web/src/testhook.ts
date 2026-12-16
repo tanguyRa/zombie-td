@@ -54,9 +54,13 @@ export interface Drawn {
   /** The buildings drawn as placed buffs (the teal "buffs" layer): every
    *  buff card, garrison buff or not. */
   buffs: number[];
-  /** Placed garrison buffs' reach as drawn (the "buff-ranges" layer):
+  /** Placed garrison buffs' and engineer corps' reach as drawn (the "buff-ranges" layer):
    *  their building grown by the radius. */
   buffRanges: { building: number; rings: number[][][] }[];
+  /** Fence and gate cells outlined as repaired by engineer corps (the
+   *  "repair-cover" layer): those placed engineers repair, and those the
+   *  engineer card being targeted would. */
+  repairCover: { placed: number; preview: number };
   /** Fuel ditch cells drawn burning (in flame colour). */
   ditchesBurning: number;
   /** The occupancy labels drawn on safe zones ("12/40"), by building. */
