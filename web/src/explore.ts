@@ -84,7 +84,7 @@ export function createExplore(opts: ExploreOptions) {
     style: STYLE_URL,
     center: [start.lon, start.lat],
     zoom: 15,
-    attributionControl: { compact: true },
+    attributionControl: false,
     // The controls' tooltips in the page's language.
     locale: {
       "NavigationControl.ZoomIn": translate("map.zoomIn"),
@@ -96,8 +96,14 @@ export function createExplore(opts: ExploreOptions) {
   });
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
-  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-  map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "bottom-right");
+  // The controls go in the page's layout grid (index.html's #map-ctrls), not
+  // in a corner of the map, so they never sit under a panel.
+  const attribution = new maplibregl.AttributionControl({ compact: true }).onAdd(map);
+  document.getElementById("map-ctrls")!.append(
+    new maplibregl.NavigationControl({ showCompass: false }).onAdd(map),
+    new maplibregl.GeolocateControl({ trackUserLocation: false }).onAdd(map),
+    attribution,
+  );
   const marker = new maplibregl.Marker({ color: "#e53935" });
   if (import.meta.env.DEV) (window as unknown as { __map: unknown }).__map = map;
 
@@ -250,6 +256,9 @@ export function createExplore(opts: ExploreOptions) {
     setActive(on: boolean) {
       active = on;
       if (map.isStyleLoaded()) setLabels(on);
+      // A match folds the attribution to its button, as dragging the map
+      // does, so the map controls' column stays narrow beside the hand.
+      if (!on) attribution.classList.remove("maplibregl-compact-show");
       render();
     },
     /// The pin on the map screen (a copy), or null.

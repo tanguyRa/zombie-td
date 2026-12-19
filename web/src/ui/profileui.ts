@@ -357,8 +357,8 @@ export class ProfileUi {
     (document.getElementById("explore") ?? document.body).appendChild(this.modal);
 
     // The payout of an abandoned (or fast-forwarded) match, on any screen.
-    this.payout = el("div", { id: "payout", class: "any-screen", hidden: "" });
-    document.body.appendChild(this.payout);
+    this.payout = el("div", { id: "payout", hidden: "" });
+    (document.getElementById("floats") ?? document.body).appendChild(this.payout);
     // The payout of a cleared match, inside the match result panel.
     this.rPayout = el("div", { id: "r-payout", hidden: "" });
     const resultCard = document.querySelector("#result .card");

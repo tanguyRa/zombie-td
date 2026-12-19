@@ -347,7 +347,7 @@ export class ReplayUi {
       el("ol", { id: "rv-checks" }),
       el("p", { id: "rv-verdict", class: "rv-verdict" }),
     );
-    document.body.appendChild(panel);
+    $("side-l").appendChild(panel);
     $("rv-pause").addEventListener("click", () => this.d.send({ type: "pause_toggle" }));
     $("rv-step").addEventListener("click", () => this.d.send({ type: "replay_ctl", op: "step" }));
     $("rv-jump").addEventListener("click", () => this.d.send({ type: "replay_ctl", op: "jump", wave: Number(jump.value) }));

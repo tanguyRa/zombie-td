@@ -41,7 +41,7 @@ button.on { background: #34506e; border-color: #4a7ab0; }
 .seg button:last-child { border-radius: 0 7px 7px 0; }
 .badge { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #5a4610; color: #ffe08a; }
 
-aside { position: absolute; z-index: 4; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+aside { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .tool { display: flex; justify-content: space-between; align-items: center; text-align: left; }
 .tool .left { color: var(--text-2); font-variant-numeric: tabular-nums; }
 kbd { font: 11px ui-monospace, monospace; color: var(--text-2); }
@@ -68,11 +68,11 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .card { background: #1b1d21; border: 1px solid var(--line); border-radius: 14px; padding: 22px 24px; min-width: 300px; }
 .card h2 { margin: 0 0 14px; font-size: 22px; }
 .card dl { margin-bottom: 18px; font-size: 15px; }
-#district { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); background: var(--panel); border: 1px solid var(--line); color: var(--text); padding: 8px 14px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
+#district { display: flex; align-items: center; gap: 10px; max-width: 100%; background: var(--panel); border: 1px solid var(--line); color: var(--text); padding: 8px 14px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
 #district[hidden], #district progress[hidden], #district button[hidden] { display: none; }
 #district[data-state="failed"] { background: #3a1f1f; border-color: #6b2f2f; color: #ffd0d0; }
 #district progress { width: 120px; }
-#toast { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 11; background: #3a1f1f; border: 1px solid #6b2f2f; color: #ffd0d0; padding: 8px 14px; border-radius: 8px; }
+#toast { max-width: 100%; background: #3a1f1f; border: 1px solid #6b2f2f; color: #ffd0d0; padding: 8px 14px; border-radius: 8px; }
 #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-2); z-index: 6; background: rgba(17, 18, 20, 0.3); pointer-events: none; }
 #loading .card { pointer-events: auto; }
 .prep { min-width: 320px; max-width: 420px; text-align: center; }
@@ -83,11 +83,9 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- screens ---------- */
-body[data-screen="explore"] > :not(#explore):not(#toast):not(#map):not(.any-screen) { display: none !important; }
-body[data-screen="game"] > #explore { display: none; }
-#explore { position: absolute; inset: 0; pointer-events: none; }
-#explore > * { pointer-events: auto; }
-.explore-panel { position: absolute; top: 16px; left: 16px; width: min(420px, calc(100vw - 32px)); z-index: 2; }
+body[data-screen="explore"] > :not(#ui):not(#map),
+body[data-screen="explore"] :is(#hud, #debug, #district) { display: none !important; }
+body[data-screen="game"] #explore { display: none; }
 .searchbox { display: flex; background: #fff; border-radius: 24px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); overflow: hidden; }
 .searchbox input { flex: 1; border: 0; padding: 12px 18px; font: inherit; font-size: 15px; color: #202124; background: transparent; outline: none; min-width: 0; }
 .searchbox button { border: 0; border-radius: 0; background: #1a73e8; color: #fff; padding: 0 18px; font-weight: 600; }
@@ -98,7 +96,7 @@ body[data-screen="game"] > #explore { display: none; }
 #results button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; border-radius: 0; background: transparent; color: #202124; padding: 8px 18px; text-align: left; }
 #results button:hover { background: #f1f3f4; }
 #results button span { color: #5f6368; font-size: 12px; }
-.pick-card { position: absolute; left: 16px; bottom: 32px; width: min(360px, calc(100vw - 32px)); z-index: 2; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.35); }
+.pick-card { width: 360px; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.35); }
 .brand-lg { font-weight: 800; font-size: 20px; }
 .brand-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .pick-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); }
@@ -117,12 +115,10 @@ body[data-screen="game"] > #explore { display: none; }
    hand fanned at the bottom edge, compact floating panels at the top
    centre, the menu under the top-left panel, the debug panel on the right. */
 svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.panel { position: absolute; z-index: 4; background: var(--slate); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--slate-line); border-radius: 12px; }
+.panel { z-index: 4; background: var(--slate); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--slate-line); border-radius: 12px; }
 .corner { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 999px; font: 600 15px/1.1 var(--cond); font-variant-numeric: tabular-nums; }
-#c-wave { top: 12px; left: 12px; padding: 6px 8px 6px 6px; }
-#c-pop { top: 12px; right: 12px; }
-#c-supply { bottom: 12px; left: 12px; }
-#c-piles { position: absolute; z-index: 4; right: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; }
+#c-wave { padding: 6px 8px 6px 6px; }
+#c-piles { z-index: 4; display: flex; gap: 8px; align-items: center; }
 .ring { width: 52px; height: 52px; flex: none; }
 .ring circle { fill: none; stroke-width: 5; }
 .ring .ring-bg { stroke: rgba(255, 255, 255, 0.12); }
@@ -144,21 +140,17 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .res { display: inline-flex; align-items: center; gap: 6px; color: var(--supply); font: 700 22px/1 var(--cond); }
 .res svg.i { width: 22px; height: 22px; }
 #mulligan { display: inline-flex; align-items: center; gap: 6px; }
-.mini { position: static; gap: 5px; padding: 8px 10px; }
+.mini { gap: 5px; padding: 8px 10px; }
 #start.fab { width: 84px; height: 84px; border-radius: 50%; padding: 6px; background: #d7472f; border: 2px solid #f07a5f; color: #fff; font: 700 16px/1.05 var(--cond); text-transform: uppercase; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
 #start.fab:hover:not(:disabled) { background: #e2553c; }
 #start.fab.running { background: #4a2a24; border-color: #7a3a2e; opacity: 0.85; }
 .float-panel { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
-#menu-panel { top: 76px; left: 12px; z-index: 7; width: 260px; }
+#menu-panel { width: 260px; max-width: 100%; }
 #menu-panel .row { align-items: center; }
 #menu-panel .row button { flex: none; white-space: nowrap; }
 #seed { width: 100%; }
 .place { color: var(--text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#floats { position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%); width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-#floats .float-panel { position: static; pointer-events: auto; }
-#debug { top: 76px; right: 12px; width: 250px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-/* The map's zoom, locate and attribution controls clear the Start wave button. */
-body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
+#debug { width: 250px; max-width: 100%; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #debug h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); margin: 0; }
 /* The shared tooltip (ui/tooltip.ts): above its target, kept inside the viewport. */
 #tip { position: fixed; z-index: 50; max-width: 280px; padding: 10px 12px; border-radius: 10px; background: #f4f2ec; color: #16181a; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); pointer-events: none; font: 400 14px/1.4 var(--body); }
@@ -173,16 +165,17 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
    the invisible zone along the bottom edge (::before, wider than the fan) or
    keyboard focus on a card or one of its icons opens it; the card under the
    pointer or holding the focus straightens, grows and comes to the front. hand.ts sets each card's offset from the
-   middle card (--o) and the outer cards' (--omax). The hand clips what is
-   off screen, so focusing a resting card never scrolls the page. */
+   middle card (--o) and the outer cards' (--omax). The hand is its layout
+   cell (between the bottom corner panels, down to the window's bottom edge)
+   and clips what is outside it, so focusing a resting card never scrolls
+   the page. */
 /* --step, the gap between card centres: cw·0.78, less when the open fan
-   would reach the bottom corners. Each side keeps 290px for them (#c-piles,
-   the wider, is about 270px wide at 12px from the edge); the outer card's
-   tilted box reaches at most 0.75·cw past its centre (7 cards). */
-#hand { --cw: clamp(150px, 13vw, 184px); --step: clamp(var(--cw) * 0.25, (50vw - 290px - var(--cw) * 0.75) / max(var(--omax), 1), var(--cw) * 0.78);
-  position: absolute; inset: 0; z-index: 3; overflow: clip; pointer-events: none; }
-#hand::before { content: ""; position: absolute; left: 50%; bottom: 0; height: 90px; pointer-events: auto; transform: translateX(-50%);
-  width: calc(2 * (var(--omax) * var(--step) + var(--cw) / 2 + 60px)); }
+   would leave the hand's cell (50cqw from the middle, the cards' query
+   container being the hand); the outer card's tilted box reaches at most
+   0.75·cw past its centre (7 cards). */
+#hand { --cw: clamp(150px, 13vw, 184px); --step: clamp(var(--cw) * 0.25, (50cqw - var(--cw) * 0.75) / max(var(--omax), 1), var(--cw) * 0.78);
+  position: relative; container-type: inline-size; z-index: 3; overflow: clip; pointer-events: none; }
+#hand::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 90px; pointer-events: auto; }
 #hand:hover::before, #hand:has(:focus-visible)::before { height: calc(var(--cw) * 1.4 + 30px); }
 /* Poster cards: full-bleed picture in a thin frame tinted by kind, cost
    hexagon top left, phase top right, kind icon + name + rarity gem and the
@@ -245,7 +238,7 @@ body[data-screen="game"] .maplibregl-ctrl-bottom-right { bottom: 104px; }
 .card .row { flex-wrap: wrap; }
 
 /* ---- replay viewer (T8) */
-#replay-panel { top: 76px; left: 12px; width: 260px; max-height: calc(100vh - 230px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+#replay-panel { width: 260px; max-width: 100%; display: flex; flex-direction: column; gap: 8px; }
 #replay-panel[hidden] { display: none; }
 #replay-panel h2, #replay-panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-2); margin: 4px 0 0; }
 #replay-panel .help { margin: 0; font-size: 12px; color: var(--text-2); }
@@ -258,7 +251,8 @@ body[data-replay="1"] #mulligan,
 body[data-replay="1"] #menu-panel .row,
 body[data-replay="1"] #retry,
 body[data-replay="1"] #restart,
-body[data-replay="1"] #floats,
+body[data-replay="1"] #targeting,
+body[data-replay="1"] #inspect,
 body[data-replay="1"] #result { display: none !important; }
 .hcard.readonly { cursor: default; }
 .rv-progress { height: 6px; background: #2a2d33; border-radius: 3px; overflow: hidden; }
@@ -280,3 +274,68 @@ body[data-replay="1"] #result { display: none !important; }
 #rp-loaded { margin: 0 0 8px; padding-left: 18px; font-size: 12px; }
 #replay-picker .hint { min-height: 0; }
 .hist-buttons { display: flex; gap: 6px; }
+
+/* ---------- Layout ----------
+   One grid over the map (index.html's #ui) holds every panel of both
+   screens, so the browser keeps them clear of each other at any window
+   size: no panel is placed by offsets from the window's edges. #explore,
+   #hud and (wide) .hud-top and .hud-bottom only group a screen's panels:
+   their children are the grid items. Only modals, the loading card, the
+   tooltip and the hand's open cards lie over other panels.
+   Wide: a side column on each side, as wide as its widest panel, the centre
+   column takes the rest; rows: top bar, middle, bottom bar. The search box
+   and the corner panels sit in the corners, the notices (#floats) at the
+   top of the centre column under the top bar, the menu and replay panel (#side-l) under the top-left corner,
+   the debug panel and map controls (#side-r) on the right, the hand in the
+   centre column down to the bottom edge, the pick card bottom left. */
+#ui { position: absolute; inset: 0; display: grid; gap: 8px 12px; padding: 12px; pointer-events: none;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 3fr) minmax(max-content, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, auto); }
+#explore, #hud, .hud-top, .hud-bottom { display: contents; }
+:where(#explore, #hud, .hud-top, .hud-bottom, #side-l, #side-r, #floats) > * { pointer-events: auto; }
+.explore-panel { grid-area: 1 / 1; width: 420px; max-width: 100%; }
+.pick-card { grid-area: 3 / 1; align-self: end; max-width: 100%; max-height: 100%; }
+/* A capped pick card scrolls; its rows keep their height. */
+.pick-card > * { flex-shrink: 0; }
+/* The top bar spans the row, so the side columns fit the bottom corners
+   and the hand gets the most room (the two top corners fit side by side
+   in any wide window). */
+#c-wave { grid-area: 1 / 1 / 2 / -1; justify-self: start; align-self: start; }
+#c-pop { grid-area: 1 / 1 / 2 / -1; justify-self: end; align-self: start; }
+#c-supply { grid-area: 3 / 1; justify-self: start; align-self: end; }
+#c-piles { grid-area: 3 / 3; justify-self: end; align-self: end; }
+/* The hand reaches the window's bottom edge, through #ui's padding. */
+#hand { grid-column: 2; grid-row: 2 / 4; margin-bottom: -12px; }
+/* The notices show over modals too (the district banner's Retry loading
+   over the wave result), as the banner, toast and payout always did. */
+#floats { grid-area: 2 / 2; justify-self: center; align-self: start; z-index: 12; width: min(460px, 100%); max-height: 100%;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+#floats > .float-panel { width: min(320px, 100%); }
+#side-l, #side-r { z-index: 7; min-height: 0; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+#side-l { grid-area: 2 / 1; align-items: flex-start; overflow-y: auto; }
+#side-r { grid-area: 2 / 3; align-items: flex-end; }
+body[data-screen="explore"] #side-r { grid-row: 2 / 4; }
+#map-ctrls { margin-top: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+#map-ctrls:empty { display: none; }
+/* The attribution wraps rather than widen its column. */
+#map-ctrls .maplibregl-ctrl-attrib { max-width: 240px; }
+/* Narrow (phones, small tablets): one column. The corner panels wrap in a
+   top and a bottom bar, the notices go under the top bar, the hand fills
+   the middle above the bottom bar beside the map controls, the menu over it. */
+@media (max-width: 999px) {
+  #ui { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr) minmax(0, auto); }
+  .hud-top, .hud-bottom { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; pointer-events: none; }
+  .hud-top { grid-row: 1; align-items: flex-start; }
+  .hud-bottom { grid-row: 4; align-items: flex-end; }
+  #c-pop, #c-piles { margin-left: auto; }
+  .explore-panel { grid-area: 1 / 1 / 2 / -1; justify-self: start; width: min(420px, 100%); }
+  #floats { grid-area: 2 / 1 / 3 / -1; }
+  #side-l { grid-area: 3 / 1; }
+  #side-r, body[data-screen="explore"] #side-r { grid-area: 3 / 2; }
+  /* Smaller cards on a phone, so a five-card fan fits beside the map controls. */
+  #hand { grid-area: 3 / 1; margin-bottom: 0; --cw: clamp(120px, 34vw, 150px); }
+  .pick-card { grid-area: 4 / 1 / 5 / -1; width: min(360px, 100%); max-height: 50dvh; }
+  /* While the search results show, they take the pick card's room. */
+  #explore:has(#results:not([hidden])) .pick-card { display: none; }
+  #results { max-height: 60dvh; }
+}

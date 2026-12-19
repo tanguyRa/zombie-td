@@ -8,29 +8,6 @@
   <body data-screen="explore">
     <div id="map"></div>
 
-    <section id="explore">
-      <div class="explore-panel">
-        <form id="search" class="searchbox" role="search">
-          <input id="search-q" type="search" placeholder="Search an address or place" autocomplete="off" aria-label="Search an address or place" data-t-placeholder="map.search" data-t-label="map.search" />
-          <button type="submit" aria-label="Search" data-t="map.searchButton" data-t-label="map.searchButton">Search</button>
-        </form>
-        <ul id="results" hidden></ul>
-      </div>
-      <div class="pick-card">
-        <div class="brand-row"><div class="brand-lg">Zombie&nbsp;TD</div><select id="lang"></select></div>
-        <div class="pick-label" data-t="map.pickLabel">Outbreak location</div>
-        <div id="pick-name" class="pick-name"></div>
-        <p class="pick-note" data-t="map.pickNote">The play area is 1.3 km around the pin (wave 8's ring); its buildings stream from OpenStreetMap while you play.</p>
-        <button id="go" class="primary big-btn" data-t="map.start">Start here</button>
-        <div class="pick-label" data-t="map.presets">Or play a built-in level</div>
-        <div id="presets" class="chips"></div>
-        <button id="open-replay" class="small" title="Play back a run record (yours from the match history, or a file) with its hash checks" data-t="map.openReplay" data-t-title="map.openReplayTip">Open a replay…</button>
-      </div>
-    </section>
-
-    <!-- The match overlay (Peek layout): four corner panels over a full-screen
-         map, a menu, a debug panel hidden by default, and compact floating
-         targeting and inspect panels at the top centre. -->
     <!-- The overlay's own icons; supply and exile come from the card sprite (ui/icons.ts). -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="i-civ" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3" /><path d="M6 21v-3a6 6 0 0 1 12 0v3" /></symbol>
@@ -42,90 +19,129 @@
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></symbol>
     </svg>
 
-    <div id="c-wave" class="panel corner">
-      <svg id="h-gauge" class="ring" viewBox="0 0 46 46" role="img" tabindex="0">
-        <circle cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-bg" />
-        <circle id="h-saved-arc" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-fill" stroke-dasharray="0 100" />
-        <circle id="h-line" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-line" stroke-dasharray="1 100" stroke-dashoffset="-14.5" />
-        <text id="h-saved" x="23" y="27.5" text-anchor="middle">–</text>
-      </svg>
-      <div class="wave-text">
-        <b id="h-wave-row" tabindex="0"><span data-t="match.wave">Wave</span> <span id="h-wave">–</span></b>
-        <small><span id="phase" class="phase" data-t="match.phase.loading">Loading</span> <span id="h-time" class="time">0:00</span></small>
-        <small id="h-fatigue-row" tabindex="0" data-t-tip="match.staminaTip"><span data-t="match.stamina">Stamina</span> <span id="h-fatigue">–</span></small>
-      </div>
-      <button id="menu" class="icon-btn" data-t-tip="match.menuTip" data-t-label="match.menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#ico-menu" /></svg></button>
-    </div>
-
-    <div id="menu-panel" class="panel float-panel" hidden>
-      <div id="place" class="place"></div>
-      <div class="row">
-        <label data-t-title="match.seedTip"><span data-t="match.seed">Seed</span> <input id="seed" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" value="1" /></label>
-        <button id="new-match" data-t-title="match.newMatchTip" data-t="match.newMatch">New match</button>
-      </div>
-      <button id="retry" data-t-title="match.retryTip" data-t="match.retry">Retry wave</button>
-      <button id="restart" data-t-title="match.restartTip" data-t="match.restart">Restart match</button>
-      <button id="back" data-t-title="match.back" data-t="match.back">Back to the map</button>
-      <p class="help"><span data-t="match.retries">Retries</span> <span id="h-retries">–</span> · <span data-t="match.killed">Zombies killed</span> <span id="h-dead">–</span></p>
-    </div>
-
-    <div id="c-pop" class="panel corner">
-      <span class="cnt civ" tabindex="0" data-t-tip="match.civTip"><svg class="i"><use href="#ico-civ" /></svg><span id="h-civ">–</span></span>
-      <span class="cnt inf" tabindex="0" data-t-tip="match.infTip"><svg class="i"><use href="#ico-infected" /></svg><span id="h-inf">–</span></span>
-      <span class="cnt zom" tabindex="0" data-t-tip="match.zomTip"><svg class="i"><use href="#ico-zombie" /></svg><span id="h-zom">–</span></span>
-      <span class="sep"></span>
-      <button id="pause">Pause</button>
-      <div class="seg" data-t-label="match.speed"><button id="speed-1">1×</button><button id="speed-2">2×</button><button id="speed-4">4×</button></div>
-    </div>
-
-    <div id="c-supply" class="panel corner">
-      <span id="h-supply-row" class="res" tabindex="0"><svg class="i"><use href="#ico-supply" /></svg><span id="h-supply">–</span></span>
-      <button id="mulligan"><svg class="i"><use href="#ico-swap" /></svg><span id="mulligan-label">Mulligan</span></button>
-    </div>
-
-    <div id="c-piles">
-      <span id="h-deck-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-deck" /></svg><span id="h-deck">–</span></span>
-      <span id="h-discard-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-discard" /></svg><span id="h-discard">–</span></span>
-      <span id="h-exile-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-exile" /></svg><span id="h-exile">–</span></span>
-      <button id="start" class="fab">Start wave</button>
-    </div>
-
-    <div id="floats">
-      <div id="targeting" class="panel float-panel" hidden>
-        <div id="sel-name" class="sel-name"></div>
-        <p id="hint" class="hint"></p>
-        <ol id="sel-choices" class="choices" hidden></ol>
-        <div class="row">
-          <button id="sel-place" class="primary" hidden>Place</button>
-          <button id="sel-cancel"><span data-t="match.cancel">Cancel</span> <kbd>Esc</kbd></button>
+    <!-- The page's one layout grid (style.css, "Layout"): every panel of both
+         screens is a grid item, so the browser places them clear of each other
+         at any size; only modals, the loading card and the tooltip lie over it. -->
+    <div id="ui">
+      <section id="explore">
+        <div class="explore-panel">
+          <form id="search" class="searchbox" role="search">
+            <input id="search-q" type="search" placeholder="Search an address or place" autocomplete="off" aria-label="Search an address or place" data-t-placeholder="map.search" data-t-label="map.search" />
+            <button type="submit" aria-label="Search" data-t="map.searchButton" data-t-label="map.searchButton">Search</button>
+          </form>
+          <ul id="results" hidden></ul>
+        </div>
+        <div class="pick-card">
+          <div class="brand-row"><div class="brand-lg">Zombie&nbsp;TD</div><select id="lang"></select></div>
+          <div class="pick-label" data-t="map.pickLabel">Outbreak location</div>
+          <div id="pick-name" class="pick-name"></div>
+          <p class="pick-note" data-t="map.pickNote">The play area is 1.3 km around the pin (wave 8's ring); its buildings stream from OpenStreetMap while you play.</p>
+          <button id="go" class="primary big-btn" data-t="map.start">Start here</button>
+          <div class="pick-label" data-t="map.presets">Or play a built-in level</div>
+          <div id="presets" class="chips"></div>
+          <button id="open-replay" class="small" title="Play back a run record (yours from the match history, or a file) with its hash checks" data-t="map.openReplay" data-t-title="map.openReplayTip">Open a replay…</button>
+        </div>
+      </section>
+      <!-- The match overlay (Peek layout): four corner panels over a full-screen
+           map, a menu, a debug panel hidden by default, and compact floating
+           targeting and inspect panels at the top centre. -->
+      <div id="hud">
+        <div class="hud-top">
+          <div id="c-wave" class="panel corner">
+            <svg id="h-gauge" class="ring" viewBox="0 0 46 46" role="img" tabindex="0">
+              <circle cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-bg" />
+              <circle id="h-saved-arc" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-fill" stroke-dasharray="0 100" />
+              <circle id="h-line" cx="23" cy="23" r="19" pathLength="100" transform="rotate(-90 23 23)" class="ring-line" stroke-dasharray="1 100" stroke-dashoffset="-14.5" />
+              <text id="h-saved" x="23" y="27.5" text-anchor="middle">–</text>
+            </svg>
+            <div class="wave-text">
+              <b id="h-wave-row" tabindex="0"><span data-t="match.wave">Wave</span> <span id="h-wave">–</span></b>
+              <small><span id="phase" class="phase" data-t="match.phase.loading">Loading</span> <span id="h-time" class="time">0:00</span></small>
+              <small id="h-fatigue-row" tabindex="0" data-t-tip="match.staminaTip"><span data-t="match.stamina">Stamina</span> <span id="h-fatigue">–</span></small>
+            </div>
+            <button id="menu" class="icon-btn" data-t-tip="match.menuTip" data-t-label="match.menu" aria-expanded="false" aria-controls="menu-panel"><svg class="i"><use href="#ico-menu" /></svg></button>
+          </div>
+          <div id="c-pop" class="panel corner">
+            <span class="cnt civ" tabindex="0" data-t-tip="match.civTip"><svg class="i"><use href="#ico-civ" /></svg><span id="h-civ">–</span></span>
+            <span class="cnt inf" tabindex="0" data-t-tip="match.infTip"><svg class="i"><use href="#ico-infected" /></svg><span id="h-inf">–</span></span>
+            <span class="cnt zom" tabindex="0" data-t-tip="match.zomTip"><svg class="i"><use href="#ico-zombie" /></svg><span id="h-zom">–</span></span>
+            <span class="sep"></span>
+            <button id="pause">Pause</button>
+            <div class="seg" data-t-label="match.speed"><button id="speed-1">1×</button><button id="speed-2">2×</button><button id="speed-4">4×</button></div>
+          </div>
+        </div>
+        <div id="side-l">
+          <div id="menu-panel" class="panel float-panel" hidden>
+            <div id="place" class="place"></div>
+            <div class="row">
+              <label data-t-title="match.seedTip"><span data-t="match.seed">Seed</span> <input id="seed" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" value="1" /></label>
+              <button id="new-match" data-t-title="match.newMatchTip" data-t="match.newMatch">New match</button>
+            </div>
+            <button id="retry" data-t-title="match.retryTip" data-t="match.retry">Retry wave</button>
+            <button id="restart" data-t-title="match.restartTip" data-t="match.restart">Restart match</button>
+            <button id="back" data-t-title="match.back" data-t="match.back">Back to the map</button>
+            <p class="help"><span data-t="match.retries">Retries</span> <span id="h-retries">–</span> · <span data-t="match.killed">Zombies killed</span> <span id="h-dead">–</span></p>
+          </div>
+        </div>
+        <div id="hand" data-t-label="match.hand"></div>
+        <div class="hud-bottom">
+          <div id="c-supply" class="panel corner">
+            <span id="h-supply-row" class="res" tabindex="0"><svg class="i"><use href="#ico-supply" /></svg><span id="h-supply">–</span></span>
+            <button id="mulligan"><svg class="i"><use href="#ico-swap" /></svg><span id="mulligan-label">Mulligan</span></button>
+          </div>
+          <div id="c-piles">
+            <span id="h-deck-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-deck" /></svg><span id="h-deck">–</span></span>
+            <span id="h-discard-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-discard" /></svg><span id="h-discard">–</span></span>
+            <span id="h-exile-row" class="panel corner mini" tabindex="0"><svg class="i"><use href="#ico-exile" /></svg><span id="h-exile">–</span></span>
+            <button id="start" class="fab">Start wave</button>
+          </div>
         </div>
       </div>
-      <div id="inspect" class="panel float-panel" hidden>
-        <div id="i-name" class="sel-name"></div>
-        <p id="i-info" class="hint"></p>
-        <div class="row">
-          <button id="i-repair">Repair</button>
-          <button id="i-pull">Pull down</button>
-          <button id="i-close" data-t="match.close">Close</button>
+      <!-- Notices at the top centre, on both screens: district loading, errors, the payout (ui/profileui.ts), the targeting and inspect panels. -->
+      <div id="floats">
+        <div id="district" role="status" aria-live="polite" hidden>
+          <span id="d-msg"></span>
+          <progress id="d-bar" max="1" value="0"></progress>
+          <button id="d-retry" class="primary" hidden data-t="match.retryLoading">Retry loading</button>
+        </div>
+        <div id="toast" hidden></div>
+        <div id="targeting" class="panel float-panel" hidden>
+          <div id="sel-name" class="sel-name"></div>
+          <p id="hint" class="hint"></p>
+          <ol id="sel-choices" class="choices" hidden></ol>
+          <div class="row">
+            <button id="sel-place" class="primary" hidden>Place</button>
+            <button id="sel-cancel"><span data-t="match.cancel">Cancel</span> <kbd>Esc</kbd></button>
+          </div>
+        </div>
+        <div id="inspect" class="panel float-panel" hidden>
+          <div id="i-name" class="sel-name"></div>
+          <p id="i-info" class="hint"></p>
+          <div class="row">
+            <button id="i-repair">Repair</button>
+            <button id="i-pull">Pull down</button>
+            <button id="i-close" data-t="match.close">Close</button>
+          </div>
         </div>
       </div>
-    </div>
-
-    <aside id="debug" class="panel" hidden aria-label="Debug">
-      <h2>Debug <kbd>D</kbd></h2>
-      <dl>
-        <dt>Sim ms/tick <small>last / p95</small></dt><dd id="h-sim">–</dd>
-        <dt>Render fps</dt><dd id="h-fps">–</dd>
-      </dl>
-      <div class="seg">
-        <button id="field-none" class="on">No field</button><button id="field-chase">Chase</button><button id="field-flee">Flee</button>
+      <div id="side-r">
+        <aside id="debug" class="panel" hidden aria-label="Debug">
+          <h2>Debug <kbd>D</kbd></h2>
+          <dl>
+            <dt>Sim ms/tick <small>last / p95</small></dt><dd id="h-sim">–</dd>
+            <dt>Render fps</dt><dd id="h-fps">–</dd>
+          </dl>
+          <div class="seg">
+            <button id="field-none" class="on">No field</button><button id="field-chase">Chase</button><button id="field-flee">Flee</button>
+          </div>
+          <label class="check"><input id="hash-toggle" type="checkbox" /> Spatial-hash grid</label>
+          <button id="fit">Frame level</button>
+          <span id="fallback" class="badge" hidden title="SharedArrayBuffer unavailable: positions are copied each tick">fallback mode</span>
+        </aside>
+        <!-- The map's controls (explore.ts). -->
+        <div id="map-ctrls"></div>
       </div>
-      <label class="check"><input id="hash-toggle" type="checkbox" /> Spatial-hash grid</label>
-      <button id="fit">Frame level</button>
-      <span id="fallback" class="badge" hidden title="SharedArrayBuffer unavailable: positions are copied each tick">fallback mode</span>
-    </aside>
-
-    <div id="hand" data-t-label="match.hand"></div>
+    </div>
 
     <div id="result" class="modal" hidden>
       <div class="card">
@@ -145,12 +161,6 @@
       </div>
     </div>
 
-    <div id="district" role="status" aria-live="polite" hidden>
-      <span id="d-msg"></span>
-      <progress id="d-bar" max="1" value="0"></progress>
-      <button id="d-retry" class="primary" hidden data-t="match.retryLoading">Retry loading</button>
-    </div>
-    <div id="toast" hidden></div>
     <div id="loading">
       <div class="card prep">
         <div class="spinner" id="prep-spin"></div>

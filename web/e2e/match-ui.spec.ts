@@ -258,6 +258,20 @@ test("tooltips: card keywords with the card's numbers on hover and focus, corner
   expect((await shownTip(page)).text).toBe("Deck: 15 cards left to draw.");
 });
 
+test("on a phone the panels of both screens stay apart, the map controls included", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/?test=1");
+  await page.waitForFunction(() => !!window.__zt);
+  // The map screen: the search box, the pick card and the map controls.
+  await expectApart(page, [".explore-panel", ".pick-card", "#map-ctrls"]);
+  await openLevel(page, MARAIS, 1);
+  await page.mouse.move(187, 300);
+  await expectApart(page, [...CORNERS, "#map-ctrls", "#hand"]);
+  // The menu opens beside the map controls, clear of the corner panels.
+  await openMenu(page);
+  await expectApart(page, [...CORNERS, "#map-ctrls", "#menu-panel"]);
+});
+
 test("the fanned hand: costs show at rest, whole cards when open, a hovered card leaves its neighbours", async ({ page }) => {
   await openLevel(page, MARAIS, 1);
   const vp = page.viewportSize()!;
@@ -272,9 +286,10 @@ test("the fanned hand: costs show at rest, whole cards when open, a hovered card
     .poll(() => page.locator("#hand .hcard .c-cost").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)))
     .toEqual([true, true, true, true, true]);
   expect((await cardBoxes(page)).some((b) => inside(b, vp))).toBe(false);
-  // The fan is centred.
+  // The fan is centred in the hand's layout cell, between the bottom corner panels.
   const rest = await cardBoxes(page);
-  expect((rest[0].x + rest[4].x + rest[4].w) / 2).toBeCloseTo(vp.width / 2, -1);
+  const hand = (await page.locator("#hand").boundingBox())!;
+  expect((rest[0].x + rest[4].x + rest[4].w) / 2).toBeCloseTo(hand.x + hand.width / 2, -1);
 
   // The pointer at the bottom edge opens it: every card whole on screen.
   await openHand(page);
@@ -327,7 +342,8 @@ test("the fanned hand: 1 to 7 cards, open, stay whole, centred and off the corne
     const open = await cardBoxes(page);
     const left = Math.min(...open.map((b) => b.x));
     const right = Math.max(...open.map((b) => b.x + b.w));
-    expect((left + right) / 2, `${n} cards centred`).toBeCloseTo(vp.width / 2, -1);
+    const hand = (await page.locator("#hand").boundingBox())!;
+    expect((left + right) / 2, `${n} cards centred in the hand's cell`).toBeCloseTo(hand.x + hand.width / 2, -1);
     for (let i = 0; i < n; i++) await expectApart(page, [...CORNERS, `#hand .hcard[data-index="${i}"]`]);
   }
 });

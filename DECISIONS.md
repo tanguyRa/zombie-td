@@ -3234,7 +3234,7 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   into a debug panel at the right, hidden by default: `D` toggles it in a
   match, `?debug=1` opens it. Players never see them.
 - **Targeting and inspect float at the top centre.** Both are compact
-  panels stacked under the top edge, between the top corners, so they
+  panels stacked under the top bar (see "One layout grid"), so they
   cover neither the corners nor the hand. A replay shows the same layout
   with every match-changing control hidden (Start, Pause, speeds,
   Mulligan, the menu's Retry, Restart and seed) and the replay panel
@@ -3281,17 +3281,17 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   `o = i - (n - 1) / 2` (set by `HandUi` as `--o`, and the outer cards'
   as `--omax`) and card width `cw = clamp(150px, 13vw, 184px)` (5:7): `x =
   o·step` from the centre, rotation `o·3.5°` about the bottom centre. The
-  step is the prototype's `cw·0.78`, cut down when the open fan would reach
-  the bottom corner panels: each side keeps 290 px for them (`#c-piles`,
-  the wider with three counters and the Start wave button, is about 270 px
-  at 12 px from the edge) and the outer card's tilted box reaches up to
-  `0.75·cw` past its centre, so `step ≤ (50vw − 290px − 0.75·cw) / omax`
-  (at 1280×800: 112 px for 5 cards, 75 px for 7), never under `0.25·cw`.
+  step is the prototype's `cw·0.78`, cut down when the open fan would leave
+  the hand's layout cell, between the bottom corner panels (see "One layout
+  grid"): the outer card's tilted box reaches up to `0.75·cw` past its
+  centre, so `step ≤ (50cqw − 0.75·cw) / omax`, `cqw` being the hand's
+  width, never under `0.25·cw`. On a phone (the narrow layout) cards are
+  `clamp(120px, 34vw, 150px)` wide, so five fit beside the map controls.
   A smaller step rather than smaller cards or narrower corners: the cards
   stay readable and the piles keep their row, and only full hands pay.
   At rest `y = cw·1.4 − 82px + o²·3px`, so about 82 px of the middle card
   shows and every cost stays on screen. Open (pointer in an invisible
-  zone along the bottom edge 60 px wider than the fan each side, which
+  zone along the bottom of the hand's cell, its full width, which
   grows to the cards' height once open; or keyboard focus in the hand,
   `:focus-visible`, so a mouse click leaves no hand open behind it)
   `y = (o² − omax²)·2px − 8px − |o|·cw·0.031`: the last term, not in the
@@ -3302,10 +3302,31 @@ calls `matchSetup()`, `startMatch()`, the tracker's `abandon()` /
   tooltip icons (else a neighbour could cover the icon): rotation 0, scale 1.2 from the bottom edge,
   `y = −14px`, in front; its neighbours do not move. Transitions 0.2 s,
   none under reduced motion. The selected card keeps its gold outline
-  only (no lift, which would fight the fan's transforms). The hand is a
-  full-screen `overflow: clip` layer under the corner panels, so focusing
-  a resting card never scrolls the page and the zone never takes a click
-  meant for a corner panel.
+  only (no lift, which would fight the fan's transforms). The hand's cell
+  is an `overflow: clip` box down to the window's bottom edge, so focusing
+  a resting card never scrolls the page, and it lies beside the corner
+  panels, so the zone never takes a click meant for one.
+- **One layout grid for both screens' panels.** Every panel of the map
+  screen and the match (search box, pick card, the four corners, the menu
+  and replay panel, the debug panel, the notices, the hand, and the map's
+  zoom, locate and attribution controls) is an item of one CSS grid over
+  the map (`#ui`, style.css "Layout"), placed by grid area, not by offsets
+  from the window's edges, so no panel covers another at any window size
+  (on a phone, the pick card covered the search results and the map
+  controls, and the top and bottom corners covered each other). `#explore`
+  and `#hud` stay as groups with `display: contents`. Wide (1000 px and
+  up): side columns as wide as their widest panel, the centre column for
+  the notices and the hand; rows top bar, middle, bottom bar. The top
+  corner panels span the top row (left and right), so the side columns fit
+  the bottom corners and the hand keeps about the room it had before. Narrow: one
+  column, the corner panels wrapping in a top and a bottom bar, the pick
+  card capped at half the screen (scrolling) and hidden while search
+  results show. The map controls are added with `onAdd` into `#map-ctrls`
+  instead of a map corner (`addControl`), and a match folds the
+  attribution to its button, as dragging the map does. The toast,
+  district banner and payout panel join the targeting and inspect panels
+  in the top-centre notices (`#floats`). Only modals, the loading card,
+  the tooltip and the hand's open cards lie over other panels.
 
 ## Golden games
 
