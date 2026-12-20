@@ -172,8 +172,13 @@ Work in a scratch directory and delete it at the end.
 
 ## 6. Go live
 
-Merge the branch into `main`. The workflow runs and the VPS fetches and
-builds. The first build is cold and can take several minutes; later ones
+Merge the branch into `main`. The first run fails with exit code 127
+(`deploy.sh: No such file or directory`), because the VPS checkout doesn't
+have the script yet and only the script updates the checkout. Bootstrap it
+once: `ssh <VPS_ALIAS> 'cd <CHECKOUT> && git pull --ff-only origin main'`
+(or do this right after merging, before the run starts). Then rerun the
+workflow (`gh run rerun <id>`) or push again; from then on the VPS fetches
+and builds by itself. The first build is cold and can take several minutes; later ones
 reuse Docker's build cache. Watch it with `gh run watch`, and confirm the
 site answers.
 
