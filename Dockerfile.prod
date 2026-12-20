@@ -2,7 +2,7 @@
 # web/server/main.ts (bundled to server-dist/main.js) on port 8080, the
 # SQLite database in /data. Build (from the repo root):
 #   docker build -f Dockerfile.prod -t zombie-td .
-# `make deploy` builds it for the VPS (linux/amd64) and pushes it.
+# deploy/deploy.sh builds it on the VPS on every push to main.
 # The build stages run on the build machine's own platform (the WASM and the
 # site are the same on every platform), only the runtime is per platform.
 

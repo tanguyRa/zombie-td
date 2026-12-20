@@ -252,16 +252,32 @@ builds the image, runs it on `PW_PORT` and removes it afterwards. With
 `ZT_NETWORK=1` it also checks that OpenFreeMap tiles and fonts, a Nominatim
 search and Overpass blocks load under the headers (real network).
 
-**Deploy** to the BigGer VPS, behind its Traefik:
+**Deploy.** Every push to `main` goes live on the BigGer VPS, behind its
+Traefik on `zombies.racinet.net`: `.github/workflows/deploy.yml` SSHes to
+the VPS, where that key can only run `deploy/deploy.sh`. The script, in the
+repo's checkout there (`/home/dev/workspace/perso/zombies-td`), brings it up
+to `origin/main`, builds the image (`zombie-td:<commit>` and
+`zombie-td:live`), restarts the stack of `deploy/compose.yml` on it and
+checks the server answers, putting the previous image back if it doesn't.
+`make deploy` runs the same script over your own SSH, for when Actions is
+down; the workflow's "Run workflow" button redeploys from GitHub. Sign in
+with Google reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from
+`deploy/.env` in the checkout (never committed).
 
-1. `make deploy` builds the image for `linux/amd64`, pushes it to
-   `registry.sizu.fr/sizu/zombie-td` (`:latest` and the commit), and prints
-   the commands to run on the VPS. It runs nothing there (`docker login
-   registry.sizu.fr` once first).
-2. On the VPS, once: copy `deploy/compose.yml` (Traefik router on
-   `zombies.racinet.net`, external network `traefik-public`, a volume on
-   `/data` for later) to the project's folder as `compose.yml`.
-3. There: `docker compose pull && docker compose up -d`.
+Set up once:
+
+1. `ssh-keygen -t ed25519 -N '' -f deploy_key -C zombie-td-deploy`.
+2. On the VPS, add to `~/.ssh/authorized_keys`:
+   `command="/home/dev/workspace/perso/zombies-td/deploy/deploy.sh",restrict`
+   followed by the content of `deploy_key.pub`.
+3. GitHub secrets (Settings, Secrets and variables, Actions):
+   `DEPLOY_SSH_KEY` (`deploy_key`), `DEPLOY_HOST` (`dev@<VPS address>`),
+   `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <VPS address>`). Then delete
+   `deploy_key`.
+
+To roll back by hand, on the VPS in the checkout (the last 5 commits'
+images are kept): `docker tag zombie-td:<commit> zombie-td:live && docker
+compose -f deploy/compose.yml up -d`.
 
 **Backups.** The server backs its database up every night (soon after
 midnight UTC, and at start-up on a day without one) with SQLite's online

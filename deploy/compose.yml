@@ -1,18 +1,18 @@
-# Zombie TD on the BigGer VPS, behind its Traefik (`make deploy` pushes the
-# image; README.md, "Production image"). Copy this file to the project's
-# folder on the VPS, then `docker compose pull && docker compose up -d`.
-# Fixed project name: the volumes are zombie-td_zombie-td-data and
-# zombie-td_zombie-td-backups wherever the file lives. The server backs the
-# database up every night into the backups volume, keeping 14 days
-# (README.md, "Backups").
+# Zombie TD on the BigGer VPS, behind its Traefik, run from the repo's
+# checkout there by deploy/deploy.sh, which builds zombie-td:live
+# (README.md, "Deploy"). Fixed project name: the volumes are
+# zombie-td_zombie-td-data and zombie-td_zombie-td-backups wherever the
+# file lives. The server backs the database up every night into the
+# backups volume, keeping 14 days (README.md, "Backups").
 name: zombie-td
 
 services:
   zombie-td:
-    image: registry.sizu.fr/sizu/zombie-td:latest
+    image: zombie-td:live # built on the VPS, never pulled
+    pull_policy: never
     restart: unless-stopped
     # Sign in with Google: from a .env file beside this one, never committed
-    # (README.md, "Production image"). Unset: no Google button.
+    # (README.md, "Deploy"). Unset: no Google button.
     environment:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

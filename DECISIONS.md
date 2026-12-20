@@ -1023,9 +1023,9 @@ Every choice the spec left open, and every simplification, in one place.
   choosing, and harmless on JSON.
 - **The image's build stages run on the build machine's platform**
   (`--platform=$BUILDPLATFORM`): the WASM and the site don't depend on it,
-  so `make deploy` on an arm64 Mac builds the amd64 image without
-  emulating the Rust build. Only the runtime stage is per platform.
-- **No `.git` in the build context:** `make` passes the commit as
+  so `make image` on an arm64 Mac builds without emulation whatever the
+  target. Only the runtime stage is per platform.
+- **No `.git` in the build context:** `make` and `deploy/deploy.sh` pass the commit as
   `ZT_GIT_HASH`, the variable sim-core's build script already reads.
 - **The image's browser test is its own config** (`playwright.prod.config.ts`,
   `e2e/prod.spec.ts`, ignored by the main config): it builds and runs the
@@ -1043,6 +1043,14 @@ Every choice the spec left open, and every simplification, in one place.
   blocks; there, a page fetch of overpass.private.coffee still read its
   answer (`Access-Control-Allow-Origin: *`). Every source answers CORS
   requests, so `credentialless` was not needed.
+- **Deploys build on the VPS** (`deploy/deploy.sh`, from the repo's
+  checkout there), not in CI or through a registry: the VPS has the cores
+  and the build cache, and the logic lives in one script the workflow, `make
+  deploy` or a shell on the VPS all run the same way. The workflow only
+  SSHes in with a key whose `authorized_keys` entry forces that script, so
+  the GitHub secret can do nothing else. A failed health check (the page
+  over the container's own `fetch` within 60 s) puts the previous image
+  back. No tests gate the deploy: what lands on `main` ships.
 - **`deploy/compose.yml` has a fixed project name** (`zombie-td`), so the
   data volume keeps its name whatever folder it is in on the VPS.
 - **Backups are a timer in the server** (`web/server/backup.ts`, on when
