@@ -39,6 +39,8 @@ RUN npx vite build && npm run build:server
 #    as the image's non-root `node` user. /data holds the SQLite database,
 #    /backups its nightly backups (volumes in deploy/compose.yml).
 FROM node:22-bookworm-slim
+# What deploy/deploy.sh prunes once an image is replaced.
+LABEL app=zombie-td
 ENV NODE_ENV=production PORT=8080 DB_PATH=/data/zombie-td.sqlite BACKUP_DIR=/backups
 WORKDIR /app/web
 COPY --from=web /src/web/dist dist

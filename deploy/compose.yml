@@ -8,7 +8,7 @@ name: zombie-td
 
 services:
   zombie-td:
-    image: zombie-td:live # built on the VPS, never pulled
+    image: zombie-td:live
     pull_policy: never
     restart: unless-stopped
     # Sign in with Google: from a .env file beside this one, never committed

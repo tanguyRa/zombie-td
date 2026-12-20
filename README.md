@@ -256,9 +256,9 @@ search and Overpass blocks load under the headers (real network).
 Traefik on `zombies.racinet.net`: `.github/workflows/deploy.yml` SSHes to
 the VPS, where that key can only run `deploy/deploy.sh`. The script, in the
 repo's checkout there (`/home/dev/workspace/perso/zombies-td`), brings it up
-to `origin/main`, builds the image (`zombie-td:<commit>` and
-`zombie-td:live`), restarts the stack of `deploy/compose.yml` on it and
-checks the server answers, putting the previous image back if it doesn't.
+to `origin/main`, builds the image as `zombie-td:live`, restarts the stack
+of `deploy/compose.yml` on it and checks the server answers (the workflow
+fails if not). To roll back, revert on `main`.
 `make deploy` runs the same script over your own SSH, for when Actions is
 down; the workflow's "Run workflow" button redeploys from GitHub. Sign in
 with Google reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from
@@ -274,10 +274,6 @@ Set up once:
    `DEPLOY_SSH_KEY` (`deploy_key`), `DEPLOY_HOST` (`dev@<VPS address>`),
    `DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <VPS address>`). Then delete
    `deploy_key`.
-
-To roll back by hand, on the VPS in the checkout (the last 5 commits'
-images are kept): `docker tag zombie-td:<commit> zombie-td:live && docker
-compose -f deploy/compose.yml up -d`.
 
 **Backups.** The server backs its database up every night (soon after
 midnight UTC, and at start-up on a day without one) with SQLite's online

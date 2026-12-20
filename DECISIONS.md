@@ -1049,8 +1049,9 @@ Every choice the spec left open, and every simplification, in one place.
   deploy` or a shell on the VPS all run the same way. The workflow only
   SSHes in with a key whose `authorized_keys` entry forces that script, so
   the GitHub secret can do nothing else. A failed health check (the page
-  over the container's own `fetch` within 60 s) puts the previous image
-  back. No tests gate the deploy: what lands on `main` ships.
+  over the container's own `fetch` within 60 s) only fails the run: a
+  rollback is a revert on `main`, deployed the same way, so there is no
+  image bookkeeping. No tests gate the deploy: what lands on `main` ships.
 - **`deploy/compose.yml` has a fixed project name** (`zombie-td`), so the
   data volume keeps its name whatever folder it is in on the VPS.
 - **Backups are a timer in the server** (`web/server/backup.ts`, on when

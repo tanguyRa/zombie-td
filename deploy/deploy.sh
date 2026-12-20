@@ -4,10 +4,9 @@
 # every push to main, and `make deploy` does the same by hand.
 #
 # Brings the checkout up to origin/main, builds the production image there
-# (tagged zombie-td:<commit> and zombie-td:live), restarts the stack on it
-# and checks the server answers; if it doesn't, puts the previous image back
-# and fails. Keeps the last 5 commits' images for a manual rollback:
-#   docker tag zombie-td:<commit> zombie-td:live && docker compose -f deploy/compose.yml up -d
+# as zombie-td:live, restarts the stack on it, checks the server answers
+# (failing if not) and removes the replaced image. To roll back, revert on
+# main: that deploys the same way.
 
 # All in a function: sh reads a script as it runs it, and the fetch below
 # may rewrite this file.
@@ -22,23 +21,10 @@ main() {
   commit=$(git rev-parse --short=12 HEAD)
   echo "Deploying $commit: $(git log -1 --format=%s | cut -c1-100)"
 
-  previous=$(docker image inspect --format '{{.Id}}' zombie-td:live 2>/dev/null || true)
-  docker build -f Dockerfile.prod --build-arg ZT_GIT_HASH="$commit" -t "zombie-td:$commit" .
-  docker tag "zombie-td:$commit" zombie-td:live
+  docker build -f Dockerfile.prod --build-arg ZT_GIT_HASH="$commit" -t zombie-td:live .
   docker compose -f deploy/compose.yml up -d
-
-  if ! healthy; then
-    echo "Server not answering on $commit."
-    if [ -n "$previous" ]; then
-      echo "Rolling back."
-      docker tag "$previous" zombie-td:live
-      docker compose -f deploy/compose.yml up -d
-    fi
-    exit 1
-  fi
-
-  docker images zombie-td --format '{{.Tag}}' | grep -vx -e live -e '<none>' | tail -n +6 |
-    xargs -r -I{} docker rmi --force zombie-td:{} >/dev/null
+  healthy || { echo "Server not answering on $commit."; exit 1; }
+  docker image prune -f --filter label=app=zombie-td >/dev/null
   echo "Deployed $commit."
 }
 
