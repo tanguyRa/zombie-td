@@ -28,6 +28,7 @@ import {
   type Tier,
 } from "../profile";
 import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
+import { renderSVG } from "uqr";
 import { DISPLAY_NAME, mergeGuest, recoveryCodeProblem, remoteProfile, signInWithPasskey, signInWithPassword, takeGoogleResult, TOKEN_KEY, type IssuedPlace, type Me, type RemoteProfile } from "../profile/remote";
 import type { DeckValidator } from "../profile/types";
 import { loadWasmDeckValidator } from "./deckvalidator";
@@ -1158,8 +1159,9 @@ export class ProfileUi {
       }),
     );
     // An authenticator app on the password sign-in (DECISIONS.md,
-    // "Authenticator codes"): set up (the otpauth link and the secret as
-    // text), turned on by a first code; the backup codes shown once.
+    // "Authenticator codes"): set up (the otpauth URI as a QR code and a
+    // link, the secret as text), turned on by a first code; the backup
+    // codes shown once.
     const totpArea = el("div", { id: "pa-totp" });
     const totpCode = () => el("input", { id: "pa-totp-code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: translate("account.totpCode"), "aria-label": translate("account.totpCode") });
     const showBackupCodes = (codes: string[]) => {
@@ -1198,6 +1200,7 @@ export class ProfileUi {
           const code = totpCode();
           totpArea.replaceChildren(
             el("p", { class: "hint", text: translate("account.totpScan") }),
+            el("img", { id: "pa-totp-qr", class: "totp-qr", src: `data:image/svg+xml,${encodeURIComponent(renderSVG(uri))}`, alt: translate("account.totpQr") }),
             el("p", {}, el("a", { id: "pa-totp-uri", href: uri, text: translate("account.totpOpen") })),
             el("div", { class: "p-row" }, el("input", { id: "pa-totp-secret", type: "text", readonly: "", value: secret, "aria-label": translate("account.totpSecret") })),
             el("div", { class: "p-row" }, code, button(translate("account.totpEnable"), { id: "pa-totp-enable", class: "small" }, () => act(async () => showBackupCodes(await profile.enableAuthenticator(code.value))))),

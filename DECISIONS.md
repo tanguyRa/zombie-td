@@ -1226,7 +1226,10 @@ Every choice the spec left open, and every simplification, in one place.
   step of drift either side, a 20-byte secret in base32. `POST
   /api/auth/totp/setup` (a user with a password) writes an unverified
   `"twoFactor"` row and answers the secret and its `otpauth://` URI
-  (issuer "Zombie TD", the display name as the account); `enable { code }`
+  (issuer "Zombie TD", the display name as the account), which the Account
+  section shows as a QR code (`uqr`'s `renderSVG`, MIT, no dependencies,
+  as an `<img>` data URL so none of its markup enters the page), a link
+  and the secret as text; `enable { code }`
   checks a first code, marks the row `verified`, sets
   `"user".twoFactorEnabled` and answers 10 backup codes (`xxxxx-xxxxx`,
   hex), shown once. Setting up again while on is refused (400

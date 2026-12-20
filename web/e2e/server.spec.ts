@@ -32,6 +32,7 @@ import rewards from "../../rewards.json" with { type: "json" };
 import type { Browser, BrowserContext, Page, Request } from "@playwright/test";
 import type { CardInstance } from "../src/profile/types";
 import { expect, hook, hookWith, isLocal, test } from "./offline";
+import { renderSVG } from "uqr";
 import { totp } from "../server/totp";
 import { fixtureOverpass, OVERPASS } from "./streamfixture";
 import { LOAD_WAIT_MS, OPEN_LEVEL_MS, openMenu } from "./ui";
@@ -597,11 +598,15 @@ test("a player with a password turns on an authenticator app with a code of its 
     await page.locator("#pa-create-password").click();
     await expect(page.locator("#pa-display")).toHaveValue("Night_Owl");
 
-    // Set up: the otpauth link and the secret as text; a first code turns it on.
+    // Set up: the otpauth URI as a QR code and a link, the secret as text; a first code turns it on.
     await page.locator("#pa-totp-setup").click();
     await expect(page.locator("#pa-totp-secret")).toHaveValue(/^[A-Z2-7]{32}$/);
     const secret = await page.locator("#pa-totp-secret").inputValue();
-    await expect(page.locator("#pa-totp-uri")).toHaveAttribute("href", `otpauth://totp/Zombie%20TD:Night_Owl?secret=${secret}&issuer=Zombie%20TD`);
+    const uri = `otpauth://totp/Zombie%20TD:Night_Owl?secret=${secret}&issuer=Zombie%20TD`;
+    await expect(page.locator("#pa-totp-uri")).toHaveAttribute("href", uri);
+    await expect(page.locator("#pa-totp-qr")).toBeVisible();
+    await expect(page.locator("#pa-totp-qr")).toHaveAttribute("src", `data:image/svg+xml,${encodeURIComponent(renderSVG(uri))}`);
+    expect(await page.locator("#pa-totp-qr").evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     await page.locator("#pa-totp-code").fill(totp(secret, Date.now()));
     await page.locator("#pa-totp-enable").click();
     await expect(page.locator("#pa-totp-backup")).toBeVisible();
